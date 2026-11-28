@@ -8,17 +8,17 @@ on:
       - "mkdocs.yml"
       - "CONTRIBUTING.md"
       - ".github/workflows/docs.yml"
+  pull_request:
+    paths:
+      - "docs/**"
+      - "mkdocs.yml"
+      - "CONTRIBUTING.md"
+      - ".github/workflows/docs.yml"
   workflow_dispatch:
 
+# Least privilege at the workflow level; the deploy job elevates only as needed.
 permissions:
   contents: read
-  pages: write
-  id-token: write
-
-# Allow one concurrent deployment; don't cancel an in-progress publish.
-concurrency:
-  group: pages
-  cancel-in-progress: false
 
 jobs:
   build:
@@ -38,7 +38,16 @@ jobs:
 
   deploy:
     needs: build
+    # Only publish from main; PR and feature-branch dispatch runs are build-only.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    # Serialize deployments; don't cancel an in-progress publish.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
