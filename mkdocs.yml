@@ -1,4 +1,5 @@
 site_name: GlucoFoundry
+site_url: https://blood-glucose-control.github.io/GlucoFoundry/
 theme:
   name: material
   features:
