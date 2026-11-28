@@ -60,7 +60,7 @@ python -m src.config.schemas.json_schema_artifacts
 
 This command writes the JSON schema files — plus an auto-generated index that
 lists them — into
-[`docs/architecture/generated-config-schemas/`](/docs/architecture/generated-config-schemas).
+[`generated-config-schemas/`](generated-config-schemas/index.md).
 
 ## When to regenerate
 
