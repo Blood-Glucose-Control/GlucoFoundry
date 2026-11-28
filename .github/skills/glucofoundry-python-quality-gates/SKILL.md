@@ -51,8 +51,7 @@ Use this order for changed Python files:
 ## 5) Workspace-path guardrail for diagnostics
 
 - Before running/reading Pylance diagnostics, ensure workspace roots use the
-  canonical repo path:
-  `/data/home/<you>/GlucoFoundry`
-- Do not rely on symlink-root sessions (for example `/data/home/<you>/nocturnal`)
-  for final diagnostic sign-off, because path/remount drift has previously caused
-  misleading results.
+  canonical repo path — the real checkout root, which you can derive with
+  `git rev-parse --show-toplevel` (for example `<your-repo-root>/GlucoFoundry`).
+- Do not rely on symlink-root or otherwise aliased sessions for final diagnostic
+  sign-off, because path/remount drift has previously caused misleading results.
