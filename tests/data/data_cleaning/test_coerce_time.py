@@ -1,7 +1,7 @@
 import pandas as pd
 import pytest
 
-from src.data.diabetes_datasets.gluroo.data_cleaner import coerce_time_fn
+from src.data.preprocessing.meal_cleaning import coerce_time_fn
 
 
 class TestCoerceTimeFn:

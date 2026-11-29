@@ -1,7 +1,7 @@
 import pandas as pd
 from pydantic import BaseModel
 
-from src.data.diabetes_datasets.gluroo.data_cleaner import remove_num_meal
+from src.data.preprocessing.meal_cleaning import remove_num_meal
 
 
 class RemoveMealData(BaseModel):
