@@ -35,6 +35,13 @@ Truly private (move to the private fork):
   code dependency); `src/data/utils/patient_id.py` has a reserved `"gluroo"`
   prefix entry.
 
+**Additional public references to scrub in Phase D** (found in review, beyond the
+registry wiring): the `test_list_available_datasets` assertion in
+`tests/cache_manager/test_cache_system.py`,
+`scripts/examples/example_data_holdout_system.py` (its `datasets` list also still
+names the already-removed `kaggle_brisT1D`), `.gitignore`, and the dedicated
+Gluroo sections in `docs/user-guide/datasets/data-preparation.md`.
+
 ## Open decision: git history
 
 The repo is **public** (since 2026-11-03, 1 fork); Gluroo + its DB schema are in
@@ -91,22 +98,58 @@ will do in D). Verify it registers + loads. → upstream merges stay conflict-fr
 
 ## Phase D — Remove Gluroo from public (PR)
 
-Delete `diabetes_datasets/gluroo/`; drop `GLUROO` from `models.py` /
-`dataset_configs.py`, the `get_loader` branch, the `__init__` import, the
-`patient_id.py` prefix, and gluroo-only tests; genericize the `cgmacros`
-licensing comment; switch the `cache-system.md` / `data-preparation.md` examples
-from `gluroo` → `aleppo_2017`. The full test suite must stay green (the relocated
-cleaning tests cover it).
+**Code + registry:**
+
+- Delete `src/data/diabetes_datasets/gluroo/` (loader, `db/`, `doc/`, `__init__`).
+- Drop `GLUROO` from `src/data/models.py`, and `GLUROO_CONFIG` + the
+  `DATASET_CONFIGS` entry in `src/data/dataset_configs.py`; remove the
+  `get_loader` branch and the `src/data/diabetes_datasets/__init__.py` import.
+- Remove the reserved `"gluroo"` prefix in `src/data/utils/patient_id.py`.
+
+**Tests (must stay green):**
+
+- `tests/cache_manager/test_cache_system.py` — `test_list_available_datasets`
+  asserts `DatasetSourceType.GLUROO.value in datasets`; update it to a public
+  dataset. Remove any gluroo-only tests.
+
+**Other references (found in review):**
+
+- `scripts/examples/example_data_holdout_system.py:240` —
+  `datasets = ["kaggle_brisT1D", "gluroo", "aleppo_2017"]`; replace with public
+  datasets only (this also drops the already-removed `kaggle_brisT1D`).
+- `.gitignore` — remove `cache/data/gluroo/processed/parquet/*`.
+- Genericize the `cgmacros` licensing-contact comment.
+
+**Docs:**
+
+- `docs/user-guide/datasets/data-preparation.md` — remove the dedicated Gluroo
+  content, not just the examples: the `#### Gluroo Dataset` feature table, the
+  `## Message Types (Gluroo Dataset)` section, the `clean_gluroo_data` reference,
+  the `src/data/diabetes_datasets/gluroo/` example pointer, and the Gluroo mention
+  in the dataset list.
+- `docs/cache-system.md` — switch the `get_loader("gluroo")` example to a public
+  dataset (e.g. `aleppo_2017`).
+
+Run the full suite (`pytest --ignore=tests/models`) + `mkdocs build --strict`.
 
 ## Phase E — Optional history rewrite
 
-Only if the history decision lands on "rewrite":
+Only if the history decision lands on "rewrite". **Narrow the filter to the
+truly-private paths** so the public `data_cleaner.py` history is preserved:
 
 ```bash
 pip install git-filter-repo
 git clone --mirror https://github.com/Blood-Glucose-Control/GlucoFoundry.git gf.git && cd gf.git
-git filter-repo --path src/data/diabetes_datasets/gluroo/ --invert-paths
-git push --force --mirror
+git filter-repo \
+  --path src/data/diabetes_datasets/gluroo/db/ \
+  --path src/data/diabetes_datasets/gluroo/gluroo.py \
+  --path src/data/diabetes_datasets/gluroo/doc/ \
+  --path src/data/diabetes_datasets/gluroo/__init__.py \
+  --invert-paths
+# git filter-repo removes the `origin` remote after rewriting; re-add the target
+# explicitly before pushing.
+git remote add origin https://github.com/Blood-Glucose-Control/GlucoFoundry.git
+git push --force --mirror origin
 ```
 
 Then coordinate the fork owner + everyone re-clones.
