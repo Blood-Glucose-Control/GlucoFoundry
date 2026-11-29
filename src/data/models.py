@@ -7,15 +7,11 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class DatasetSourceType(str, Enum):
-    LOCAL = "local"
-    GLUROO = "gluroo"
+    """Fetch strategy for a dataset's raw data (not the dataset identity)."""
+
     HUGGING_FACE = "hugging_face"
-    ALEPPO_2017 = "aleppo_2017"
-    LYNCH_2022 = "lynch_2022"
-    BROWN_2019 = "brown_2019"
-    TAMBORLANE_2008 = "tamborlane_2008"
-    METABONET = "metabonet"
-    CGMACROS = "cgmacros"
+    LOCAL = "local"
+    MANUAL = "manual"
 
 
 # TODO: Add to the mean_cols list in sampling.py / ensure_regular_time_intervals_with_aggregation if the column is describing rate of change.

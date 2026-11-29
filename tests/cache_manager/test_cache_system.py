@@ -370,8 +370,8 @@ class TestDatasetConfigs:
 
     def test_get_dataset_config(self):
         """Test getting dataset configuration."""
-        config = get_dataset_config(DatasetSourceType.ALEPPO_2017.value)
-        assert config.source == DatasetSourceType.ALEPPO_2017
+        config = get_dataset_config("aleppo_2017")
+        assert config.source == DatasetSourceType.MANUAL
 
     def test_get_dataset_config_invalid(self):
         """Test getting invalid dataset configuration."""
@@ -381,17 +381,17 @@ class TestDatasetConfigs:
     def test_list_available_datasets(self):
         """Test listing available datasets."""
         datasets = list_available_datasets()
-        assert DatasetSourceType.GLUROO.value in datasets
-        assert DatasetSourceType.ALEPPO_2017.value in datasets
-        assert DatasetSourceType.LYNCH_2022.value in datasets
-        assert DatasetSourceType.TAMBORLANE_2008.value in datasets
-        assert DatasetSourceType.BROWN_2019.value in datasets
-        assert DatasetSourceType.METABONET.value in datasets
-        assert DatasetSourceType.CGMACROS.value in datasets
+        assert "gluroo" in datasets
+        assert "aleppo_2017" in datasets
+        assert "lynch_2022" in datasets
+        assert "tamborlane_2008" in datasets
+        assert "brown_2019" in datasets
+        assert "metabonet" in datasets
+        assert "cgmacros" in datasets
 
     def test_get_dataset_info(self):
         """Test getting dataset information."""
-        info = get_dataset_info(DatasetSourceType.ALEPPO_2017.value)
+        info = get_dataset_info("aleppo_2017")
         assert "description" in info
         assert "citation" in info
         assert "url" in info
@@ -416,7 +416,7 @@ class TestCacheIntegration:
 
         try:
             loader = get_loader(
-                data_source_name=DatasetSourceType.ALEPPO_2017.value,
+                data_source_name="aleppo_2017",
                 use_cached=True,
             )
             assert loader is not None

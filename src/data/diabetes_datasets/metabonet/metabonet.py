@@ -13,7 +13,6 @@ from tqdm import tqdm
 
 from ...cache_manager import get_cache_manager
 from ...dataset_configs import DatasetConfig, get_dataset_config
-from ...models import DatasetSourceType
 from ..dataset_base import DatasetBase, ProcessedPatientDataFrames
 from .data_cleaner import (
     build_nested_test_data,
@@ -95,7 +94,7 @@ class MetabonetDataLoader(DatasetBase):
 
     @property
     def dataset_name(self) -> str:
-        return DatasetSourceType.METABONET.value
+        return "metabonet"
 
     @property
     def description(self) -> str:

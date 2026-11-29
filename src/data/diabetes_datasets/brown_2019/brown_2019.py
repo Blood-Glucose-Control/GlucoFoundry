@@ -23,7 +23,7 @@ from tqdm import tqdm
 
 from ...cache_manager import get_cache_manager
 from ...dataset_configs import DatasetConfig, get_dataset_config
-from ...models import ColumnNames, DatasetSourceType
+from ...models import ColumnNames
 from ..dataset_base import DatasetBase, ProcessedPatientDataFrames
 from .data_cleaner import (
     DATA_DIR,
@@ -111,7 +111,7 @@ class Brown2019DataLoader(DatasetBase):
     # ==================== Properties ====================
     @property
     def dataset_name(self) -> str:
-        return DatasetSourceType.BROWN_2019.value
+        return "brown_2019"
 
     @property
     def description(self) -> str:
