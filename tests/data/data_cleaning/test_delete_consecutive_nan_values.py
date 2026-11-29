@@ -2,7 +2,7 @@ from typing import cast
 
 import pandas as pd
 
-from src.data.diabetes_datasets.gluroo.data_cleaner import erase_consecutive_nan_values
+from src.data.preprocessing.meal_cleaning import erase_consecutive_nan_values_and_dropna
 
 
 class TestDeleteConsecutiveNanValues:
@@ -10,7 +10,7 @@ class TestDeleteConsecutiveNanValues:
         """
         Tests that the outputted DataFrame has no NaN values
         """
-        result_df = erase_consecutive_nan_values(
+        result_df = erase_consecutive_nan_values_and_dropna(
             noisy_df, max_consecutive_nan_values_per_day
         )
         assert not result_df.isnull().any().any()
@@ -45,7 +45,7 @@ class TestDeleteConsecutiveNanValues:
                 days_with_too_many_nans.append(day)
 
         # then check that those days are deleted
-        result_df = erase_consecutive_nan_values(
+        result_df = erase_consecutive_nan_values_and_dropna(
             noisy_df, max_consecutive_nan_values_per_day
         )
         result_df.index = cast(
@@ -82,7 +82,7 @@ class TestDeleteConsecutiveNanValues:
         print(max_consecutive_nan_values_per_day)
         print("=========under max==========")
         # then check that those days are deleted
-        result_df = erase_consecutive_nan_values(
+        result_df = erase_consecutive_nan_values_and_dropna(
             noisy_df, max_consecutive_nan_values_per_day
         )
         result_df.index = cast(
