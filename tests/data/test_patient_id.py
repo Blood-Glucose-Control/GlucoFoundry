@@ -22,7 +22,6 @@ class TestDatasetPrefixes:
             "brown_2019",
             "tamborlane_2008",
             "lynch_2022",
-            "gluroo",
         ]
         for dataset in expected_datasets:
             assert dataset in DATASET_PREFIXES
@@ -79,8 +78,8 @@ class TestFormatPatientId:
 
     def test_preserve_zero(self):
         """Test that ID of 0 is preserved as '0'."""
-        assert format_patient_id("gluroo", 0) == "glu_0"
-        assert format_patient_id("gluroo", "0") == "glu_0"
+        assert format_patient_id("aleppo_2017", 0) == "ale_0"
+        assert format_patient_id("aleppo_2017", "0") == "ale_0"
 
     def test_unknown_dataset_raises_error(self):
         """Test that unknown dataset names raise ValueError."""
@@ -102,7 +101,6 @@ class TestGetPrefixForDataset:
         assert get_prefix_for_dataset("brown_2019") == "bro"
         assert get_prefix_for_dataset("tamborlane_2008") == "tam"
         assert get_prefix_for_dataset("lynch_2022") == "lyn"
-        assert get_prefix_for_dataset("gluroo") == "glu"
 
     def test_unknown_dataset_raises_error(self):
         """Test that unknown dataset names raise ValueError."""

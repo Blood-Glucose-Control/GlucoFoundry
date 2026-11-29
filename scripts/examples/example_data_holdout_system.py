@@ -200,7 +200,7 @@ def example_6_typical_training_workflow():
     logger.info("Example 6: Typical Training Workflow")
     logger.info("=" * 60)
 
-    dataset_name = "kaggle_brisT1D"
+    dataset_name = "aleppo_2017"
 
     # Step 1: Load training data only
     logger.info("\n1. Loading training data...")
@@ -237,7 +237,7 @@ def example_7_multi_dataset_training():
     logger.info("Example 7: Multi-Dataset Training")
     logger.info("=" * 60)
 
-    datasets = ["kaggle_brisT1D", "gluroo", "aleppo_2017"]
+    datasets = ["aleppo_2017", "brown_2019"]
 
     all_train_data = []
     all_holdout_data = []

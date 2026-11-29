@@ -15,33 +15,7 @@ from typing import Any
 import pytest
 
 from src.data.diabetes_datasets.data_loader import get_loader
-from src.data.diabetes_datasets.gluroo.gluroo import GlurooDataLoader
 from src.data.diabetes_datasets.metabonet.metabonet import MetabonetDataLoader
-
-
-def test_get_loader_forwards_kwargs_to_gluroo(monkeypatch: pytest.MonkeyPatch):
-    captured_kwargs: dict[str, Any] = {}
-
-    def fake_init(self: GlurooDataLoader, **kwargs: Any) -> None:
-        captured_kwargs.update(kwargs)
-
-    monkeypatch.setattr(GlurooDataLoader, "__init__", fake_init)
-
-    loader = get_loader(
-        data_source_name="gluroo",
-        keep_columns=["bg_mM"],
-        use_cached=False,
-        max_workers=3,
-        load_all=True,
-    )
-
-    assert isinstance(loader, GlurooDataLoader)
-    assert captured_kwargs["keep_columns"] == ["bg_mM"]
-    assert captured_kwargs["use_cached"] is False
-    assert captured_kwargs["max_workers"] == 3
-    assert captured_kwargs["load_all"] is True
-    # Gluroo's factory intentionally does not forward ``parallel``.
-    assert "parallel" not in captured_kwargs
 
 
 def test_get_loader_forwards_kwargs_to_metabonet(monkeypatch: pytest.MonkeyPatch):

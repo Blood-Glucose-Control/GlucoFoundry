@@ -5,7 +5,7 @@
 
 Standardizes meal/glucose signals (time coercion, meal-overlap removal, top-N
 carb-meal selection, consecutive-NaN handling) independently of any specific
-dataset. These functions were previously colocated under the Gluroo loader but
+dataset. These functions were previously colocated under a dataset loader but
 are dataset-agnostic.
 """
 

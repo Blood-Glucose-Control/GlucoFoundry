@@ -22,7 +22,6 @@ DATASET_PREFIXES: dict[str, str] = {
     "tamborlane_2008": "tam",
     "lynch_2022": "lyn",
     "cgmacros": "cgm",
-    "gluroo": "glu",  # Reserved for future use
 }
 
 
@@ -74,7 +73,7 @@ def format_patient_id(dataset_name: str, raw_id: Union[int, str, float]) -> str:
         except ValueError:
             pass  # Not a valid float, continue with string processing
 
-    # Strip existing prefixes (p###, lynch_###, gluroo_#, etc.)
+    # Strip existing prefixes (p###, lynch_###, etc.)
     # Match common prefix patterns and extract the numeric part
     numeric_match = re.search(r"(\d+)$", raw_str)
     if numeric_match:

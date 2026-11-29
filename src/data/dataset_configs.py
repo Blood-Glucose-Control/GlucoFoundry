@@ -23,7 +23,6 @@ from .models import DatasetConfig, DatasetSourceType
 __all__ = [
     "DatasetConfig",
     "DatasetSourceType",
-    "GLUROO_CONFIG",
     "ALEPPO_2017_CONFIG",
     "BROWN_2019_CONFIG",
     "LYNCH_2022_CONFIG",
@@ -35,17 +34,6 @@ __all__ = [
     "list_available_datasets",
     "register_dataset",
 ]
-
-# Configuration for the Gluroo dataset
-GLUROO_CONFIG: DatasetConfig = DatasetConfig(
-    source=DatasetSourceType.LOCAL,
-    required_files=["gluroo_cached.csv"],
-    description="Gluroo diabetes dataset",
-    citation="Gluroo Dataset",
-    cache_path="gluroo",
-    url="https://gluroo.com",  # Placeholder URL for local dataset
-)
-
 
 # Aleppo dataset
 ALEPPO_2017_CONFIG: DatasetConfig = DatasetConfig(

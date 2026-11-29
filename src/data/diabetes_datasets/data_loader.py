@@ -33,8 +33,8 @@ def get_loader(
     Parameters:
         data_source_name (str): The name of the data source to load (e.g.
                                'aleppo_2017', 'lynch_2022', 'brown_2019',
-                               'tamborlane_2008', 'metabonet', 'cgmacros',
-                               'gluroo'). Default: 'aleppo_2017'
+                               'tamborlane_2008', 'metabonet',
+                               'cgmacros'). Default: 'aleppo_2017'
         keep_columns (list[str] | None): Specific columns to retain in the
                                        dataset. If None, all columns are loaded.
                                        Default: None

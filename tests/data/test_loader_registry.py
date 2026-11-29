@@ -22,7 +22,6 @@ BUILTIN_DATASETS = {
     "aleppo_2017",
     "brown_2019",
     "cgmacros",
-    "gluroo",
     "lynch_2022",
     "metabonet",
     "tamborlane_2008",
