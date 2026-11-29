@@ -4,14 +4,37 @@
 """
 Dataset configurations for automatic data fetching and processing.
 
-This module contains configuration dictionaries for each dataset, specifying
-how to fetch raw data from external sources and what files are required
-for each dataset type.
+This module defines the built-in :class:`DatasetConfig` constants and exposes
+the public lookup helpers. Dataset identity and loader wiring live in the
+pluggable registry (:mod:`src.data.loader_registry`); the lookup functions here
+delegate to it so downstream forks can register datasets without editing core.
 """
 
 from typing import Dict
 
+from .loader_registry import (
+    DatasetSpec,
+    get_dataset_config,
+    list_available_datasets,
+)
+from .loader_registry import register_dataset as _register_dataset_spec
 from .models import DatasetConfig, DatasetSourceType
+
+__all__ = [
+    "DatasetConfig",
+    "DatasetSourceType",
+    "GLUROO_CONFIG",
+    "ALEPPO_2017_CONFIG",
+    "BROWN_2019_CONFIG",
+    "LYNCH_2022_CONFIG",
+    "TAMBORLANE_2008_CONFIG",
+    "METABONET_CONFIG",
+    "CGMACROS_CONFIG",
+    "get_dataset_config",
+    "get_dataset_info",
+    "list_available_datasets",
+    "register_dataset",
+]
 
 # Configuration for the Gluroo dataset
 GLUROO_CONFIG: DatasetConfig = DatasetConfig(
@@ -26,7 +49,7 @@ GLUROO_CONFIG: DatasetConfig = DatasetConfig(
 
 # Aleppo dataset
 ALEPPO_2017_CONFIG: DatasetConfig = DatasetConfig(
-    source=DatasetSourceType.ALEPPO_2017,
+    source=DatasetSourceType.MANUAL,
     description="Aleppo dataset",
     citation="Aleppo et al. 2017",
     required_files=["Data Tables"],
@@ -37,7 +60,7 @@ ALEPPO_2017_CONFIG: DatasetConfig = DatasetConfig(
 # Configuration for the Brown 2019 DCLP3 dataset
 # GlucoFoundry/cache/data/brown_2019/raw/DCLP3 Public Dataset - Release 3 - 2022-08-04
 BROWN_2019_CONFIG: DatasetConfig = DatasetConfig(
-    source=DatasetSourceType.BROWN_2019,
+    source=DatasetSourceType.MANUAL,
     description="Brown 2019 DCLP3 - Closed-Loop Control vs Sensor-Augmented Pump therapy",
     citation="Brown et al. 2019, NEJM",
     required_files=["DCLP3 Public Dataset - Release 3 - 2022-08-04"],
@@ -47,7 +70,7 @@ BROWN_2019_CONFIG: DatasetConfig = DatasetConfig(
 
 # Lynch 2022 dataset
 LYNCH_2022_CONFIG: DatasetConfig = DatasetConfig(
-    source=DatasetSourceType.LYNCH_2022,
+    source=DatasetSourceType.MANUAL,
     description="Lynch 2022 IOBP2 RCT dataset",
     citation="Lynch et al. 2022",
     required_files=["IOBP2 RCT Public Dataset"],
@@ -57,7 +80,7 @@ LYNCH_2022_CONFIG: DatasetConfig = DatasetConfig(
 
 # Configuration for the Tamborlane 2008 dataset
 TAMBORLANE_2008_CONFIG: DatasetConfig = DatasetConfig(
-    source=DatasetSourceType.TAMBORLANE_2008,
+    source=DatasetSourceType.MANUAL,
     description="Tamborlane 2008 dataset",
     citation="Tamborlane et al. 2008",
     required_files=["JDRF Continuous Glucose Monitoring (JDRF CGM RCT)"],
@@ -67,7 +90,7 @@ TAMBORLANE_2008_CONFIG: DatasetConfig = DatasetConfig(
 
 # MetaboNet contest dataset
 METABONET_CONFIG: DatasetConfig = DatasetConfig(
-    source=DatasetSourceType.METABONET,
+    source=DatasetSourceType.MANUAL,
     description="MetaboNet contest dataset with pre-defined train/test splits",
     citation="MetaboNet Contest Dataset",
     required_files=[],
@@ -78,56 +101,13 @@ METABONET_CONFIG: DatasetConfig = DatasetConfig(
 # Configuration for the CGMacros dataset
 # GlucoFoundry/cache/data/cgmacros/raw/CGMacros
 CGMACROS_CONFIG: DatasetConfig = DatasetConfig(
-    source=DatasetSourceType.CGMACROS,
+    source=DatasetSourceType.MANUAL,
     description="CGMacros: CGM + Fitbit + macronutrient-annotated meals, 45 adults (normal/prediabetes/T2D)",
     citation="CGMacros v1.0.0 (PhysioNet), doi:10.13026/3z8q-x658",
     required_files=["CGMacros"],
     url="https://physionet.org/content/cgmacros/1.0.0/",
     cache_path="cgmacros",
 )
-
-# Mapping of dataset names to their configurations
-DATASET_CONFIGS = {
-    DatasetSourceType.GLUROO.value: GLUROO_CONFIG,
-    DatasetSourceType.ALEPPO_2017.value: ALEPPO_2017_CONFIG,
-    DatasetSourceType.LYNCH_2022.value: LYNCH_2022_CONFIG,
-    DatasetSourceType.TAMBORLANE_2008.value: TAMBORLANE_2008_CONFIG,
-    DatasetSourceType.BROWN_2019.value: BROWN_2019_CONFIG,
-    DatasetSourceType.METABONET.value: METABONET_CONFIG,
-    DatasetSourceType.CGMACROS.value: CGMACROS_CONFIG,
-}
-
-
-def get_dataset_config(dataset_name: str) -> DatasetConfig:
-    """
-    Get configuration for a specific dataset.
-
-    Args:
-        dataset_name (str): Name of the dataset
-
-    Returns:
-        Dict[str, Any]: Dataset configuration
-
-    Raises:
-        ValueError: If dataset configuration is not found
-    """
-    if dataset_name not in DATASET_CONFIGS:
-        available = list_available_datasets()
-        raise ValueError(
-            f"Configuration not found for dataset: {dataset_name}. "
-            f"Available datasets: {available}"
-        )
-    return DATASET_CONFIGS[dataset_name]
-
-
-def list_available_datasets() -> list[str]:
-    """
-    Get list of available datasets.
-
-    Returns:
-        list[str]: List of available dataset names
-    """
-    return list(DATASET_CONFIGS.keys())
 
 
 def get_dataset_info(dataset_name: str) -> Dict[str, str]:
@@ -151,9 +131,29 @@ def get_dataset_info(dataset_name: str) -> Dict[str, str]:
     }
 
 
-def register_dataset(dataset_name: str, dataset_config: DatasetConfig):
+def _unsupported_loader(dataset_name: str):
+    def _factory(**_kwargs: object):
+        raise NotImplementedError(
+            f"No loader registered for dataset {dataset_name!r}; "
+            "register one via a diabetes_datasets/<name>/register.py module."
+        )
+
+    return _factory
+
+
+def register_dataset(dataset_name: str, dataset_config: DatasetConfig) -> None:
     """
-    This is used to inject test datasset for testing purposes in real time.
-    irl, we should use the normal way to register a new dataset.
+    Inject a dataset config into the registry for testing purposes in real time.
+
+    irl, datasets register themselves through their ``register.py`` modules.
+    This helper only supplies a config (not a real loader), so the injected
+    dataset supports config lookups but not :func:`get_loader`.
     """
-    DATASET_CONFIGS[dataset_name] = dataset_config
+    _register_dataset_spec(
+        DatasetSpec(
+            name=dataset_name,
+            config=dataset_config,
+            loader_factory=_unsupported_loader(dataset_name),
+        ),
+        overwrite=True,
+    )

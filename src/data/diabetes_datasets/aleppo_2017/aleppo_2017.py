@@ -17,7 +17,6 @@ import logging
 
 from ...cache_manager import get_cache_manager
 from ...dataset_configs import DatasetConfig, get_dataset_config
-from ...models import DatasetSourceType
 from ..dataset_base import DatasetBase, ProcessedPatientDataFrames
 from .data_cleaner import clean_dataset_data
 from .preprocess import create_aleppo_csv
@@ -97,7 +96,7 @@ class Aleppo2017DataLoader(DatasetBase):
     # ==================== Properties ====================
     @property
     def dataset_name(self) -> str:
-        return DatasetSourceType.ALEPPO_2017.value
+        return "aleppo_2017"
 
     @property
     def description(self) -> str:

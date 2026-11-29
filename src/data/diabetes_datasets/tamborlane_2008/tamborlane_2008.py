@@ -21,7 +21,7 @@ import pandas as pd
 
 from ...cache_manager import get_cache_manager
 from ...dataset_configs import get_dataset_config
-from ...models import DatasetConfig, DatasetSourceType
+from ...models import DatasetConfig
 from ...preprocessing.data_splitting import split_multipatient_dataframe
 from ..dataset_base import DatasetBase, ProcessedPatientDataFrames
 from .data_cleaner import (
@@ -124,7 +124,7 @@ class Tamborlane2008DataLoader(DatasetBase):
     # ==================== Properties ====================
     @property
     def dataset_name(self) -> str:
-        return DatasetSourceType.TAMBORLANE_2008.value
+        return "tamborlane_2008"
 
     @property
     def description(self) -> str:

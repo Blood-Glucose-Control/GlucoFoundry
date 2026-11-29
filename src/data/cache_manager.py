@@ -114,13 +114,7 @@ class CacheManager:
         source = dataset_config.source
         if source == DatasetSourceType.HUGGING_FACE:
             self._fetch_huggingface_data(dataset_name, raw_path, dataset_config)
-        elif source in (
-            DatasetSourceType.ALEPPO_2017,
-            DatasetSourceType.LYNCH_2022,
-            DatasetSourceType.BROWN_2019,
-            DatasetSourceType.METABONET,
-            DatasetSourceType.CGMACROS,
-        ):
+        elif source == DatasetSourceType.MANUAL:
             self._fetch_manual_download_data(dataset_name, raw_path, dataset_config)
         elif source == DatasetSourceType.LOCAL:
             self._copy_local_data(dataset_name, raw_path, dataset_config)

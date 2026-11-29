@@ -22,7 +22,6 @@ from tqdm import tqdm
 
 from ...cache_manager import get_cache_manager
 from ...dataset_configs import DatasetConfig, get_dataset_config
-from ...models import DatasetSourceType
 from ..dataset_base import DatasetBase, ProcessedPatientDataFrames
 from .data_cleaner import (
     RAW_SUBDIR,
@@ -100,7 +99,7 @@ class CGMacrosDataLoader(DatasetBase):
     # ==================== Properties ====================
     @property
     def dataset_name(self) -> str:
-        return DatasetSourceType.CGMACROS.value
+        return "cgmacros"
 
     @property
     def description(self) -> str:

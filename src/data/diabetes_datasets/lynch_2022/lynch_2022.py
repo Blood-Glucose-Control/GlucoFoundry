@@ -21,7 +21,7 @@ from tqdm import tqdm
 
 from ...cache_manager import get_cache_manager
 from ...dataset_configs import get_dataset_config
-from ...models import DatasetConfig, DatasetSourceType
+from ...models import DatasetConfig
 from ...preprocessing.data_splitting import split_multipatient_dataframe
 from ..dataset_base import DatasetBase, ProcessedPatientDataFrames
 from .data_cleaner import (
@@ -116,7 +116,7 @@ class Lynch2022DataLoader(DatasetBase):
     # ==================== Properties ====================
     @property
     def dataset_name(self) -> str:
-        return DatasetSourceType.LYNCH_2022.value
+        return "lynch_2022"
 
     @property
     def description(self) -> str:
