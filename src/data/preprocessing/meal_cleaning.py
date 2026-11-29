@@ -1,6 +1,14 @@
 # Copyright (c) 2025 Blood-Glucose-Control
 # SPDX-License-Identifier: Apache-2.0
 
+"""Generic meal and CGM cleaning utilities shared across dataset loaders.
+
+Standardizes meal/glucose signals (time coercion, meal-overlap removal, top-N
+carb-meal selection, consecutive-NaN handling) independently of any specific
+dataset. These functions were previously colocated under the Gluroo loader but
+are dataset-agnostic.
+"""
+
 from typing import cast
 
 import pandas as pd
@@ -66,7 +74,7 @@ def meal_identification_cleaning_pipeline(
     df = coerce_time_fn(data=df, coerce_time_interval=coerce_time_interval)
     df["day_start_shift"] = (df.index - day_start_time).to_series().dt.date
     print(df[["id", "bg_mM", "carbohydrate_g", "msg_type"]].head())
-    df = erase_consecutive_nan_values(df, max_consecutive_nan_values_per_day)
+    df = erase_consecutive_nan_values_and_dropna(df, max_consecutive_nan_values_per_day)
     df = erase_meal_overlap_fn(df, meal_length, min_carbs)
     df = keep_top_n_carb_meals(df, n_top_carb_meals=n_top_carb_meals)
 
@@ -109,7 +117,6 @@ def ensure_datetime_index(
     return df
 
 
-# TODO: Move back to Gluroo Data Cleaning.
 def coerce_time_fn(
     data: pd.DataFrame, coerce_time_interval: pd.Timedelta
 ) -> pd.DataFrame:
@@ -355,7 +362,7 @@ def keep_top_n_carb_meals(patient_df, n_top_carb_meals):
     return patient_df
 
 
-def erase_consecutive_nan_values(
+def erase_consecutive_nan_values_and_dropna(
     patient_df: pd.DataFrame, max_consecutive_nan_values_per_day: int
 ):
     """
