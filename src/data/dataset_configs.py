@@ -142,12 +142,12 @@ def _unsupported_loader(dataset_name: str):
 
 
 def register_dataset(dataset_name: str, dataset_config: DatasetConfig) -> None:
-    """
-    Inject a dataset config into the registry for testing purposes in real time.
+    """Register a config-only dataset spec. Intended for tests.
 
-    irl, datasets register themselves through their ``register.py`` modules.
-    This helper only supplies a config (not a real loader), so the injected
-    dataset supports config lookups but not :func:`get_loader`.
+    Production datasets register themselves through their
+    ``diabetes_datasets/<name>/register.py`` modules. This helper injects only a
+    config (no loader factory), so the injected dataset supports config lookups
+    (:func:`get_dataset_config`) but not :func:`get_loader`.
     """
     _register_dataset_spec(
         DatasetSpec(
