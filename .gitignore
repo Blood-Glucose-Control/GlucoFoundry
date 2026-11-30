@@ -73,7 +73,6 @@ experiments/*/trained_models/*
 
 models/*
 scripts/notebooks/AutogluonModels*
-cache/data/gluroo/processed/parquet/*
 
 
 # Root results/ is gitignored scratch for ad-hoc generic runs. Experiment run

@@ -381,7 +381,6 @@ class TestDatasetConfigs:
     def test_list_available_datasets(self):
         """Test listing available datasets."""
         datasets = list_available_datasets()
-        assert "gluroo" in datasets
         assert "aleppo_2017" in datasets
         assert "lynch_2022" in datasets
         assert "tamborlane_2008" in datasets

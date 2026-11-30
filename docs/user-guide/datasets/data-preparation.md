@@ -32,13 +32,9 @@ The pipeline ships loaders for the datasets registered in
 from src.data.dataset_configs import list_available_datasets
 
 list_available_datasets()
-# ['gluroo', 'aleppo_2017', 'lynch_2022', 'tamborlane_2008',
-#  'brown_2019', 'metabonet', 'cgmacros']
+# ['aleppo_2017', 'brown_2019', 'cgmacros', 'lynch_2022',
+#  'metabonet', 'tamborlane_2008']
 ```
-
-The **Gluroo** dataset adds richer features (protein content, glucose trends,
-meal announcements, and intervention data); its dataset-specific columns are
-listed below.
 
 ## Data Format Standardization
 
@@ -91,27 +87,9 @@ These columns are available but not typically used in statistical models:
 | ------ | -------------- | ---------------------------------------------------------------- |
 | `time` | `pd.Timestamp` | Time of day (HH:MM:SS) - Used to determine patient interval type |
 
-#### Gluroo Dataset
-| Column            | Type    | Description                                                 |
-| ----------------- | ------- | ----------------------------------------------------------- |
-| `food_protein`    | `float` | Protein content in grams                                    |
-| `trend`           | `str`   | Glucose trend (e.g., "rising", "falling") from Dexcom/Libre |
-| `food_g`          | `float` | Food grams (converts to `carbs-0:00`)                       |
-| `food_g_keep`     | `float` | Original meal carbohydrate values (for tracking only)       |
-| `affects_fob`     | `bool`  | Food on board flag                                          |
-| `affects_iob`     | `bool`  | Insulin on board flag                                       |
-| `day_start_shift` | `int`   | Day start definition for data processing                    |
-
 #### Lynch Dataset
 
 #### Aleppo Dataset
-
-## Message Types (Gluroo Dataset)
-The Gluroo dataset includes three types of messages that are processed during data transformation:
-
-1. `DOSE_INSULIN` - Records insulin administration events
-2. `ANNOUNCE_MEAL` - Captures meal announcements and carbohydrate intake
-3. `INTERVENTION_SNACK` - Tracks snack interventions
 
 ## Dataset Standardization Process
 
@@ -160,7 +138,6 @@ Implement a data cleaner that performs the following steps in order:
       - Remove duplicate entries
       - Handle missing values
       - Validate data ranges
-      - Example: See `clean_gluroo_data` for reference
 
 3. **Time Series Processing**
       - Call `data_transforms.ensure_regular_time_intervals(cleaned_df)`
@@ -196,7 +173,7 @@ loader = get_loader(
 Document all the changes
 
 ### 4. Reference Implementation
-See `src/data/diabetes_datasets/gluroo/` for a working example of dataset implementation.
+See `src/data/diabetes_datasets/aleppo_2017/` for a working example of dataset implementation.
 
 ## Future Improvements
    - Rename `bg-0:00` to `bg_mgdl-0:00` to explicitly include units
