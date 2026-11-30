@@ -13,8 +13,12 @@ example_forecasting/
         ridge_linear/<timestamp>_synthetic_smoke/
             metrics.json
             predictions.csv
+        forecast_comparison.png
     summary.csv
+optuna/
+    example_ridge_hpo.journal      # written by the Optuna sweep
 ```
 
-Generate them with `make smoke` (or `python -m experiments.example.run`). Only
-this `README.md` is tracked; everything else under `results/` is scratch.
+Generate them with `make smoke` (or `python -m experiments.example.run`), and
+the sweep artifacts with `make smoke-hpo`. Only this `README.md` is tracked;
+everything else under `results/` is scratch.

@@ -11,14 +11,14 @@ serves as a minimal worked example for forks.
 ## What it does
 
 1. Generates deterministic **synthetic CGM** data (`data.py`, NumPy only).
-2. Splits each subject's series temporally into train/test (`run.py`).
+2. Splits each subject's series temporally into train/test (`splitting.py`).
 3. Builds context/forecast windows (`episodes.py`).
 4. **Trains** a simple linear model (`models.py`, scikit-learn `Ridge`) on the
    training windows and compares it against a **carry-forward** baseline
    (`baselines.py`).
 5. Computes `rmse` / `mae` for each model (`eval.py`).
-6. Writes one run directory per model plus an aggregated `summary.csv`
-   (`run.py`, `summarize.py`).
+6. Writes one run directory per model, an aggregated `summary.csv`, and a
+   `forecast_comparison.png` plot (`run.py`, `summarize.py`, `plotting.py`).
 
 ## Run it
 
@@ -32,3 +32,18 @@ Artifacts are written under `experiments/example/results/example_forecasting/…
 (or under `GLUCOFOUNDRY_ARTIFACTS_ROOT` when that is set). The
 `reproducibility.yml` CI workflow runs this on a fresh checkout and asserts the
 artifacts are produced.
+
+## Optuna sweep (the toolkit's core workflow)
+
+The example also wires a real hyperparameter sweep to the shared HPO engine
+(`src/workflows/hpo/engine.py`), tuning the Ridge `alpha`:
+
+```bash
+make smoke-hpo
+# or, directly:
+python -m experiments.example.hpo.ridge.study run --n-trials 20
+python -m experiments.example.hpo.ridge.study run --n-trials 5 --smoke
+```
+
+The sweep's Optuna journal lives under
+`experiments/example/results/optuna/` (gitignored).

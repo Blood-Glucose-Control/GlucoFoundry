@@ -7,7 +7,7 @@ VENVS_DIR := $(ROOT_DIR)/.venvs
 # Most models have their own venv; AutoGluon-backed models share .venvs/autogluon.
 # ─────────────────────────────────────────────────────────────────────────────
 
-.PHONY: test-ttm test-sundial test-timesfm test-timesfm3 test-cgm_jepa test-autogluon test-chronos2 test-models test lint help smoke
+.PHONY: test-ttm test-sundial test-timesfm test-timesfm3 test-cgm_jepa test-autogluon test-chronos2 test-models test lint help smoke smoke-hpo
 
 test-ttm:
 	$(VENVS_DIR)/ttm/bin/python -m pytest tests/models/ -v -k ttm
@@ -60,6 +60,10 @@ lint:
 smoke:
 	.venv/bin/python -m experiments.example.run
 
+## Run the example's Optuna sweep (shared HPO engine) with tiny smoke settings
+smoke-hpo:
+	.venv/bin/python -m experiments.example.hpo.ridge.study run --n-trials 5 --smoke
+
 help:
 	@grep -E '^## ' $(MAKEFILE_LIST) | sed 's/## /  /'
 	@echo ""
@@ -75,3 +79,4 @@ help:
 	@echo "  test-all       Run all tests"
 	@echo "  lint           Run ruff linter"
 	@echo "  smoke          Run the example experiment end-to-end (reproducibility)"
+	@echo "  smoke-hpo      Run the example's Optuna sweep (shared HPO engine)"

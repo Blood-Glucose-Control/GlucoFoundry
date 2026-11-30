@@ -41,6 +41,14 @@ jobs:
     - name: Run example experiment end-to-end
       run: python -m experiments.example.run
 
+    - name: Run a short Optuna sweep (shared HPO engine)
+      run: |
+        python -m experiments.example.hpo.ridge.study run \
+          --n-trials 5 \
+          --storage "$GLUCOFOUNDRY_ARTIFACTS_ROOT/example/results/optuna/example_ridge_ci.journal" \
+          --storage-backend journal \
+          --study-name example_ridge_ci
+
     - name: Assert run artifacts were produced
       run: |
         python - <<'PY'
@@ -50,7 +58,14 @@ jobs:
         hits = glob.glob(
             "_smoke_artifacts/example/results/**/metrics.json", recursive=True
         )
+        plots = glob.glob(
+            "_smoke_artifacts/example/results/**/forecast_comparison.png",
+            recursive=True,
+        )
         print("Produced artifacts:", hits)
+        print("Produced plots:", plots)
         if not hits:
             sys.exit("No metrics.json artifact was produced by the example run.")
+        if not plots:
+            sys.exit("No forecast_comparison.png plot was produced.")
         PY

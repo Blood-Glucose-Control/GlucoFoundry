@@ -32,6 +32,8 @@ from experiments.example.data import TARGET_COL, make_synthetic_cgm
 from experiments.example.episodes import build_episodes
 from experiments.example.eval import evaluate
 from experiments.example.models import LINEAR_NAME, LinearForecaster
+from experiments.example.plotting import plot_forecast_comparison
+from experiments.example.splitting import temporal_split, training_units
 from experiments.example.summarize import _EXPERIMENT_TYPE, ExampleSummarizer
 from src.experiments.registry import get_experiment_paths
 
@@ -58,41 +60,6 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--ridge-alpha", type=float, default=1.0)
     return parser
-
-
-def _temporal_split(
-    data: pd.DataFrame, train_frac: float
-) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Split each subject's series temporally into train/test portions."""
-    if not 0.0 < train_frac < 1.0:
-        raise ValueError("train_frac must be in (0, 1)")
-    train_parts: list[pd.DataFrame] = []
-    test_parts: list[pd.DataFrame] = []
-    for _, patient_df in data.groupby("patient_id", sort=True):
-        cut = int(len(patient_df) * train_frac)
-        train_parts.append(patient_df.iloc[:cut])
-        test_parts.append(patient_df.iloc[cut:])
-    return (
-        pd.concat(train_parts, ignore_index=True),
-        pd.concat(test_parts, ignore_index=True),
-    )
-
-
-def _training_units(
-    train_data: pd.DataFrame, *, context_length: int, forecast_length: int
-) -> list[dict[str, object]]:
-    """Dense (partly overlapping) training windows across all subjects."""
-    units: list[dict[str, object]] = []
-    for _, patient_df in train_data.groupby("patient_id", sort=True):
-        patient_units, _ = build_episodes(
-            patient_df,
-            context_length=context_length,
-            forecast_length=forecast_length,
-            target_col=TARGET_COL,
-            stride=forecast_length,
-        )
-        units.extend(patient_units)
-    return units
 
 
 def _write_run(
@@ -161,9 +128,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     data = make_synthetic_cgm(
         num_patients=args.num_patients, days=args.days, seed=args.seed
     )
-    train_data, test_data = _temporal_split(data, args.train_frac)
+    train_data, test_data = temporal_split(data, args.train_frac)
 
-    train_units = _training_units(
+    train_units = training_units(
         train_data,
         context_length=args.context_length,
         forecast_length=args.forecast_length,
@@ -203,6 +170,29 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     summary = ExampleSummarizer().summarize(metric="rmse")
 
+    ctx_fh = f"{args.context_length}ctx_{args.forecast_length}fh"
+    plot_path = None
+    first_patient = sorted(test_data["patient_id"].unique())[0]
+    first_patient_df = pd.DataFrame(test_data[test_data["patient_id"] == first_patient])
+    window_units, _ = build_episodes(
+        first_patient_df,
+        context_length=args.context_length,
+        forecast_length=args.forecast_length,
+        target_col=TARGET_COL,
+    )
+    if window_units:
+        window = window_units[0]
+        window_predictions = {
+            name: model(window["context"], args.forecast_length)
+            for name, model in models.items()
+        }
+        plot_path = plot_forecast_comparison(
+            window["context"],
+            window["target"],
+            window_predictions,
+            paths.results / _EXPERIMENT_TYPE / ctx_fh / "forecast_comparison.png",
+        )
+
     print(f"[example] trained LinearForecaster on {len(train_units)} windows")
     for model_name, metrics in scored.items():
         print(
@@ -211,6 +201,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"units={metrics['num_units']}"
         )
     print(f"[example] summary rows: {len(summary)} -> {paths.results}")
+    if plot_path is not None:
+        print(f"[example] wrote plot {plot_path}")
     return 0
 
 

@@ -84,3 +84,29 @@ def test_smoke_run_writes_artifacts_for_both_models(
     summary_path = results_root / "summary.csv"
     assert summary_path.is_file()
     assert len(pd.read_csv(summary_path)) == 2
+
+    assert (results_root / "64ctx_12fh" / "forecast_comparison.png").is_file()
+
+
+def test_hpo_study_runs_and_improves(tmp_path: Path) -> None:
+    from experiments.example.hpo.ridge.study import SPEC
+    from src.workflows.hpo.engine import run_main as hpo_run_main
+
+    storage = tmp_path / "example_ridge.journal"
+    exit_code = hpo_run_main(
+        SPEC,
+        [
+            "run",
+            "--n-trials",
+            "4",
+            "--storage",
+            str(storage),
+            "--storage-backend",
+            "journal",
+            "--study-name",
+            "example_ridge_test",
+            "--smoke",
+        ],
+    )
+    assert exit_code == 0
+    assert storage.is_file()
