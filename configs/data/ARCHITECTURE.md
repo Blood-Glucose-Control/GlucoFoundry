@@ -207,7 +207,6 @@ nocturnal/
 ├── configs/data/
 ├── holdout/         📁 Configuration Files
 │   ├── kaggle_brisT1D.yaml       📄 Dataset config
-│   ├── gluroo.yaml               📄 Dataset config
 │   ├── aleppo.yaml               📄 Dataset config
 ├── README.md                 📖 Full documentation
 ├── QUICK_REFERENCE.md        📋 Quick reference

@@ -39,7 +39,6 @@ A comprehensive data holdout system has been implemented to ensure reproducible 
 
 4. **`configs/data/holdout/`**
    - `kaggle_brisT1D.yaml` - Holdout config for Kaggle dataset
-   - `gluroo.yaml` - Holdout config for Gluroo dataset
    - `aleppo.yaml` - Holdout config for Aleppo dataset
    - More configs can be generated for other datasets
 
@@ -214,7 +213,6 @@ nocturnal/
 │           ├── QUICK_REFERENCE.md           # Quick reference
 │           ├── IMPLEMENTATION_SUMMARY.md    # This file
 │           ├── kaggle_brisT1D.yaml         # Dataset configs
-│           ├── gluroo.yaml
 │           └── aleppo.yaml
 │
 ├── src/
@@ -277,7 +275,6 @@ VALIDATION SUMMARY
 ║ Dataset          ║ Config ║ Load ║ No Leak ║ Train Size ║ Holdout Size ║ Train Pts ║ Hold Pts  ║ Status      ║
 ╠══════════════════╬════════╬══════╬═════════╬════════════╬══════════════╬═══════════╬═══════════╬═════════════╣
 ║ kaggle_brisT1D   ║ ✓      ║ ✓    ║ ✓       ║ 45,231     ║ 12,834       ║ 12        ║ 3         ║ ✓ PASS      ║
-║ gluroo           ║ ✓      ║ ✓    ║ ✓       ║ 18,492     ║ 5,123        ║ 8         ║ 2         ║ ✓ PASS      ║
 ║ aleppo           ║ ✓      ║ ✓    ║ ✓       ║ 23,645     ║ 6,721        ║ 8         ║ 2         ║ ✓ PASS      ║
 ╚══════════════════╩════════╩══════╩═════════╩════════════╩══════════════╩═══════════╩═══════════╩═════════════╝
 
