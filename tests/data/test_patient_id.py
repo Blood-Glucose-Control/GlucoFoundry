@@ -16,16 +16,17 @@ class TestDatasetPrefixes:
     """Test DATASET_PREFIXES constant."""
 
     def test_all_datasets_have_prefixes(self):
-        """Verify all expected datasets have 3-letter prefixes defined."""
-        expected_datasets = [
+        """Verify the registered datasets exactly match DATASET_PREFIXES."""
+        expected_datasets = {
             "aleppo_2017",
             "brown_2019",
             "tamborlane_2008",
             "lynch_2022",
-        ]
-        for dataset in expected_datasets:
-            assert dataset in DATASET_PREFIXES
-            assert len(DATASET_PREFIXES[dataset]) == 3
+            "cgmacros",
+        }
+        assert set(DATASET_PREFIXES) == expected_datasets
+        for prefix in DATASET_PREFIXES.values():
+            assert len(prefix) == 3
 
     def test_prefix_format(self):
         """Verify all prefixes are lowercase 3-letter strings."""

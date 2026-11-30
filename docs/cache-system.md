@@ -36,7 +36,7 @@ manager internally:
 ```python
 from src.data.diabetes_datasets.data_loader import get_loader
 
-loader = get_loader(data_source_name="gluroo", use_cached=True)
+loader = get_loader(data_source_name="aleppo_2017", use_cached=True)
 data = loader.load_data()
 ```
 
@@ -48,10 +48,10 @@ from src.data.cache_manager import get_cache_manager
 cache = get_cache_manager()
 
 # Path to a dataset's cache directory
-path = cache.get_dataset_cache_path("gluroo")
+path = cache.get_dataset_cache_path("aleppo_2017")
 
 # Clear one dataset's cache, or all of it
-cache.clear_cache("gluroo")
+cache.clear_cache("aleppo_2017")
 cache.clear_cache()
 ```
 
