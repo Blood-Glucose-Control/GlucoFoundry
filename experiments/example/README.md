@@ -11,10 +11,14 @@ serves as a minimal worked example for forks.
 ## What it does
 
 1. Generates deterministic **synthetic CGM** data (`data.py`, NumPy only).
-2. Builds non-overlapping context/forecast windows (`episodes.py`).
-3. Scores a **carry-forward** baseline (`baselines.py`) — last value repeated.
-4. Computes `rmse` / `mae` (`eval.py`).
-5. Writes run artifacts and a `summary.csv` (`run.py`, `summarize.py`).
+2. Splits each subject's series temporally into train/test (`run.py`).
+3. Builds context/forecast windows (`episodes.py`).
+4. **Trains** a simple linear model (`models.py`, scikit-learn `Ridge`) on the
+   training windows and compares it against a **carry-forward** baseline
+   (`baselines.py`).
+5. Computes `rmse` / `mae` for each model (`eval.py`).
+6. Writes one run directory per model plus an aggregated `summary.csv`
+   (`run.py`, `summarize.py`).
 
 ## Run it
 

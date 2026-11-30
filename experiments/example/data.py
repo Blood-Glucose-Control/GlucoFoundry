@@ -5,8 +5,10 @@
 
 Generated entirely in-process with NumPy so a fresh clone can run the example
 end-to-end on the base dependencies, with no dataset download and no
-model-family virtual environment. The series is a diurnal sine curve around a
-euglycemic mean with bounded Gaussian noise, clipped to a physiologic range.
+model-family virtual environment. The series combines a slow diurnal sine and a
+faster (~3-hour) intraday oscillation around a euglycemic mean, plus bounded
+Gaussian noise, clipped to a physiologic range. The intraday component gives a
+trained model something learnable that a naive carry-forward baseline misses.
 """
 
 from __future__ import annotations
@@ -46,17 +48,21 @@ def make_synthetic_cgm(
     rng = np.random.default_rng(seed)
     steps_per_day = (24 * 60) // sampling_interval_minutes
     n = days * steps_per_day
+    # ~3-hour intraday oscillation: slow enough to look CGM-like, but fast
+    # relative to the forecast horizon so a trained model that learns the
+    # continuation beats a naive carry-forward.
+    intraday_period = max(12, steps_per_day // 8)
 
     frames: list[pd.DataFrame] = []
     for patient in range(num_patients):
         timestamps = pd.date_range(
             "2025-01-01", periods=n, freq=f"{sampling_interval_minutes}min"
         )
-        diurnal = 120.0 + 30.0 * np.sin(
-            np.linspace(0.0, 2.0 * np.pi * days, n) + patient
-        )
-        noise = rng.normal(0.0, 8.0, n)
-        target = np.clip(diurnal + noise, 40.0, 400.0)
+        steps = np.arange(n)
+        diurnal = 25.0 * np.sin(2.0 * np.pi * steps / steps_per_day + patient)
+        intraday = 18.0 * np.sin(2.0 * np.pi * steps / intraday_period + 0.5 * patient)
+        noise = rng.normal(0.0, 4.0, n)
+        target = np.clip(120.0 + diurnal + intraday + noise, 40.0, 400.0)
         frames.append(
             pd.DataFrame(
                 {

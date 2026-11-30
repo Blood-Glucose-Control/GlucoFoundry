@@ -24,6 +24,7 @@ def evaluate(
     context_length: int = 64,
     forecast_length: int = 12,
     target_col: str = TARGET_COL,
+    stride: int | None = None,
     **kwargs: Any,
 ) -> dict[str, Any]:
     """Score ``model`` over every subject's windows and return flat metrics.
@@ -37,6 +38,7 @@ def evaluate(
         context_length: Past steps per unit.
         forecast_length: Future steps per unit.
         target_col: Value column to forecast.
+        stride: Window stride forwarded to :func:`build_episodes`.
         **kwargs: Ignored; accepted for signature compatibility.
 
     Returns:
@@ -53,6 +55,7 @@ def evaluate(
             context_length=context_length,
             forecast_length=forecast_length,
             target_col=target_col,
+            stride=stride,
         )
         for unit in units:
             prediction = np.asarray(

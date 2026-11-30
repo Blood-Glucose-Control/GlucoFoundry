@@ -20,6 +20,6 @@ register_experiment(
         summarizer=ExampleSummarizer,
         evaluate=evaluate,
         description="Self-contained reproducibility smoke (synthetic CGM, "
-        "carry-forward baseline).",
+        "carry-forward baseline vs. a trained linear model).",
     )
 )

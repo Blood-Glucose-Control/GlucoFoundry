@@ -25,17 +25,22 @@ def build_episodes(
     context_length: int = 64,
     forecast_length: int = 12,
     target_col: str = TARGET_COL,
+    stride: int | None = None,
     **kwargs: Any,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Build non-overlapping context/forecast windows for one subject.
+    """Build context/forecast windows for one subject.
 
-    Anchoring strategy: ``fixed_non_overlapping``.
+    Anchoring strategy: fixed windows advanced by ``stride`` (defaults to
+    non-overlapping when ``stride`` is ``None``).
 
     Args:
         patient_df: One subject's regularly-sampled series.
         context_length: Number of past steps per unit.
         forecast_length: Number of future steps per unit.
         target_col: Name of the value column to forecast.
+        stride: Step between successive window starts. Defaults to the full
+            window (non-overlapping); pass a smaller value for denser, partly
+            overlapping training windows.
         **kwargs: Ignored; accepted for signature compatibility.
 
     Returns:
@@ -48,9 +53,12 @@ def build_episodes(
 
     series = patient_df[target_col].to_numpy(dtype=float)
     window = context_length + forecast_length
+    step = window if stride is None else stride
+    if step < 1:
+        raise ValueError("stride must be >= 1")
 
     units: list[dict[str, Any]] = []
-    for start in range(0, len(series) - window + 1, window):
+    for start in range(0, len(series) - window + 1, step):
         context = series[start : start + context_length]
         target = series[start + context_length : start + window]
         units.append({"context": context, "target": target})
