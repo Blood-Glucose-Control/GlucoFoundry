@@ -1,6 +1,17 @@
 # Gluroo → private fork: extraction plan
 
-**Status:** Proposed. History-handling decision is **open** (see below).
+**Status:** In progress. History-handling decision (Phase E) is **open** (see below).
+
+**Progress (2026-11-29):**
+
+- ✅ **Phase A** — Gluroo preserved in the private repo `RobotPsychologist/gluroo-foundry`.
+- ✅ **Phase B** — public enablers merged: relocated generic cleaning (PR #131),
+  pluggable dataset registry (PR #132).
+- 🟢 **Phase D** — public removal in PR #133 (review-clean). *Done before Phase C
+  — see the revised Ordering below.*
+- ⬜ **Phase C** — re-add Gluroo as a `gluroo_private/` plugin in the fork, after
+  #133 merges and the fork syncs upstream.
+- ⬜ **Phase E** — optional history rewrite (decision open).
 
 **Goal:** Remove the private Gluroo dataset loader (and its proprietary
 TimescaleDB schema) from the public GlucoFoundry repo while preserving it in a
@@ -91,10 +102,16 @@ Gluroo is now safe regardless of what public does.
 
 ## Phase C — Private fork: re-express Gluroo as a plugin
 
-In the private fork, add Gluroo via `register_dataset()` in a **non-conflicting
-path** (e.g. `src/data/datasets_private/gluroo/`), move loader + `db/` + config
-there, and delete the old `diabetes_datasets/gluroo/` path (matching what public
-will do in D). Verify it registers + loads. → upstream merges stay conflict-free.
+In the private fork, add Gluroo as a **new sibling directory under the existing
+discovery root**: `src/data/diabetes_datasets/gluroo_private/`. `git mv` the
+Gluroo package there, replace its `register.py` with one that owns the config
+inline and registers `name="gluroo"` via `register_dataset()`, and keep the old
+`diabetes_datasets/gluroo/` deleted (Phase D already removed it upstream).
+
+Because `discover_datasets()` scans `diabetes_datasets/*/register.py`, the plugin
+is found automatically; because public never has a `gluroo_private/` dir, upstream
+merges never conflict. This needs **no edits to shared public files** → do it
+*after* Phase D so it is a pure addition. Verify it registers + loads.
 
 ## Phase D — Remove Gluroo from public (PR)
 
@@ -158,7 +175,11 @@ Then coordinate the fork owner + everyone re-clones.
 
 - Phase A before everything.
 - Phase B before C/D.
-- Phase C before the private fork merges Phase D.
+- **Phase D before Phase C** (revised): doing the public removal first keeps
+  Phase C in the fork a pure *addition* (a net-new `gluroo_private/` dir) with no
+  edits to shared files, so upstream merges never conflict. (The original plan
+  had C before D, which would have forced the fork to edit `__init__.py`/tests
+  that Phase D also changes.)
 
 ## Ownership
 
