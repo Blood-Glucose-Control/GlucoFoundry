@@ -35,6 +35,7 @@ from experiments.example.models import LINEAR_NAME, LinearForecaster
 from experiments.example.plotting import plot_forecast_comparison
 from experiments.example.splitting import temporal_split, training_units
 from experiments.example.summarize import _EXPERIMENT_TYPE, ExampleSummarizer
+from src.data.preprocessing.data_splitting import split_multipatient_dataframe
 from src.experiments.registry import get_experiment_paths
 
 _DATASET_NAME = "synthetic"
@@ -97,7 +98,7 @@ def _write_run(
     )
 
     rows: list[dict[str, object]] = []
-    for patient_id, patient_df in test_data.groupby("patient_id", sort=True):
+    for patient_id, patient_df in split_multipatient_dataframe(test_data).items():
         units, _ = build_episodes(
             patient_df,
             context_length=context_length,
@@ -172,10 +173,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     ctx_fh = f"{args.context_length}ctx_{args.forecast_length}fh"
     plot_path = None
-    first_patient = sorted(test_data["patient_id"].unique())[0]
-    first_patient_df = pd.DataFrame(test_data[test_data["patient_id"] == first_patient])
+    per_patient = split_multipatient_dataframe(test_data)
+    first_patient = sorted(per_patient)[0]
     window_units, _ = build_episodes(
-        first_patient_df,
+        per_patient[first_patient],
         context_length=args.context_length,
         forecast_length=args.forecast_length,
         target_col=TARGET_COL,

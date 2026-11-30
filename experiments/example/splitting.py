@@ -11,6 +11,7 @@ import pandas as pd
 
 from experiments.example.data import TARGET_COL
 from experiments.example.episodes import build_episodes
+from src.data.preprocessing.data_splitting import split_multipatient_dataframe
 
 
 def temporal_split(
@@ -21,7 +22,7 @@ def temporal_split(
         raise ValueError("train_frac must be in (0, 1)")
     train_parts: list[pd.DataFrame] = []
     test_parts: list[pd.DataFrame] = []
-    for _, patient_df in data.groupby("patient_id", sort=True):
+    for patient_df in split_multipatient_dataframe(data).values():
         cut = int(len(patient_df) * train_frac)
         train_parts.append(patient_df.iloc[:cut])
         test_parts.append(patient_df.iloc[cut:])
@@ -36,7 +37,7 @@ def training_units(
 ) -> list[dict[str, Any]]:
     """Dense (partly overlapping) training windows across all subjects."""
     units: list[dict[str, Any]] = []
-    for _, patient_df in train_data.groupby("patient_id", sort=True):
+    for patient_df in split_multipatient_dataframe(train_data).values():
         patient_units, _ = build_episodes(
             patient_df,
             context_length=context_length,

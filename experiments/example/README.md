@@ -33,6 +33,13 @@ Artifacts are written under `experiments/example/results/example_forecasting/…
 `reproducibility.yml` CI workflow runs this on a fresh checkout and asserts the
 artifacts are produced.
 
+## Sample output
+
+A committed snapshot lives in [`sample_output/`](./sample_output/) so you can see
+the result without running anything: the trained `ridge_linear` model
+(rmse ≈ 7.3) clearly beats the `carry_forward` baseline (rmse ≈ 16.7), with the
+forecast-vs-actual plot in `sample_output/forecast_comparison.png`.
+
 ## Optuna sweep (the toolkit's core workflow)
 
 The example also wires a real hyperparameter sweep to the shared HPO engine
@@ -47,3 +54,18 @@ python -m experiments.example.hpo.ridge.study run --n-trials 5 --smoke
 
 The sweep's Optuna journal lives under
 `experiments/example/results/optuna/` (gitignored).
+
+## What it reuses from `src/`
+
+The recipe leans on core toolkit utilities rather than re-implementing them:
+
+- `src/experiments/registry.py` — `ExperimentSpec`, `register_experiment`, `get_experiment_paths`
+- `src/experiments/base/experiment.py` — `ExperimentSummarizer`
+- `src/workflows/hpo/engine.py` — the shared Optuna sweep engine (`StudySpec`, `run_main`)
+- `src/evaluation/metrics/regression.py` — `compute_regression_metrics`
+- `src/data/preprocessing/data_splitting.py` — `split_multipatient_dataframe`
+
+It keeps its own small `baselines.py` / `models.py` because the `src/models/`
+families (`naive_baseline`, `statistical`, …) wrap AutoGluon and need the
+`.venvs/autogluon` environment, which this base-dependency smoke deliberately
+avoids.

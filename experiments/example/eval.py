@@ -1,7 +1,15 @@
 # Copyright (c) 2025 Blood-Glucose-Control
 # SPDX-License-Identifier: Apache-2.0
 
-"""Evaluation entry point for the ``example`` experiment."""
+"""Evaluation entry point for the ``example`` experiment.
+
+Reuses the core toolkit utilities rather than re-implementing them:
+
+* :func:`src.data.preprocessing.data_splitting.split_multipatient_dataframe` to
+  iterate per subject, and
+* :func:`src.evaluation.metrics.regression.compute_regression_metrics` for the
+  scored metrics.
+"""
 
 from __future__ import annotations
 
@@ -12,6 +20,8 @@ import pandas as pd
 
 from experiments.example.data import TARGET_COL
 from experiments.example.episodes import build_episodes
+from src.data.preprocessing.data_splitting import split_multipatient_dataframe
+from src.evaluation.metrics.regression import compute_regression_metrics
 
 #: Type of a forecasting baseline: ``(context, horizon) -> predictions``.
 Predictor = Callable[[np.ndarray, int], np.ndarray]
@@ -30,7 +40,8 @@ def evaluate(
     """Score ``model`` over every subject's windows and return flat metrics.
 
     Builds evaluation units with :func:`build_episodes`, runs ``model`` over
-    them, and returns a flat metrics dict (``rmse``, ``mae``, ``num_units``).
+    them, and returns a flat metrics dict (``rmse``, ``mae``, ``mse``, ``mape``,
+    ``num_units``) computed by the shared regression-metrics helper.
 
     Args:
         model: A ``(context, horizon) -> predictions`` callable.
@@ -42,14 +53,14 @@ def evaluate(
         **kwargs: Ignored; accepted for signature compatibility.
 
     Returns:
-        ``{"rmse": float, "mae": float, "num_units": int}``.
+        A flat metrics dict including ``num_units``.
     """
     del kwargs
-    abs_errors: list[np.ndarray] = []
-    sq_errors: list[np.ndarray] = []
+    predictions: list[np.ndarray] = []
+    targets: list[np.ndarray] = []
     num_units = 0
 
-    for _, patient_df in holdout_data.groupby("patient_id", sort=True):
+    for patient_df in split_multipatient_dataframe(holdout_data).values():
         units, _ = build_episodes(
             patient_df,
             context_length=context_length,
@@ -58,12 +69,10 @@ def evaluate(
             stride=stride,
         )
         for unit in units:
-            prediction = np.asarray(
-                model(unit["context"], forecast_length), dtype=float
+            predictions.append(
+                np.asarray(model(unit["context"], forecast_length), dtype=float)
             )
-            error = prediction - unit["target"]
-            abs_errors.append(np.abs(error))
-            sq_errors.append(np.square(error))
+            targets.append(np.asarray(unit["target"], dtype=float))
             num_units += 1
 
     if num_units == 0:
@@ -72,10 +81,13 @@ def evaluate(
             "against the series length."
         )
 
-    flat_abs = np.concatenate(abs_errors)
-    flat_sq = np.concatenate(sq_errors)
+    metrics = compute_regression_metrics(
+        np.concatenate(predictions), np.concatenate(targets)
+    )
     return {
-        "mae": float(flat_abs.mean()),
-        "rmse": float(np.sqrt(flat_sq.mean())),
+        "rmse": metrics["rmse"],
+        "mae": metrics["mae"],
+        "mse": metrics["mse"],
+        "mape": metrics["mape"],
         "num_units": num_units,
     }
