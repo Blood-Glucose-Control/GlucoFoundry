@@ -1,17 +1,17 @@
 # Gluroo → private fork: extraction plan
 
-**Status:** In progress. History-handling decision (Phase E) is **open** (see below).
+**Status:** Complete. Public is Gluroo-free; Gluroo lives in the private fork.
+History-handling decision **resolved: forward-only (Phase E skipped)**.
 
-**Progress (2026-11-29):**
+**Progress (2026-11-30):**
 
 - ✅ **Phase A** — Gluroo preserved in the private repo `RobotPsychologist/gluroo-foundry`.
 - ✅ **Phase B** — public enablers merged: relocated generic cleaning (PR #131),
   pluggable dataset registry (PR #132).
-- 🟢 **Phase D** — public removal in PR #133 (review-clean). *Done before Phase C
-  — see the revised Ordering below.*
-- ⬜ **Phase C** — re-add Gluroo as a `gluroo_private/` plugin in the fork, after
-  #133 merges and the fork syncs upstream.
-- ⬜ **Phase E** — optional history rewrite (decision open).
+- ✅ **Phase D** — public removal merged (PR #133); docs/examples/tests scrubbed.
+- ✅ **Phase C** — Gluroo re-added to the fork as the `gluroo_private/` plugin
+  (gluroo-foundry#1), validated (discovery + `get_loader("gluroo")`).
+- ⏭️ **Phase E** — **skipped** (see the resolved decision below).
 
 **Goal:** Remove the private Gluroo dataset loader (and its proprietary
 TimescaleDB schema) from the public GlucoFoundry repo while preserving it in a
@@ -53,7 +53,16 @@ registry wiring): the `test_list_available_datasets` assertion in
 names the already-removed `kaggle_brisT1D`), `.gitignore`, and the dedicated
 Gluroo sections in `docs/user-guide/datasets/data-preparation.md`.
 
-## Open decision: git history
+## Decision: git history — resolved (forward-only; no rewrite)
+
+**Decided (2026-11-30): keep forward-only removal; do not rewrite history.** The
+repo is **public** (since 2026-11-03) with an **active fork**
+(`liya-zhu/GlucoFoundry`) that copied the history, so Gluroo + its DB schema are
+already exposed and a rewrite cannot retract them (fork networks + caches retain
+objects). A force-push would also break that fork, open PR #123, every clone, and
+the private fork's clean upstream-sync — for no real confidentiality gain on a
+moderately-sensitive TimescaleDB schema. Treat the schema as already-public. The
+(not-taken) rewrite mechanics are kept in Phase E for reference.
 
 The repo is **public** (since 2026-11-03, 1 fork); Gluroo + its DB schema are in
 history.
@@ -149,7 +158,9 @@ merges never conflict. This needs **no edits to shared public files** → do it
 
 Run the full suite (`pytest --ignore=tests/models`) + `mkdocs build --strict`.
 
-## Phase E — Optional history rewrite
+## Phase E — Optional history rewrite (NOT taken)
+
+> **Decision: skipped** — see "Decision: git history" above. Kept for reference.
 
 Only if the history decision lands on "rewrite". **Narrow the filter to the
 truly-private paths** so the public `data_cleaner.py` history is preserved:
