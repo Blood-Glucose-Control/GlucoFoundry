@@ -1,0 +1,56 @@
+name: Reproducibility smoke
+
+# Proves a fresh clone installs and runs an example experiment end-to-end on the
+# base dependencies, producing its own artifacts (issue #8). No model-family
+# virtual environments and no dataset downloads are involved.
+
+on:
+  pull_request:
+    branches: [ main ]
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+jobs:
+  example-smoke:
+    name: Example smoke (fresh clone)
+    runs-on: ubuntu-latest
+
+    env:
+      GLUCOFOUNDRY_ARTIFACTS_ROOT: ${{ github.workspace }}/_smoke_artifacts
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.12'
+
+    - name: Install dependencies
+      env:
+        PIP_NO_CACHE_DIR: "1"
+      run: |
+        python -m pip install --upgrade pip
+        # Force CPU-only torch to avoid pulling large CUDA wheels.
+        pip install --index-url https://download.pytorch.org/whl/cpu torch
+        pip install -e .
+
+    - name: Run example experiment end-to-end
+      run: python -m experiments.example.run
+
+    - name: Assert run artifacts were produced
+      run: |
+        python - <<'PY'
+        import glob
+        import sys
+
+        hits = glob.glob(
+            "_smoke_artifacts/example/results/**/metrics.json", recursive=True
+        )
+        print("Produced artifacts:", hits)
+        if not hits:
+            sys.exit("No metrics.json artifact was produced by the example run.")
+        PY
