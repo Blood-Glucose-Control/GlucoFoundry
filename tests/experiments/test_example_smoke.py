@@ -88,7 +88,7 @@ def test_smoke_run_writes_artifacts_for_both_models(
     assert (results_root / "64ctx_12fh" / "forecast_comparison.png").is_file()
 
 
-def test_hpo_study_runs_and_improves(tmp_path: Path) -> None:
+def test_hpo_study_runs_to_completion(tmp_path: Path) -> None:
     from experiments.example.hpo.ridge.study import SPEC
     from src.workflows.hpo.engine import run_main as hpo_run_main
 
