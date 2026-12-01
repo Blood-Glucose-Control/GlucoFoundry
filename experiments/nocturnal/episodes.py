@@ -14,7 +14,6 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
-from src.data.preprocessing.data_splitting import split_multipatient_dataframe
 from src.data.preprocessing.gap_handling import interpolate_small_gaps
 from src.data.utils import get_patient_column
 from src.evaluation.episode_builders import SAMPLING_INTERVAL_MINUTES
@@ -196,12 +195,11 @@ def build_patient_episodes(
         Dict mapping patient_id -> list of episode dicts (each with 'patient_id' added).
     """
     patient_col = get_patient_column(holdout_data)
-    patient_frames = split_multipatient_dataframe(holdout_data, patient_col)
     episodes_by_patient: Dict[str, List[Dict[str, Any]]] = {}
 
     for pid in patients:
-        pdf = patient_frames.get(pid)
-        if pdf is None or pdf.empty:
+        pdf = holdout_data[holdout_data[patient_col] == pid]
+        if pdf.empty:
             continue
         if "datetime" in pdf.columns:
             pdf = pdf.set_index(pd.to_datetime(pdf["datetime"]))
