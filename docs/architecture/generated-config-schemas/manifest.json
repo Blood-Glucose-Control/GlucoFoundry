@@ -1,6 +1,10 @@
 {
   "schemas": [
     {
+      "file": "model_configs.baselines.schema.json",
+      "source_symbol": "src.config.schemas.model_configs.BaselinesModelConfigSchema"
+    },
+    {
       "file": "model_configs.cgm_jepa.schema.json",
       "source_symbol": "src.config.schemas.model_configs.CgmJepaModelConfigSchema"
     },

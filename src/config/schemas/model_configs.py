@@ -748,6 +748,38 @@ class GBMModelConfigSchema(AutoGluonModelConfigSchema):
         return values
 
 
+class BaselinesModelConfigSchema(BaseConfigSchema):
+    """Schema contract for the dependency-light ``baselines`` family.
+
+    A single schema whose ``model_name`` selects one of five point-forecast
+    variants (``naive_last``, ``mean``, ``drift``, ``seasonal_naive``,
+    ``linear``). Only ``linear`` trains (a scikit-learn Ridge), controlled by
+    ``ridge_alpha``. The family is univariate; ``covariate_cols`` is accepted for
+    pipeline compatibility but ignored by every variant.
+    """
+
+    model_type: Literal["baselines"] = Field(default="baselines")
+    training_mode: str = Field(default="from_scratch")
+    context_length: int = Field(default=288, gt=0)
+    forecast_length: int = Field(default=24, gt=0)
+
+    model_name: Literal["naive_last", "mean", "drift", "seasonal_naive", "linear"] = (
+        Field(default="naive_last")
+    )
+    ridge_alpha: float = Field(default=1.0, gt=0.0)
+
+    covariate_cols: list[str] = Field(default_factory=list)
+    target_col: str = Field(default="bg_mM", min_length=1)
+    patient_col: str = Field(default="patient_id", min_length=1)
+    time_col: str = Field(default="datetime", min_length=1)
+    interval_mins: int = Field(default=5, gt=0)
+
+    @field_validator("ridge_alpha", mode="before")
+    @classmethod
+    def _normalize_ridge_alpha(cls, value: Any) -> Any:
+        return _coerce_numeric_string(value, "ridge_alpha")
+
+
 class TTMSplitConfigSchema(BaseConfigSchema):
     """Schema contract for TTM train/val/test split configuration."""
 
@@ -1053,6 +1085,11 @@ def build_gbm_runtime_config(config_data: dict[str, Any]) -> dict[str, Any]:
     return _build_runtime_config("gbm", GBMModelConfigSchema, config_data)
 
 
+def build_baselines_runtime_config(config_data: dict[str, Any]) -> dict[str, Any]:
+    """Validate and normalize dependency-light baselines runtime config values."""
+    return _build_runtime_config("baselines", BaselinesModelConfigSchema, config_data)
+
+
 def build_ttm_runtime_config(config_data: dict[str, Any]) -> dict[str, Any]:
     """Validate and normalize TTM runtime config values."""
     return _build_runtime_config("ttm", TTMModelConfigSchema, config_data)
@@ -1064,6 +1101,10 @@ def build_cgm_jepa_runtime_config(config_data: dict[str, Any]) -> dict[str, Any]
 
 
 MODEL_CONFIG_ROUTES: dict[str, ModelConfigRoute] = {
+    "baselines": ModelConfigRoute(
+        schema_type=BaselinesModelConfigSchema,
+        runtime_adapter=build_baselines_runtime_config,
+    ),
     "chronos2": ModelConfigRoute(
         schema_type=Chronos2ModelConfigSchema,
         runtime_adapter=build_chronos2_runtime_config,

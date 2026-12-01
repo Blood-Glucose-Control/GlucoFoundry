@@ -9,6 +9,7 @@ _MODEL_MODULES: Dict[str, str] = {
     "chronos2": "src.models.chronos2",
     "tide": "src.models.tide",
     "gbm": "src.models.gbm",
+    "baselines": "src.models.baselines",
     "naive_baseline": "src.models.naive_baseline",
     "statistical": "src.models.statistical",
     "deepar": "src.models.deepar",

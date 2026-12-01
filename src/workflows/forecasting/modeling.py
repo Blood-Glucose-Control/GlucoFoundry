@@ -234,6 +234,7 @@ class ModelFactory:
             "moirai2": "Salesforce/moirai-2.0-R-small",
             "naive_baseline": "",
             "statistical": "",
+            "baselines": "",
             "deepar": "",
             "patchtst": "",
             "tft": "",
@@ -558,6 +559,22 @@ class ModelFactory:
                 },
             )
             return NaiveBaselineForecaster(NaiveBaselineConfig(**runtime_config))
+        if model_type == "baselines":
+            from ...models.baselines import BaselinesConfig, BaselinesForecaster
+
+            extra = dict(config.extra_config) if config.extra_config else {}
+            runtime_config = build_model_runtime_config(
+                model_type=model_type,
+                config_data={
+                    "model_type": "baselines",
+                    "context_length": config.context_length,
+                    "forecast_length": config.forecast_length,
+                    "model_name": extra.pop("model_name", "naive_last"),
+                    "covariate_cols": extra.pop("covariate_cols", []),
+                    **extra,
+                },
+            )
+            return BaselinesForecaster(BaselinesConfig(**runtime_config))
         if model_type == "statistical":
             from ...models.statistical import StatisticalConfig, StatisticalForecaster
 
@@ -698,7 +715,7 @@ class ModelFactory:
         raise ValueError(
             f"Unsupported model type: {model_type}. "
             "Supported types: sundial, ttm, chronos2, moment, timesfm, timesfm3, timegrad, tide, toto, moirai, moirai2, "
-            "naive_baseline, statistical, deepar, patchtst, tft, tsmixer, cgm_jepa"
+            "naive_baseline, statistical, baselines, deepar, patchtst, tft, tsmixer, cgm_jepa"
         )
 
     @staticmethod
@@ -1066,6 +1083,10 @@ class ModelFactory:
             from ...models.naive_baseline import NaiveBaselineForecaster
 
             return NaiveBaselineForecaster.load(model_path)
+        if model_type_lower == "baselines":
+            from ...models.baselines import BaselinesForecaster
+
+            return BaselinesForecaster.load(model_path)
         if model_type_lower == "statistical":
             from ...models.statistical import StatisticalForecaster
 
@@ -1097,5 +1118,5 @@ class ModelFactory:
         raise ValueError(
             f"Unsupported model type for loading: {model_type}. "
             "Supported types: sundial, ttm, chronos2, moment, timesfm, timesfm3, timegrad, tide, toto, moirai, moirai2, "
-            "naive_baseline, statistical, deepar, patchtst, tft, gbm, tsmixer, cgm_jepa"
+            "naive_baseline, statistical, baselines, deepar, patchtst, tft, gbm, tsmixer, cgm_jepa"
         )

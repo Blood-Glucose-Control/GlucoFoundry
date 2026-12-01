@@ -1,0 +1,80 @@
+{
+  "additionalProperties": false,
+  "description": "Schema contract for the dependency-light ``baselines`` family.\n\nA single schema whose ``model_name`` selects one of five point-forecast\nvariants (``naive_last``, ``mean``, ``drift``, ``seasonal_naive``,\n``linear``). Only ``linear`` trains (a scikit-learn Ridge), controlled by\n``ridge_alpha``. The family is univariate; ``covariate_cols`` is accepted for\npipeline compatibility but ignored by every variant.",
+  "properties": {
+    "context_length": {
+      "default": 288,
+      "exclusiveMinimum": 0,
+      "title": "Context Length",
+      "type": "integer"
+    },
+    "covariate_cols": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Covariate Cols",
+      "type": "array"
+    },
+    "forecast_length": {
+      "default": 24,
+      "exclusiveMinimum": 0,
+      "title": "Forecast Length",
+      "type": "integer"
+    },
+    "interval_mins": {
+      "default": 5,
+      "exclusiveMinimum": 0,
+      "title": "Interval Mins",
+      "type": "integer"
+    },
+    "model_name": {
+      "default": "naive_last",
+      "enum": [
+        "naive_last",
+        "mean",
+        "drift",
+        "seasonal_naive",
+        "linear"
+      ],
+      "title": "Model Name",
+      "type": "string"
+    },
+    "model_type": {
+      "const": "baselines",
+      "default": "baselines",
+      "title": "Model Type",
+      "type": "string"
+    },
+    "patient_col": {
+      "default": "patient_id",
+      "minLength": 1,
+      "title": "Patient Col",
+      "type": "string"
+    },
+    "ridge_alpha": {
+      "default": 1.0,
+      "exclusiveMinimum": 0.0,
+      "title": "Ridge Alpha",
+      "type": "number"
+    },
+    "target_col": {
+      "default": "bg_mM",
+      "minLength": 1,
+      "title": "Target Col",
+      "type": "string"
+    },
+    "time_col": {
+      "default": "datetime",
+      "minLength": 1,
+      "title": "Time Col",
+      "type": "string"
+    },
+    "training_mode": {
+      "default": "from_scratch",
+      "title": "Training Mode",
+      "type": "string"
+    }
+  },
+  "title": "BaselinesModelConfigSchema",
+  "type": "object"
+}

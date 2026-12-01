@@ -282,6 +282,65 @@ backend: not_a_real_backend
         load_model_config_from_yaml(config_path, model_type="gbm")
 
 
+BASELINES_SMOKE_CONFIG_PATH = _template_baseline("baselines")
+
+
+def test_baselines_model_config_validates_via_schema_loader() -> None:
+    loaded = load_model_config_from_yaml(
+        str(BASELINES_SMOKE_CONFIG_PATH), model_type="baselines"
+    )
+
+    assert loaded["model_type"] == "baselines"
+    assert loaded["model_name"] == "linear"
+    assert loaded["context_length"] > 0
+    assert loaded["forecast_length"] > 0
+
+
+def test_baselines_model_config_rejects_invalid_model_name(tmp_path: Path) -> None:
+    config_path = _write(
+        tmp_path / "baselines_bad_name.yaml",
+        """
+model_type: baselines
+context_length: 48
+forecast_length: 12
+model_name: not_a_real_variant
+""".strip(),
+    )
+
+    with pytest.raises(ValueError):
+        load_model_config_from_yaml(config_path, model_type="baselines")
+
+
+def test_baselines_runtime_adapter_coerces_ridge_alpha_string() -> None:
+    runtime = build_model_runtime_config(
+        "baselines",
+        {
+            "model_type": "baselines",
+            "context_length": 48,
+            "forecast_length": 12,
+            "model_name": "linear",
+            "ridge_alpha": "0.5",
+        },
+    )
+    assert runtime["ridge_alpha"] == pytest.approx(0.5)
+    assert runtime["model_name"] == "linear"
+
+
+def test_baselines_runtime_adapter_reports_unknown_field() -> None:
+    with pytest.raises(ValueError) as exc_info:
+        build_model_runtime_config(
+            "baselines",
+            {
+                "model_type": "baselines",
+                "context_length": 48,
+                "forecast_length": 12,
+                "unknown_field": True,
+            },
+        )
+
+    assert "unknown_field" in str(exc_info.value)
+
+
 def test_tsmixer_model_config_normalizes_lr_alias(tmp_path: Path) -> None:
     config_path = _write(
         tmp_path / "tsmixer_lr_alias.yaml",
@@ -752,6 +811,7 @@ def test_tsmixer_smoke_profile_builds_runtime_payload() -> None:
 def test_model_config_registry_exposes_tsmixer_schema_and_adapter() -> None:
     registered = get_registered_model_config_types()
     for model_type in [
+        "baselines",
         "chronos2",
         "deepar",
         "moment",
@@ -772,6 +832,7 @@ def test_model_config_registry_exposes_tsmixer_schema_and_adapter() -> None:
         assert model_type in registered
     assert get_model_config_schema("sundial") is not None
     assert get_model_config_schema("tsmixer") is not None
+    assert get_model_config_schema("baselines") is not None
     assert get_model_config_schema("deepar") is not None
     assert get_model_config_schema("ttm") is not None
     assert get_model_config_schema("moment") is not None

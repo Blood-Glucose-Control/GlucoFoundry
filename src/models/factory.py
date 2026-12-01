@@ -16,6 +16,7 @@ SUPPORTED_MODEL_TYPES = (
     "timesfm3",
     "tide",
     "gbm",
+    "baselines",
     "naive_baseline",
     "statistical",
     "deepar",
