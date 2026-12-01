@@ -97,8 +97,8 @@ def evaluate_nocturnal_forecasting(
         overall_brier, and quantile_levels.
     """
     patient_col = get_patient_column(holdout_data)
-    patients = holdout_data[patient_col].unique()
     patient_frames = split_multipatient_dataframe(holdout_data, patient_col)
+    patients = list(patient_frames)
 
     # --- Phase 1: Build episodes for all patients ---
     # Collect episodes and track which patient each belongs to.
