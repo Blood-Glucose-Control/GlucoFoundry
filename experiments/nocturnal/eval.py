@@ -25,7 +25,9 @@ import numpy as np
 import pandas as pd
 
 from experiments.nocturnal.episodes import build_midnight_episodes
+from src.data.preprocessing.data_splitting import split_multipatient_dataframe
 from src.data.utils import get_patient_column
+from src.evaluation.episode_builders import SAMPLING_INTERVAL_MINUTES
 from src.evaluation.metrics import compute_regression_metrics
 from src.evaluation.metrics.probabilistic import (
     compute_brier_score,
@@ -39,7 +41,6 @@ from src.evaluation.metrics.probabilistic import (
 from src.evaluation.metrics.shape import DILATE_COLUMNS, compute_dilate_metrics
 
 # Constants
-SAMPLING_INTERVAL_MINUTES = 5
 STEPS_PER_HOUR = 60 // SAMPLING_INTERVAL_MINUTES
 HYPO_THRESHOLD_MMOL = 3.9
 
@@ -97,6 +98,7 @@ def evaluate_nocturnal_forecasting(
     """
     patient_col = get_patient_column(holdout_data)
     patients = holdout_data[patient_col].unique()
+    patient_frames = split_multipatient_dataframe(holdout_data, patient_col)
 
     # --- Phase 1: Build episodes for all patients ---
     # Collect episodes and track which patient each belongs to.
@@ -105,7 +107,7 @@ def evaluate_nocturnal_forecasting(
     context_dfs = []
 
     for patient_id in patients:
-        patient_df = holdout_data[holdout_data[patient_col] == patient_id].copy()
+        patient_df = patient_frames[patient_id]
 
         # Set DatetimeIndex if not already set
         if not isinstance(patient_df.index, pd.DatetimeIndex):
@@ -292,7 +294,7 @@ def evaluate_nocturnal_forecasting(
         all_actuals_arrays.append(target)
         all_episode_ids.append(ep_id)
 
-        ep_rmse = float(np.sqrt(np.mean((pred - target) ** 2)))
+        ep_rmse = compute_regression_metrics(pred, target)["rmse"]
 
         # Shape-aware metrics (DILATE at 3 gamma values → 9 scalars)
         ep_dilate = compute_dilate_metrics(pred, target) if compute_dilate else {}
@@ -364,7 +366,7 @@ def evaluate_nocturnal_forecasting(
     # Overall metrics (concatenated predictions, consistent with per-patient)
     all_preds = np.concatenate([ep["pred"] for ep in all_episode_results])
     all_targets = np.concatenate([ep["target_bg"] for ep in all_episode_results])
-    overall_rmse = float(np.sqrt(np.mean((all_preds - all_targets) ** 2)))
+    overall_rmse = compute_regression_metrics(all_preds, all_targets)["rmse"]
 
     # Mean discontinuity (ignoring NaN)
     valid_discs = [d for d in discontinuities if not np.isnan(d)]
