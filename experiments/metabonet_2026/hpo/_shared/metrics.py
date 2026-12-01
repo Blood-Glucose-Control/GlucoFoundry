@@ -19,6 +19,8 @@ from typing import Dict
 
 import numpy as np
 
+from src.evaluation.metrics.regression import compute_regression_metrics
+
 # Clinical horizons required by the challenge and their forecast-step indices
 # (1-based step count at 5-minute sampling).
 HORIZON_MINUTES: tuple[int, ...] = (30, 60, 90, 120)
@@ -31,7 +33,7 @@ def rmse(pred: Sequence[float], true: Sequence[float]) -> float:
     t = np.asarray(true, dtype=float)
     if p.size == 0:
         return float("nan")
-    return float(np.sqrt(np.mean((p - t) ** 2)))
+    return compute_regression_metrics(p, t)["rmse"]
 
 
 def mard(pred: Sequence[float], true: Sequence[float]) -> float:
