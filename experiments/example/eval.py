@@ -6,14 +6,16 @@
 Reuses the core toolkit utilities rather than re-implementing them:
 
 * :func:`src.data.preprocessing.data_splitting.split_multipatient_dataframe` to
-  iterate per subject, and
+  iterate per subject,
+* the ``src/models/baselines`` family's :meth:`predict` to produce each window's
+  forecast, and
 * :func:`src.evaluation.metrics.regression.compute_regression_metrics` for the
   scored metrics.
 """
 
 from __future__ import annotations
 
-from typing import Any, Callable
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -22,40 +24,40 @@ from experiments.example.data import TARGET_COL
 from experiments.example.episodes import build_episodes
 from src.data.preprocessing.data_splitting import split_multipatient_dataframe
 from src.evaluation.metrics.regression import compute_regression_metrics
-
-#: Type of a forecasting baseline: ``(context, horizon) -> predictions``.
-Predictor = Callable[[np.ndarray, int], np.ndarray]
+from src.models.base.base_model import BaseTimeSeriesFoundationModel
 
 
 def evaluate(
-    model: Predictor,
+    model: BaseTimeSeriesFoundationModel,
     holdout_data: pd.DataFrame,
     *,
     context_length: int = 64,
     forecast_length: int = 12,
     target_col: str = TARGET_COL,
     stride: int | None = None,
-    **kwargs: Any,
 ) -> dict[str, Any]:
     """Score ``model`` over every subject's windows and return flat metrics.
 
-    Builds evaluation units with :func:`build_episodes`, runs ``model`` over
-    them, and returns a flat metrics dict (``rmse``, ``mae``, ``mse``, ``mape``,
-    ``num_units``) computed by the shared regression-metrics helper.
+    Builds evaluation units with :func:`build_episodes`, wraps each unit's
+    context in a one-column DataFrame, calls the ``src/models/baselines``
+    family's :meth:`predict`, and returns a flat metrics dict (``rmse``,
+    ``mae``, ``mse``, ``mape``, ``num_units``) computed by the shared
+    regression-metrics helper.
 
     Args:
-        model: A ``(context, horizon) -> predictions`` callable.
+        model: A fitted (or zero-shot) ``src/models`` forecaster whose
+            ``predict`` accepts a DataFrame containing ``target_col`` and
+            returns a length-``forecast_length`` point forecast.
         holdout_data: Tidy multi-subject frame (``patient_id`` + ``target_col``).
         context_length: Past steps per unit.
         forecast_length: Future steps per unit.
-        target_col: Value column to forecast.
+        target_col: Value column to forecast (must match the model's
+            ``config.target_col``).
         stride: Window stride forwarded to :func:`build_episodes`.
-        **kwargs: Ignored; accepted for signature compatibility.
 
     Returns:
         A flat metrics dict including ``num_units``.
     """
-    del kwargs
     predictions: list[np.ndarray] = []
     targets: list[np.ndarray] = []
     num_units = 0
@@ -69,9 +71,8 @@ def evaluate(
             stride=stride,
         )
         for unit in units:
-            predictions.append(
-                np.asarray(model(unit["context"], forecast_length), dtype=float)
-            )
+            context_df = pd.DataFrame({target_col: unit["context"]})
+            predictions.append(np.asarray(model.predict(context_df), dtype=float))
             targets.append(np.asarray(unit["target"], dtype=float))
             num_units += 1
 

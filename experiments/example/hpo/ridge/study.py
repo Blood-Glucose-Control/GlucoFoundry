@@ -20,7 +20,8 @@ from typing import Any, Dict, Optional, Sequence
 from experiments.example.data import TARGET_COL, make_synthetic_cgm
 from experiments.example.hpo.ridge.objective import build_objective as _build_objective
 from experiments.example.hpo.ridge.search_space import RidgeSearchSpaceBounds
-from experiments.example.splitting import temporal_split, training_units
+from experiments.example.splitting import temporal_split
+from experiments.example.summarize import _EXPERIMENT_TYPE
 from src.experiments.registry import get_experiment_paths
 from src.workflows.hpo.engine import StudySpec, run_main
 
@@ -60,7 +61,7 @@ def build_bounds(config: Dict[str, Any]) -> RidgeSearchSpaceBounds:
 
 
 def build_data(config: Dict[str, Any]) -> Dict[str, Any]:
-    """Generate synthetic data and prepare train windows + the test series."""
+    """Generate synthetic data and prepare the train/test frames."""
     data_cfg = config["data"]
     context_length = int(data_cfg["context_length"])
     forecast_length = int(data_cfg["forecast_length"])
@@ -71,13 +72,13 @@ def build_data(config: Dict[str, Any]) -> Dict[str, Any]:
         seed=int(data_cfg["seed"]),
     )
     train_df, test_df = temporal_split(frame, float(data_cfg["train_frac"]))
+    # Throwaway training metadata for the per-trial Ridge fit lands in a
+    # reserved (``_``-prefixed) results subdir the summarizer skips.
+    train_output_dir = _paths().results / _EXPERIMENT_TYPE / "_hpo_train"
     return {
-        "train_units": training_units(
-            train_df,
-            context_length=context_length,
-            forecast_length=forecast_length,
-        ),
+        "train_df": train_df,
         "test_df": test_df,
+        "train_output_dir": str(train_output_dir),
         "context_length": context_length,
         "forecast_length": forecast_length,
     }

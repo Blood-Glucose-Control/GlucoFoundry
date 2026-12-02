@@ -8,8 +8,8 @@ Regenerate with:
 python -m experiments.example.run
 ```
 
-- `metrics.csv` — the trained `ridge_linear` model vs. the `carry_forward`
-  baseline (lower is better).
+- `metrics.csv` — the trained `linear` Ridge model vs. the `naive_last`
+  baseline, both from the `src/models/baselines` family (lower is better).
 - `forecast_comparison.png` — one test window: context history, the actual
   future, and each model's forecast.
 

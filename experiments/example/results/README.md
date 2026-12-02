@@ -7,10 +7,10 @@ folder:
 ```
 example_forecasting/
     <ctx>ctx_<fh>fh/
-        carry_forward/<timestamp>_synthetic_smoke/
+        naive_last/<timestamp>_synthetic_smoke/
             metrics.json
             predictions.csv
-        ridge_linear/<timestamp>_synthetic_smoke/
+        linear/<timestamp>_synthetic_smoke/
             metrics.json
             predictions.csv
         forecast_comparison.png
