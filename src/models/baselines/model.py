@@ -113,9 +113,12 @@ class BaselinesForecaster(BaseTimeSeriesFoundationModel):
             patient_col = self.config.patient_col
             if patient_col in train_data.columns:
                 for _, group in train_data.groupby(patient_col):
-                    series_list.append(group[target_col].to_numpy(dtype=float))
+                    ordered = self._ordered(group)
+                    series_list.append(ordered[target_col].to_numpy(dtype=float))
             else:
-                series_list.append(train_data[target_col].to_numpy(dtype=float))
+                series_list.append(
+                    self._ordered(train_data)[target_col].to_numpy(dtype=float)
+                )
         else:
             series_list.append(np.asarray(train_data, dtype=float).ravel())
 
@@ -236,6 +239,17 @@ class BaselinesForecaster(BaseTimeSeriesFoundationModel):
     # Private helpers
     # ------------------------------------------------------------------
 
+    def _ordered(self, frame: pd.DataFrame) -> pd.DataFrame:
+        """Return rows in chronological order when ``time_col`` is present.
+
+        Keeps windowing/forecasting correct even if the input panel is not
+        already time-sorted; a no-op when the frame has no ``time_col``.
+        """
+        time_col = self.config.time_col
+        if time_col in frame.columns:
+            return frame.sort_values(time_col)
+        return frame
+
     def _extract_context(self, data: pd.DataFrame) -> np.ndarray:
         """Return the non-empty target context series from ``data``."""
         target_col = self.config.target_col
@@ -244,7 +258,7 @@ class BaselinesForecaster(BaseTimeSeriesFoundationModel):
                 f"Input data is missing target column '{target_col}'. "
                 f"Available columns: {list(data.columns)}"
             )
-        context = data[target_col].to_numpy(dtype=float)
+        context = self._ordered(data)[target_col].to_numpy(dtype=float)
         if context.size == 0:
             raise ValueError("Context window is empty; cannot forecast.")
         return context

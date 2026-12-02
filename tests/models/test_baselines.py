@@ -144,6 +144,22 @@ class TestBaselineVariantForecasts:
         with pytest.raises(ValueError, match="missing target column"):
             model.predict(pd.DataFrame({"other": [1.0, 2.0]}))
 
+    def test_predict_sorts_by_time_col(self) -> None:
+        # Rows out of chronological order; the latest datetime holds bg 5.0.
+        data = pd.DataFrame(
+            {
+                "datetime": pd.to_datetime(
+                    ["2025-01-01 00:10", "2025-01-01 00:00", "2025-01-01 00:05"]
+                ),
+                "bg_mM": [5.0, 1.0, 3.0],
+            }
+        )
+        model = BaselinesForecaster(
+            BaselinesConfig(model_name="naive_last", forecast_length=2)
+        )
+        # Time-sorted series is [1.0, 3.0, 5.0]; naive_last -> 5.0, not raw last 3.0.
+        np.testing.assert_allclose(model.predict(data), [5.0, 5.0])
+
 
 def _synthetic_panel(n_patients: int = 3, n_steps: int = 200) -> pd.DataFrame:
     rng = np.random.default_rng(0)
