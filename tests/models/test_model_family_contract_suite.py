@@ -83,6 +83,11 @@ MODEL_FAMILY_CLASS_CONTRACT: dict[str, dict[str, object]] = {
         "model_class": "GBMForecaster",
         "allowed_model_bases": {"AutoGluonBaseModel"},
     },
+    "baselines": {
+        "config_class": "BaselinesConfig",
+        "model_class": "BaselinesForecaster",
+        "allowed_model_bases": {"BaseTimeSeriesFoundationModel"},
+    },
     "patchtst": {
         "config_class": "PatchTSTConfig",
         "model_class": "PatchTSTForecaster",

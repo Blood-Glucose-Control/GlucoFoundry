@@ -11,6 +11,7 @@ python -m src.config.schemas.json_schema_artifacts
 ```
 
 - [`manifest.json`](./manifest.json)
+- [`model_configs.baselines.schema.json`](./model_configs.baselines.schema.json) — `src.config.schemas.model_configs.BaselinesModelConfigSchema`
 - [`model_configs.cgm_jepa.schema.json`](./model_configs.cgm_jepa.schema.json) — `src.config.schemas.model_configs.CgmJepaModelConfigSchema`
 - [`model_configs.chronos2.schema.json`](./model_configs.chronos2.schema.json) — `src.config.schemas.model_configs.Chronos2ModelConfigSchema`
 - [`model_configs.deepar.schema.json`](./model_configs.deepar.schema.json) — `src.config.schemas.model_configs.DeepARModelConfigSchema`

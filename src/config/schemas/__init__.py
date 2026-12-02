@@ -7,6 +7,7 @@ from .data_configs import (
 )
 from .loader import load_yaml_as_schema
 from .model_configs import (
+    BaselinesModelConfigSchema,
     Chronos2ModelConfigSchema,
     DeepARModelConfigSchema,
     GBMModelConfigSchema,
@@ -24,6 +25,7 @@ from .model_configs import (
     TotoModelConfigSchema,
     TSMixerModelConfigSchema,
     TTMModelConfigSchema,
+    build_baselines_runtime_config,
     build_chronos2_runtime_config,
     build_deepar_runtime_config,
     build_gbm_runtime_config,
@@ -60,6 +62,7 @@ __all__ = [
     "Chronos2ModelConfigSchema",
     "DeepARModelConfigSchema",
     "GBMModelConfigSchema",
+    "BaselinesModelConfigSchema",
     "MomentModelConfigSchema",
     "MoiraiModelConfigSchema",
     "NaiveBaselineModelConfigSchema",
@@ -78,6 +81,7 @@ __all__ = [
     "build_chronos2_runtime_config",
     "build_deepar_runtime_config",
     "build_gbm_runtime_config",
+    "build_baselines_runtime_config",
     "build_moment_runtime_config",
     "build_moirai_runtime_config",
     "build_model_runtime_config",

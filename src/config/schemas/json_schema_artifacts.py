@@ -9,6 +9,7 @@ from typing import Any, NamedTuple
 from .base import BaseConfigSchema
 from .data_configs import HoldoutConfigSchema
 from .model_configs import (
+    BaselinesModelConfigSchema,
     CgmJepaModelConfigSchema,
     Chronos2ModelConfigSchema,
     DeepARModelConfigSchema,
@@ -44,6 +45,11 @@ class SchemaArtifactSpec(NamedTuple):
 
 
 SCHEMA_ARTIFACT_SPECS: tuple[SchemaArtifactSpec, ...] = (
+    SchemaArtifactSpec(
+        filename="model_configs.baselines.schema.json",
+        schema_type=BaselinesModelConfigSchema,
+        source_symbol="src.config.schemas.model_configs.BaselinesModelConfigSchema",
+    ),
     SchemaArtifactSpec(
         filename="model_configs.cgm_jepa.schema.json",
         schema_type=CgmJepaModelConfigSchema,
