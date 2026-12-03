@@ -11,6 +11,7 @@ for Optuna to minimize.
 
 from __future__ import annotations
 
+import os
 from typing import Any, Callable, Dict, Sequence
 
 import optuna
@@ -50,7 +51,10 @@ def build_objective(
                 use_cpu=True,
             )
         )
-        model.fit(train_df, output_dir=train_output_dir)
+        # Per-trial output dir: fit() writes training_metadata.json + the Ridge
+        # checkpoint, so parallel/sequential trials must not share one directory.
+        trial_output_dir = os.path.join(train_output_dir, f"trial_{trial.number}")
+        model.fit(train_df, output_dir=trial_output_dir)
         metrics = evaluate(
             model,
             test_df,
