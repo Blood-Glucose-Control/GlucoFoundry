@@ -1,16 +1,12 @@
 # Copyright (c) 2025 Blood-Glucose-Control
 # SPDX-License-Identifier: Apache-2.0
 
-"""Train/test splitting and window helpers shared by the run driver and sweep."""
+"""Train/test splitting helper shared by the run driver and sweep."""
 
 from __future__ import annotations
 
-from typing import Any
-
 import pandas as pd
 
-from experiments.example.data import TARGET_COL
-from experiments.example.episodes import build_episodes
 from src.data.preprocessing.data_splitting import split_multipatient_dataframe
 
 #: Time column used to order each subject's rows before windowing/splitting.
@@ -45,20 +41,3 @@ def temporal_split(
         pd.concat(train_parts, ignore_index=True),
         pd.concat(test_parts, ignore_index=True),
     )
-
-
-def training_units(
-    train_data: pd.DataFrame, *, context_length: int, forecast_length: int
-) -> list[dict[str, Any]]:
-    """Dense (partly overlapping) training windows across all subjects."""
-    units: list[dict[str, Any]] = []
-    for patient_df in split_multipatient_dataframe(train_data).values():
-        patient_units, _ = build_episodes(
-            _ordered(patient_df),
-            context_length=context_length,
-            forecast_length=forecast_length,
-            target_col=TARGET_COL,
-            stride=forecast_length,
-        )
-        units.extend(patient_units)
-    return units
