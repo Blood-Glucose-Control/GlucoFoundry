@@ -35,15 +35,10 @@ class ModelRegistry:
                 "elapsed_time_seconds",
                 "status",
                 # Hardware Information
-                "node_name",
                 "gpu_type",
                 "gpu_memory_gb",
                 "cpu_count",
                 "total_memory_gb",
-                "cpus_per_task",
-                "mem_per_cpu_gb",
-                "partition",
-                "time_limit",
                 # Model Configuration
                 "model_path",
                 "context_length",
@@ -86,11 +81,9 @@ class ModelRegistry:
                 writer = csv.writer(f)
                 writer.writerow(headers)
 
-    def register_run_start(
-        self, run_dir, config=None, slurm_info=None, hardware_info=None
-    ):
+    def register_run_start(self, run_dir, config=None, hardware_info=None):
         """Register the start of a new training run"""
-        run_info = self._extract_run_info(run_dir, config, slurm_info, hardware_info)
+        run_info = self._extract_run_info(run_dir, config, hardware_info)
         run_info["status"] = "running"
         run_info["start_time"] = datetime.now().isoformat()
 
@@ -188,9 +181,7 @@ class ModelRegistry:
 
         df.to_csv(self.registry_path, index=False)
 
-    def _extract_run_info(
-        self, run_dir, config=None, slurm_info=None, hardware_info=None
-    ):
+    def _extract_run_info(self, run_dir, config=None, hardware_info=None):
         """Extract run information from various sources"""
         run_path = Path(run_dir)
         run_info = {}
@@ -279,14 +270,6 @@ class ModelRegistry:
             run_info["eval_frequency"] = evaluation_config.get("eval_frequency", None)
             run_info["eval_batch_size"] = evaluation_config.get("eval_batch_size", None)
             run_info["metrics"] = evaluation_config.get("metrics", [])
-
-        # SLURM information
-        if slurm_info:
-            run_info["node_name"] = slurm_info.get("node_name", "")
-            run_info["cpus_per_task"] = slurm_info.get("cpus_per_task", "")
-            run_info["mem_per_cpu_gb"] = slurm_info.get("mem_per_cpu_gb", "")
-            run_info["partition"] = slurm_info.get("partition", "")
-            run_info["time_limit"] = slurm_info.get("time_limit", "")
 
         # Hardware information
         if hardware_info:
