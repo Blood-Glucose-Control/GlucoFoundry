@@ -842,9 +842,11 @@ def _collect_workflow_output_paths(output_dir: Path) -> Dict[str, list[str]]:
 def _collect_metrics_history(*payloads: Optional[Dict[str, Any]]) -> list:
     """Extract tidy per-step metric records from training result payloads.
 
-    Looks for a ``training_history`` (optionally wrapping an HF-Trainer
-    ``log_history``) or a top-level ``log_history`` in each payload and returns
-    the first non-empty normalized history. Returns ``[]`` when none is present.
+    Payloads are inspected in order and the first with a usable history wins, so
+    callers pass the latest training phase first (e.g. resumed step 7 before the
+    pre-resume step 5). Looks for a ``training_history`` (optionally wrapping an
+    HF-Trainer ``log_history``) or a top-level ``log_history`` in each payload.
+    Returns ``[]`` when none is present.
     """
     for payload in payloads:
         if not isinstance(payload, dict):
@@ -1327,7 +1329,7 @@ def run_with_args(args: argparse.Namespace) -> int:
             prediction_paths=output_paths["prediction_paths"],
             plot_paths=output_paths["plot_paths"],
             key_metrics=_collect_workflow_key_metrics(train_results, resumed_results),
-            metrics_history=_collect_metrics_history(train_results, resumed_results),
+            metrics_history=_collect_metrics_history(resumed_results, train_results),
             status=status,
             failure_message=failure_message,
         )

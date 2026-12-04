@@ -103,7 +103,12 @@ def compute_data_snapshot_ids(data_config_paths: list[str] | None) -> list[str]:
 
 
 def _metric_split(metric: str, default_split: str) -> tuple[str, str]:
-    for prefix, split in (("eval_", "val"), ("val_", "val"), ("test_", "test")):
+    for prefix, split in (
+        ("eval_", "val"),
+        ("val_", "val"),
+        ("test_", "test"),
+        ("train_", "train"),
+    ):
         if metric.startswith(prefix):
             return split, metric[len(prefix) :]
     return default_split, metric

@@ -159,6 +159,28 @@ def test_normalize_metrics_history_dict_shape() -> None:
     } in records
 
 
+def test_normalize_metrics_history_overlays_train_and_val_by_metric() -> None:
+    # Explicit train_/val_ prefixes must normalize to the same metric name so the
+    # two splits can be overlaid for overfitting monitoring.
+    records = normalize_metrics_history(
+        [{"epoch": 1, "train_loss": 0.5, "val_loss": 0.7}]
+    )
+    assert {
+        "step": None,
+        "epoch": 1,
+        "split": "train",
+        "metric": "loss",
+        "value": 0.5,
+    } in records
+    assert {
+        "step": None,
+        "epoch": 1,
+        "split": "val",
+        "metric": "loss",
+        "value": 0.7,
+    } in records
+
+
 def test_normalize_metrics_history_unknown_returns_empty() -> None:
     assert normalize_metrics_history(None) == []
     assert normalize_metrics_history("not-a-history") == []
