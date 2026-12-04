@@ -839,7 +839,9 @@ def _collect_workflow_output_paths(output_dir: Path) -> Dict[str, list[str]]:
     }
 
 
-def _collect_metrics_history(*payloads: Optional[Dict[str, Any]]) -> list:
+def _collect_metrics_history(
+    *payloads: Optional[Dict[str, Any]],
+) -> list[dict[str, Any]]:
     """Extract tidy per-step metric records from training result payloads.
 
     Payloads are inspected in order and the first with a usable history wins, so

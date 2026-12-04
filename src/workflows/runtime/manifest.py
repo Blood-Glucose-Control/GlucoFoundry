@@ -11,7 +11,7 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 from ...utils import get_git_branch, get_git_commit_hash, is_git_dirty
 
@@ -213,7 +213,7 @@ def build_run_manifest(
     prediction_paths: list[str] | None = None,
     plot_paths: list[str] | None = None,
     key_metrics: Mapping[str, Any] | None = None,
-    metrics_history: list[Mapping[str, Any]] | None = None,
+    metrics_history: Sequence[Mapping[str, Any]] | None = None,
     status: str = "success",
     failure_message: str | None = None,
 ) -> dict[str, Any]:
