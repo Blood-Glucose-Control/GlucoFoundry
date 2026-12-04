@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import getpass
+import hashlib
 import json
 import os
 import socket
@@ -13,6 +14,9 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from ...utils import get_git_branch, get_git_commit_hash, is_git_dirty
+
+#: Version of the run-manifest schema this module emits.
+MANIFEST_SCHEMA_VERSION = "2.0"
 
 
 def utc_now() -> datetime:
@@ -53,9 +57,7 @@ def detect_repository() -> str:
 
 
 def detect_launcher_type() -> str:
-    """Infer launcher type from runtime environment."""
-    if os.environ.get("SLURM_JOB_ID"):
-        return "slurm"
+    """Infer launcher type from runtime environment (``local`` or ``tmux``)."""
     if os.environ.get("TMUX"):
         return "tmux"
     return "local"
@@ -79,8 +81,111 @@ def collect_execution_context() -> dict[str, Any]:
         "user": getpass.getuser(),
         "python_version": sys.version.split()[0],
         "cuda_visible_devices": os.environ.get("CUDA_VISIBLE_DEVICES", ""),
-        "slurm_job_id": os.environ.get("SLURM_JOB_ID"),
     }
+
+
+def compute_data_snapshot_ids(data_config_paths: list[str] | None) -> list[str]:
+    """Return a content-hash identity for each data-config file.
+
+    A snapshot id is ``<name>:<sha256[:12]>`` of the config file's bytes — a
+    reproducible fingerprint of the exact data split/config used. Missing files
+    yield ``<name>:missing``.
+    """
+    snapshot_ids: list[str] = []
+    for raw_path in data_config_paths or []:
+        path = Path(raw_path)
+        try:
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()[:12]
+        except OSError:
+            digest = "missing"
+        snapshot_ids.append(f"{path.name}:{digest}")
+    return snapshot_ids
+
+
+def _metric_split(metric: str, default_split: str) -> tuple[str, str]:
+    for prefix, split in (("eval_", "val"), ("val_", "val"), ("test_", "test")):
+        if metric.startswith(prefix):
+            return split, metric[len(prefix) :]
+    return default_split, metric
+
+
+def _coerce_float(value: Any) -> float | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def normalize_metrics_history(
+    training_history: Any, *, default_split: str = "train"
+) -> list[dict[str, Any]]:
+    """Flatten a model's training history into tidy metric records.
+
+    Accepts the common shapes emitted by the model layer:
+
+    - a list of per-step/epoch dicts (HF ``Trainer`` ``log_history`` style),
+      e.g. ``[{"epoch": 1, "step": 100, "loss": 0.5, "eval_loss": 0.4}, ...]``;
+    - a mapping of ``metric -> value`` or ``metric -> list[value]``.
+
+    Returns ``{"step", "epoch", "split", "metric", "value"}`` records
+    (``step``/``epoch`` may be ``None``). ``split`` is inferred from the key
+    prefix (``eval_``/``val_`` -> ``val``, ``test_`` -> ``test``, else
+    ``default_split``). Unknown shapes return ``[]``.
+    """
+    records: list[dict[str, Any]] = []
+    if isinstance(training_history, list):
+        for entry in training_history:
+            if not isinstance(entry, Mapping):
+                continue
+            step = entry.get("step")
+            epoch = entry.get("epoch")
+            for key, value in entry.items():
+                if key in {"step", "epoch"}:
+                    continue
+                coerced = _coerce_float(value)
+                if coerced is None:
+                    continue
+                split, metric = _metric_split(str(key), default_split)
+                records.append(
+                    {
+                        "step": step,
+                        "epoch": epoch,
+                        "split": split,
+                        "metric": metric,
+                        "value": coerced,
+                    }
+                )
+    elif isinstance(training_history, Mapping):
+        for key, value in training_history.items():
+            split, metric = _metric_split(str(key), default_split)
+            if isinstance(value, list):
+                for idx, item in enumerate(value):
+                    coerced = _coerce_float(item)
+                    if coerced is not None:
+                        records.append(
+                            {
+                                "step": idx,
+                                "epoch": None,
+                                "split": split,
+                                "metric": metric,
+                                "value": coerced,
+                            }
+                        )
+            else:
+                coerced = _coerce_float(value)
+                if coerced is not None:
+                    records.append(
+                        {
+                            "step": None,
+                            "epoch": None,
+                            "split": split,
+                            "metric": metric,
+                            "value": coerced,
+                        }
+                    )
+    return records
 
 
 def build_run_manifest(
@@ -103,6 +208,7 @@ def build_run_manifest(
     prediction_paths: list[str] | None = None,
     plot_paths: list[str] | None = None,
     key_metrics: Mapping[str, Any] | None = None,
+    metrics_history: list[Mapping[str, Any]] | None = None,
     status: str = "success",
     failure_message: str | None = None,
 ) -> dict[str, Any]:
@@ -116,8 +222,14 @@ def build_run_manifest(
         0.0,
         (ended_at_utc - started_at_utc).total_seconds(),
     )
+    snapshot_ids = (
+        list(data_snapshot_ids)
+        if data_snapshot_ids is not None
+        else compute_data_snapshot_ids(data_config_paths)
+    )
 
     return {
+        "schema_version": MANIFEST_SCHEMA_VERSION,
         "run_id": run_id,
         "parent_run_id": parent_run_id,
         "workflow_name": workflow_name,
@@ -129,7 +241,7 @@ def build_run_manifest(
         **provenance,
         **context,
         "data_config_paths": data_config_paths or [],
-        "data_snapshot_ids": data_snapshot_ids or [],
+        "data_snapshot_ids": snapshot_ids,
         "model_config_path": model_config_path,
         "experiment_config_path": experiment_config_path,
         "seed": seed,
@@ -139,6 +251,7 @@ def build_run_manifest(
         "prediction_paths": prediction_paths or [],
         "plot_paths": plot_paths or [],
         "key_metrics": dict(key_metrics or {}),
+        "metrics_history": [dict(record) for record in metrics_history or []],
         "status": status,
         "failure_message": failure_message,
     }

@@ -195,9 +195,11 @@ lint/syntax green with no stale docs references.
 
 ## 12) Canonical experiment metadata schema
 
-Every experiment run should persist a machine-readable run manifest (JSON)
-containing:
+Every experiment run persists a machine-readable run manifest (JSON), written by
+`src/workflows/runtime/manifest.py` (schema version `2.0`). It contains:
 
+0. **Schema version**
+   - `schema_version` (e.g. `"2.0"`) so the contract can evolve detectably.
 1. **Identity**
    - `run_id`, `parent_run_id` (optional), `workflow_name`, `workflow_version`
 2. **Timing**
@@ -205,15 +207,21 @@ containing:
 3. **Code provenance**
    - `git_commit`, `git_branch`, `git_dirty`, `repository`
 4. **Execution context**
-   - `launcher_type` (`local|tmux|slurm`), `host`, `user`, `python_version`,
-     `cuda_visible_devices`, `slurm_job_id` (optional)
+   - `launcher_type` (`local|tmux`), `host`, `user`, `python_version`,
+     `cuda_visible_devices`
 5. **Inputs**
-   - `data_config_paths`, `data_snapshot_ids` (or validation report IDs),
-     `model_config_path`, `experiment_config_path` (optional), `seed`
+   - `data_config_paths`, `data_snapshot_ids` (content-hash fingerprints of the
+     data-config files: `<name>:<sha256[:12]>`), `model_config_path`,
+     `experiment_config_path` (optional), `seed`
 6. **Resolved runtime config**
    - fully resolved key runtime parameters after default resolution
 7. **Outputs**
    - `artifact_root`, `checkpoint_paths`, `prediction_paths`, `plot_paths`
 8. **Result summary**
-   - key metric dictionary, status (`success|failed|interrupted`),
-     failure message (if failed)
+   - `key_metrics` (final metric dictionary), `metrics_history` (tidy
+     per-step/epoch records: `{step, epoch, split, metric, value}`), `status`
+     (`success|failed|interrupted`), `failure_message` (if failed)
+
+The manifest is the tool-agnostic source of truth; experiment-tracking backends
+(e.g. MLflow) are optional sync targets that project these fields, never the
+contract.

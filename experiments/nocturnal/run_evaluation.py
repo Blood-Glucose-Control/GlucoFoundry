@@ -568,7 +568,6 @@ def main() -> int:
             started_at_utc=started_at_utc,
             ended_at_utc=ended_at_utc,
             data_config_paths=[str(Path(args.config_dir) / f"{args.dataset}.yaml")],
-            data_snapshot_ids=[],
             model_config_path=args.model_config,
             experiment_config_path=str(output_path / "experiment_config.json"),
             seed=_safe_int_from_env("SEED"),

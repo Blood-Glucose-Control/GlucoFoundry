@@ -39,6 +39,7 @@ from ..runtime.hardware import (
 )
 from ..runtime.manifest import (
     build_run_manifest,
+    normalize_metrics_history,
     utc_now,
     write_run_manifest,
 )
@@ -838,6 +839,27 @@ def _collect_workflow_output_paths(output_dir: Path) -> Dict[str, list[str]]:
     }
 
 
+def _collect_metrics_history(*payloads: Optional[Dict[str, Any]]) -> list:
+    """Extract tidy per-step metric records from training result payloads.
+
+    Looks for a ``training_history`` (optionally wrapping an HF-Trainer
+    ``log_history``) or a top-level ``log_history`` in each payload and returns
+    the first non-empty normalized history. Returns ``[]`` when none is present.
+    """
+    for payload in payloads:
+        if not isinstance(payload, dict):
+            continue
+        history = payload.get("training_history")
+        if isinstance(history, dict):
+            history = history.get("log_history", history)
+        if history is None:
+            history = payload.get("log_history")
+        records = normalize_metrics_history(history) if history is not None else []
+        if records:
+            return records
+    return []
+
+
 def _collect_workflow_key_metrics(
     train_results: Optional[Dict[str, Any]],
     resumed_results: Optional[Dict[str, Any]],
@@ -1287,7 +1309,6 @@ def run_with_args(args: argparse.Namespace) -> int:
                 str(Path(args.config_dir) / f"{dataset_name}.yaml")
                 for dataset_name in args.datasets
             ],
-            data_snapshot_ids=[],
             model_config_path=args.model_config,
             experiment_config_path=None,
             seed=_safe_int_from_env("SEED"),
@@ -1306,6 +1327,7 @@ def run_with_args(args: argparse.Namespace) -> int:
             prediction_paths=output_paths["prediction_paths"],
             plot_paths=output_paths["plot_paths"],
             key_metrics=_collect_workflow_key_metrics(train_results, resumed_results),
+            metrics_history=_collect_metrics_history(train_results, resumed_results),
             status=status,
             failure_message=failure_message,
         )
