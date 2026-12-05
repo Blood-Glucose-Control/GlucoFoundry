@@ -1,7 +1,7 @@
 # Copyright (c) 2025 Blood-Glucose-Control
 # SPDX-License-Identifier: Apache-2.0
 
-"""Shared visualization helpers for nocturnal forecasting post-run scripts."""
+"""Visualization helpers for the nocturnal forecasting recipe's post-run scripts."""
 
 from __future__ import annotations
 
