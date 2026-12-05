@@ -291,7 +291,6 @@ def _maybe_tracking_callback(
     def _emit_parent_run() -> None:
         if parent_emitted["done"]:
             return
-        parent_emitted["done"] = True
         now = utc_now()
         try:
             parent_manifest = build_run_manifest(
@@ -305,6 +304,11 @@ def _maybe_tracking_callback(
                 status="success",
             )
             sync_manifest_to_mlflow(parent_manifest)
+            # Mark done only after a successful sync so a transient failure on
+            # the first trial can be retried on the next one (otherwise the
+            # study-level parent run is permanently suppressed and trial runs
+            # never nest under it).
+            parent_emitted["done"] = True
         except Exception as exc:  # noqa: BLE001 - tracking must never break sweep
             logger.warning("MLflow parent-run sync failed: %s", exc)
 

@@ -228,3 +228,42 @@ def test_resolve_tracking_uri_falls_back_to_artifacts_root(
     resolved = _resolve_tracking_uri(manifest, None)
 
     assert resolved == str(tmp_path / "mlruns")
+
+
+def test_filter_literal_quoting() -> None:
+    from src.workflows.tracking.mlflow_adapter import _filter_literal
+
+    assert _filter_literal("plain") == "'plain'"
+    assert _filter_literal("o'brien") == '"o\'brien"'
+
+
+def test_sync_handles_run_id_with_single_quote(tmp_path) -> None:
+    """A run_id containing a single quote must not break the dedup filter."""
+    manifest = _manifest(run_id="o'brien_trial0")
+    tracking_uri = f"file:{tmp_path}"
+
+    first = sync_manifest_to_mlflow(manifest, tracking_uri=tracking_uri)
+    second = sync_manifest_to_mlflow(manifest, tracking_uri=tracking_uri)
+
+    assert first == second
+    mlflow.set_tracking_uri(tracking_uri)
+    runs = mlflow.search_runs(
+        experiment_names=["mlflow_adapter_test"], output_format="list"
+    )
+    assert len(runs) == 1
+
+
+def test_checkpoint_not_uploaded_twice(tmp_path, monkeypatch) -> None:
+    """With register_model, the checkpoint lives under model/ and not at root."""
+    monkeypatch.chdir(tmp_path)
+    checkpoint = tmp_path / "model.pt"
+    checkpoint.write_text("weights", encoding="utf-8")
+    manifest = _manifest(checkpoint_paths=[str(checkpoint)])
+    tracking_uri = f"file:{tmp_path}/store"
+
+    run_id = sync_manifest_to_mlflow(manifest, tracking_uri=tracking_uri)
+
+    mlflow.set_tracking_uri(tracking_uri)
+    names = [a.path for a in MlflowClient().list_artifacts(run_id)]
+    assert "model" in names
+    assert "model.pt" not in names

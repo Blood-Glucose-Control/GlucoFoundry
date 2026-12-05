@@ -72,6 +72,21 @@ def _stringify(value: Any, limit: int) -> str:
     return text[:limit]
 
 
+def _filter_literal(value: Any) -> str:
+    """Quote a value as an MLflow search-filter string literal.
+
+    MLflow's filter grammar has no in-literal escape for quotes, so a value
+    containing a single quote (e.g. a ``--study-name`` with an apostrophe)
+    would otherwise produce an invalid filter and make ``search_runs`` raise.
+    Wrap in double quotes when the value contains a single quote (and no double
+    quote); otherwise use single quotes.
+    """
+    text = str(value)
+    if "'" in text and '"' not in text:
+        return f'"{text}"'
+    return f"'{text}'"
+
+
 def _build_params(
     manifest: Mapping[str, Any], key_limit: int, val_limit: int
 ) -> dict[str, str]:
@@ -233,7 +248,7 @@ def sync_manifest_to_mlflow(
     # Idempotent dedup: reuse an existing run tagged with this manifest run id.
     existing = client.search_runs(
         [experiment.experiment_id],
-        filter_string=f"tags.{GLUCOFOUNDRY_RUN_ID_TAG} = '{run_id}'",
+        filter_string=f"tags.{GLUCOFOUNDRY_RUN_ID_TAG} = {_filter_literal(run_id)}",
         max_results=1,
     )
     existing_run_id = existing[0].info.run_id if existing else None
@@ -244,7 +259,9 @@ def sync_manifest_to_mlflow(
     if parent_run_id:
         parent_matches = client.search_runs(
             [experiment.experiment_id],
-            filter_string=(f"tags.{GLUCOFOUNDRY_RUN_ID_TAG} = '{parent_run_id}'"),
+            filter_string=(
+                f"tags.{GLUCOFOUNDRY_RUN_ID_TAG} = {_filter_literal(parent_run_id)}"
+            ),
             max_results=1,
         )
         if parent_matches:
@@ -287,9 +304,15 @@ def sync_manifest_to_mlflow(
                     step = 0
                 mlflow.log_metric(full_name, metric_value, step=int(step))
 
-            _log_output_artifacts(mlflow, manifest)
+            # Register the model first so its ``model/`` upload is the single
+            # copy of that checkpoint; the artifact logging below then skips it
+            # to avoid uploading the same checkpoint twice.
+            registered_path = None
             if register_model:
-                _maybe_register_model(mlflow, manifest, mlflow_run_id, exp_name)
+                registered_path = _maybe_register_model(
+                    mlflow, manifest, mlflow_run_id, exp_name
+                )
+            _log_output_artifacts(mlflow, manifest, skip=registered_path)
     except Exception:
         mlflow.end_run(status="FAILED")
         raise
@@ -299,10 +322,19 @@ def sync_manifest_to_mlflow(
     return mlflow_run_id
 
 
-def _log_output_artifacts(mlflow: Any, manifest: Mapping[str, Any]) -> None:
-    """Upload existing output paths from the manifest, skipping missing ones."""
+def _log_output_artifacts(
+    mlflow: Any, manifest: Mapping[str, Any], *, skip: str | None = None
+) -> None:
+    """Upload existing output paths from the manifest, skipping missing ones.
+
+    ``skip`` (if given) is a checkpoint path already uploaded elsewhere (e.g.
+    under ``model/`` by the registry step) and is not re-uploaded here.
+    """
+    skip_resolved = str(Path(skip)) if skip else None
     for field in ("checkpoint_paths", "prediction_paths", "plot_paths"):
         for raw_path in manifest.get(field) or []:
+            if skip_resolved is not None and str(Path(raw_path)) == skip_resolved:
+                continue
             path = Path(raw_path)
             if path.is_dir():
                 mlflow.log_artifacts(str(path))
@@ -315,20 +347,24 @@ def _maybe_register_model(
     manifest: Mapping[str, Any],
     mlflow_run_id: str,
     registry_name: str,
-) -> None:
+) -> str | None:
     """Best-effort register the first existing checkpoint in the registry.
 
     Logs the checkpoint under a ``model/`` artifact subdir and registers it.
     The local file store does not support the Model Registry, so failures are
     caught and logged at DEBUG — the run and its artifacts still succeed. Only
     database/HTTP backends support the registry.
+
+    Returns the checkpoint path that was uploaded under ``model/`` (so the
+    caller can avoid uploading it a second time), or ``None`` when there is no
+    existing checkpoint.
     """
     first_existing = next(
         (p for p in (manifest.get("checkpoint_paths") or []) if Path(p).exists()),
         None,
     )
     if first_existing is None:
-        return
+        return None
 
     checkpoint = Path(first_existing)
     if checkpoint.is_dir():
@@ -344,6 +380,8 @@ def _maybe_register_model(
         )
     except Exception as exc:  # noqa: BLE001 - registration must never break sync
         logger.debug("MLflow model registration skipped: %s", exc)
+
+    return str(first_existing)
 
 
 def _register_model_version(
