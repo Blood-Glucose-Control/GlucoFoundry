@@ -179,6 +179,7 @@ def load_runs(
         records.append(RunRecord(path=path, manifest=manifest))
     records.sort(
         key=lambda r: (
+            not r.manifest.get("started_at_utc"),  # missing timestamps sort last
             str(r.manifest.get("started_at_utc") or ""),
             r.run_id or "",
         )

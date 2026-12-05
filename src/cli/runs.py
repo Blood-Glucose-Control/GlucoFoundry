@@ -96,10 +96,13 @@ def _run_list(args: argparse.Namespace) -> int:
     columns = [*_DISPLAY_FIELDS, *selected_metrics]
 
     if args.sort_by:
-        rows.sort(
-            key=lambda r: (r.get(args.sort_by) is None, r.get(args.sort_by)),
-            reverse=args.desc,
-        )
+        # Partition so rows missing the sort column always land last (and the
+        # sort key never compares ``None`` against ``None``, which would raise).
+        col = args.sort_by
+        present = [r for r in rows if r.get(col) is not None]
+        missing = [r for r in rows if r.get(col) is None]
+        present.sort(key=lambda r: r[col], reverse=args.desc)
+        rows = present + missing
 
     if args.format == "json":
         print(json.dumps(rows, indent=2, default=str))

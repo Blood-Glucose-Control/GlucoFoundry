@@ -80,6 +80,19 @@ def test_load_runs_orders_by_started_at(tmp_path: Path) -> None:
     assert [r.run_id for r in runs] == ["early", "late"]
 
 
+def test_load_runs_sorts_missing_started_at_last(tmp_path: Path) -> None:
+    _write(tmp_path / "ts", "with-ts")
+    no_ts = tmp_path / "nots"
+    no_ts.mkdir()
+    (no_ts / "run_manifest.json").write_text(
+        json.dumps({"run_id": "no-ts"}), encoding="utf-8"
+    )
+
+    runs = load_runs(tmp_path)
+
+    assert [r.run_id for r in runs] == ["with-ts", "no-ts"]
+
+
 def test_key_metrics_drops_non_numeric(tmp_path: Path) -> None:
     _write(tmp_path / "r", "r", key_metrics={"rmse": 0.3, "note": "skip", "ok": True})
 

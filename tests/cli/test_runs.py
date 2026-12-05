@@ -136,3 +136,82 @@ def test_runs_best_missing_metric_returns_error(tmp_path, capsys) -> None:
 def test_runs_requires_subcommand() -> None:
     with pytest.raises(SystemExit):
         cli_main.main(["runs"])
+
+
+def test_runs_list_sort_by_metric(tmp_path, capsys) -> None:
+    _write(tmp_path, "hi", key_metrics={"rmse": 2.0})
+    _write(tmp_path, "lo", key_metrics={"rmse": 0.5})
+
+    cli_main.main(
+        [
+            "runs",
+            "list",
+            "--root",
+            str(tmp_path),
+            "--sort-by",
+            "rmse",
+            "--format",
+            "json",
+        ]
+    )
+    rows = json.loads(capsys.readouterr().out)
+    assert [r["run_id"] for r in rows] == ["lo", "hi"]
+
+    cli_main.main(
+        [
+            "runs",
+            "list",
+            "--root",
+            str(tmp_path),
+            "--sort-by",
+            "rmse",
+            "--desc",
+            "--format",
+            "json",
+        ]
+    )
+    rows = json.loads(capsys.readouterr().out)
+    assert [r["run_id"] for r in rows] == ["hi", "lo"]
+
+
+def test_runs_list_metrics_subset(tmp_path, capsys) -> None:
+    _write(tmp_path, "r", key_metrics={"rmse": 0.3, "mae": 0.1})
+
+    cli_main.main(
+        [
+            "runs",
+            "list",
+            "--root",
+            str(tmp_path),
+            "--metrics",
+            "rmse",
+            "--format",
+            "json",
+        ]
+    )
+    rows = json.loads(capsys.readouterr().out)
+    assert "rmse" in rows[0]
+    assert "mae" not in rows[0]
+
+
+def test_runs_list_sort_by_with_missing_values_does_not_crash(tmp_path, capsys) -> None:
+    _write(tmp_path, "has", key_metrics={"rmse": 0.5})
+    _write(tmp_path, "miss1", key_metrics={})
+    _write(tmp_path, "miss2", key_metrics={})
+
+    rc = cli_main.main(
+        [
+            "runs",
+            "list",
+            "--root",
+            str(tmp_path),
+            "--sort-by",
+            "rmse",
+            "--format",
+            "json",
+        ]
+    )
+    rows = json.loads(capsys.readouterr().out)
+
+    assert rc == 0
+    assert rows[0]["run_id"] == "has"
