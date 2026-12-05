@@ -235,6 +235,14 @@ def test_filter_literal_quoting() -> None:
 
     assert _filter_literal("plain") == "'plain'"
     assert _filter_literal("o'brien") == '"o\'brien"'
+    assert _filter_literal('say "hi"') == "'say \"hi\"'"
+
+
+def test_filter_literal_rejects_mixed_quotes() -> None:
+    from src.workflows.tracking.mlflow_adapter import _filter_literal
+
+    with pytest.raises(ValueError, match="both"):
+        _filter_literal('o\'brien said "hi"')
 
 
 def test_sync_handles_run_id_with_single_quote(tmp_path) -> None:

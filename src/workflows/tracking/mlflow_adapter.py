@@ -79,10 +79,17 @@ def _filter_literal(value: Any) -> str:
     containing a single quote (e.g. a ``--study-name`` with an apostrophe)
     would otherwise produce an invalid filter and make ``search_runs`` raise.
     Wrap in double quotes when the value contains a single quote (and no double
-    quote); otherwise use single quotes.
+    quote); otherwise use single quotes. A value containing *both* quote
+    characters cannot be represented at all, so fail fast with a clear error.
     """
     text = str(value)
-    if "'" in text and '"' not in text:
+    if "'" in text and '"' in text:
+        raise ValueError(
+            "Cannot build an MLflow search filter for a run id containing both "
+            f"single and double quotes: {text!r}. MLflow's filter grammar has no "
+            "in-literal escape; use a run id without mixed quote characters."
+        )
+    if "'" in text:
         return f'"{text}"'
     return f"'{text}'"
 
