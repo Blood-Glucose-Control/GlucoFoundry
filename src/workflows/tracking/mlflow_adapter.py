@@ -172,11 +172,17 @@ def _allow_file_store_if_needed(tracking_uri: str) -> None:
     fallback) is a local ``mlruns`` file store, enable it when the resolved URI
     is a file store. ``setdefault`` respects an explicit user override, and the
     flag is a harmless no-op on database/HTTP backends and on MLflow 2.x.
+
+    A Windows drive-letter path (e.g. ``C:\\mlruns``) parses with a
+    single-letter ``scheme`` (``c``), so single-letter schemes are treated as
+    file stores too; real backend schemes (``sqlite``, ``http``, ...) are
+    always multi-character.
     """
     import os
     from urllib.parse import urlparse
 
-    if urlparse(tracking_uri).scheme in ("", "file"):
+    scheme = urlparse(tracking_uri).scheme
+    if scheme in ("", "file") or len(scheme) == 1:
         os.environ.setdefault("MLFLOW_ALLOW_FILE_STORE", "true")
 
 

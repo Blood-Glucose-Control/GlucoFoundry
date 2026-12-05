@@ -9,6 +9,7 @@ These tests require the optional ``tracking`` extra.
 
 from __future__ import annotations
 
+import os
 from datetime import timedelta
 from typing import Any
 
@@ -275,3 +276,20 @@ def test_checkpoint_not_uploaded_twice(tmp_path, monkeypatch) -> None:
     names = [a.path for a in MlflowClient().list_artifacts(run_id)]
     assert "model" in names
     assert "model.pt" not in names
+
+
+def test_allow_file_store_for_windows_drive_letter(monkeypatch) -> None:
+    """A Windows drive-letter path parses with scheme 'c' but is a file store."""
+    from src.workflows.tracking.mlflow_adapter import _allow_file_store_if_needed
+
+    monkeypatch.delenv("MLFLOW_ALLOW_FILE_STORE", raising=False)
+    _allow_file_store_if_needed(r"C:\Users\x\mlruns")
+    assert os.environ.get("MLFLOW_ALLOW_FILE_STORE") == "true"
+
+
+def test_allow_file_store_not_set_for_db_backend(monkeypatch) -> None:
+    from src.workflows.tracking.mlflow_adapter import _allow_file_store_if_needed
+
+    monkeypatch.delenv("MLFLOW_ALLOW_FILE_STORE", raising=False)
+    _allow_file_store_if_needed("sqlite:///x.db")
+    assert "MLFLOW_ALLOW_FILE_STORE" not in os.environ
