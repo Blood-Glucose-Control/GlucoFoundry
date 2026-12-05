@@ -61,8 +61,7 @@ STAGES = ("frozen", "recent_cgm")
 RECENT_STEPS = 12  # last hour of the 5-min input
 
 # GlucoFM paper, Table 4, mean of Dexcom and Libre, in METRICS order
-# (trajectory, positive iAUC, peak rise, peak time). Taken from a summary of
-# the paper; check against the PDF.
+# (trajectory, positive iAUC, peak rise, peak time).
 PAPER = {
     "frozen": {
         "cgm_jepa": (26.50, 36.89, 31.36, 32.27),
@@ -95,9 +94,14 @@ def load_meal_events(
 
 @torch.no_grad()
 def embed(contexts: np.ndarray, checkpoint: str) -> np.ndarray:
-    """Mean-pooled frozen CGM-JEPA embedding, (N, 288) mg/dL -> (N, 96)."""
+    """Mean-pooled frozen CGM-JEPA embedding, (N, 288) mg/dL -> (N, 96).
+
+    The encoder expects z-scored glucose. The mean and sd are taken over all
+    pre-meal inputs of this sensor (no targets), not per training fold.
+    """
     encoder = CgmJepaEncoder.from_pretrained(subfolder=checkpoint).eval()
-    x = torch.tensor(contexts, dtype=torch.float32)
+    z = (contexts - contexts.mean()) / contexts.std()
+    x = torch.tensor(z, dtype=torch.float32)
     patches = x.reshape(len(x), CONTEXT_STEPS // encoder.patch_len, encoder.patch_len)
     return encoder(patches).mean(dim=1).numpy()
 

@@ -46,7 +46,8 @@ before and the 2 h after it, so the same meals are scored for each sensor. See
 the `episodes.py` docstring for the exact rules.
 
 - **Features:** the frozen CGM-JEPA encoder's mean-pooled embedding of the
-  24 h input (96 numbers). Stage `recent_cgm` adds the last hour of glucose.
+  24 h input (96 numbers). The input is z-scored, as the published weights
+  expect. Stage `recent_cgm` adds the last hour of glucose.
 - **Head:** MLP with two hidden layers (`head.py`), early-stopped on held-out
   training participants. The paper doesn't give head details; ours are in
   `HeadConfig`.
