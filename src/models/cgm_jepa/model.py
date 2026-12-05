@@ -13,8 +13,10 @@ Two operating modes (``config.freeze_encoder``):
 * frozen encoder -> only the head trains (linear-probe), or
 * fine-tune -> encoder trains at ``learning_rate * encoder_lr_mult``.
 
-Units: the encoder was pre-trained on raw mg/dL, so the net works in mg/dL.
-:meth:`fit` takes either ``(X, Y)`` mg/dL arrays or a DataFrame with ``bg_mM``;
+Units: the net works in mg/dL. The encoder expects z-scored glucose (as in the
+authors' downstream evaluation), so the net z-scores its input with a mean and
+sd computed from the training windows on the first fit and saved with the
+model. :meth:`fit` takes either ``(X, Y)`` mg/dL arrays or a DataFrame with ``bg_mM``;
 :meth:`predict` takes ``bg_mM`` and returns mmol/L (:meth:`predict_arrays` is the
 mg/dL version). Conversion happens at the boundary.
 """
@@ -82,6 +84,9 @@ class CgmJepaForecastNet(nn.Module):
         self.n_quantiles = n_quantiles
         self.token_pool = token_pool
         self.out_scale = float(out_scale_mgdl)
+        # Encoder input z-score stats (mg/dL); set from training data on first fit
+        self.register_buffer("input_mean", torch.tensor(140.0))
+        self.register_buffer("input_std", torch.tensor(60.0))
 
         d = encoder.embed_dim
         feat = {"mean": d, "last": d, "mean_last": 2 * d, "all": d * self.n_patches}[
@@ -114,7 +119,8 @@ class CgmJepaForecastNet(nn.Module):
 
     def forward(self, x: torch.Tensor, freeze_encoder: bool = False) -> torch.Tensor:
         b = x.size(0)
-        patches = x.reshape(b, self.n_patches, self.patch_len)
+        z = (x - self.input_mean) / self.input_std
+        patches = z.reshape(b, self.n_patches, self.patch_len)
         if freeze_encoder:
             with torch.no_grad():
                 tokens = self.encoder(patches)
@@ -357,6 +363,11 @@ class CgmJepaForecaster(BaseTimeSeriesFoundationModel):
         assert self.net is not None
         loader, val_loader, _ = self._prepare_training_data(train_data)
         net, device = self.net, self._device
+        if not self.is_fitted:
+            # Kept on later fits so a trained head sees the same input scale
+            x_train = loader.dataset.tensors[0]  # type: ignore[attr-defined]
+            net.input_mean.fill_(float(x_train.mean()))
+            net.input_std.fill_(max(float(x_train.std()), 1e-6))
         freeze = bool(cfg.freeze_encoder)
         for p in net.encoder.parameters():
             p.requires_grad = not freeze
