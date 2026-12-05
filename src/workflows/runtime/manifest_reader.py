@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -65,12 +66,19 @@ def default_artifacts_root() -> Path:
 
 
 def _coerce_float(value: Any) -> float | None:
+    """Coerce to a finite float, or ``None`` for bools, non-numbers, NaN/Inf.
+
+    JSON permits ``NaN``/``Infinity`` tokens (and the manifest writer emits
+    them), so a diverged metric could otherwise skew ``min``/``max`` in
+    :func:`best_run`. Non-finite values are treated as missing.
+    """
     if isinstance(value, bool):
         return None
     try:
-        return float(value)
+        result = float(value)
     except (TypeError, ValueError):
         return None
+    return result if math.isfinite(result) else None
 
 
 @dataclass(frozen=True)
@@ -97,9 +105,17 @@ class RunRecord:
 
     @property
     def key_metrics(self) -> dict[str, float]:
-        """Numeric ``key_metrics`` only (strings/bools dropped)."""
+        """Numeric, finite ``key_metrics`` only (strings/bools/NaN dropped).
+
+        A manifest whose ``key_metrics`` is malformed (e.g. a list rather than
+        a mapping) is treated as having no metrics so one bad file never breaks
+        enumeration.
+        """
+        raw = self.manifest.get("key_metrics")
+        if not isinstance(raw, dict):
+            return {}
         metrics: dict[str, float] = {}
-        for name, value in (self.manifest.get("key_metrics") or {}).items():
+        for name, value in raw.items():
             coerced = _coerce_float(value)
             if coerced is not None:
                 metrics[str(name)] = coerced

@@ -9,6 +9,7 @@ fixture manifests written by ``build_run_manifest`` / ``write_run_manifest``.
 
 from __future__ import annotations
 
+import json
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -85,6 +86,36 @@ def test_key_metrics_drops_non_numeric(tmp_path: Path) -> None:
     (record,) = load_runs(tmp_path)
 
     assert record.key_metrics == {"rmse": 0.3}
+
+
+def test_key_metrics_drops_non_finite(tmp_path: Path) -> None:
+    _write(tmp_path / "r", "r", key_metrics={"rmse": float("nan"), "mae": 0.5})
+
+    (record,) = load_runs(tmp_path)
+
+    assert record.key_metrics == {"mae": 0.5}
+
+
+def test_best_run_ignores_nan_metric(tmp_path: Path) -> None:
+    _write(tmp_path / "nan", "nan-run", key_metrics={"rmse": float("nan")})
+    _write(tmp_path / "ok", "ok-run", key_metrics={"rmse": 0.9})
+
+    assert best_run(load_runs(tmp_path), "rmse").run_id == "ok-run"
+
+
+def test_non_dict_key_metrics_is_treated_as_empty(tmp_path: Path) -> None:
+    # A malformed-but-valid manifest must not break enumeration.
+    manifest_dir = tmp_path / "bad"
+    manifest_dir.mkdir()
+    (manifest_dir / "run_manifest.json").write_text(
+        json.dumps({"run_id": "weird", "key_metrics": []}), encoding="utf-8"
+    )
+
+    (record,) = load_runs(tmp_path)
+
+    assert record.run_id == "weird"
+    assert record.key_metrics == {}
+    assert metric_names([record]) == []
 
 
 def test_filter_runs_by_status_and_workflow(tmp_path: Path) -> None:

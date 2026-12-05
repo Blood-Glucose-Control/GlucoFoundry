@@ -76,9 +76,15 @@ def _render_csv(rows: Sequence[dict[str, Any]], columns: Sequence[str]) -> str:
 def _run_list(args: argparse.Namespace) -> int:
     records = _load_filtered(args)
     if not records:
-        print(
-            f"No run manifests found under {args.root or '(default artifacts root)'}."
-        )
+        # Emit a valid empty payload for machine formats so piped consumers
+        # (the compare-view use case) never receive a non-structured line.
+        if args.format == "json":
+            print("[]")
+        elif args.format == "csv":
+            pass  # no rows and no known columns -> empty output
+        else:
+            where = args.root or "(default artifacts root)"
+            print(f"No run manifests found under {where}.")
         return 0
 
     selected_metrics = (

@@ -90,6 +90,14 @@ def test_runs_list_empty_root(tmp_path, capsys) -> None:
     assert "No run manifests found" in out
 
 
+def test_runs_list_empty_root_json_is_valid(tmp_path, capsys) -> None:
+    rc = cli_main.main(["runs", "list", "--root", str(tmp_path), "--format", "json"])
+    out = capsys.readouterr().out
+
+    assert rc == 0
+    assert json.loads(out) == []
+
+
 def test_runs_best_minimizes_by_default(tmp_path, capsys) -> None:
     _write(tmp_path, "hi", key_metrics={"rmse": 2.0})
     _write(tmp_path, "lo", key_metrics={"rmse": 0.5})
