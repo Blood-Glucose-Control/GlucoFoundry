@@ -8,7 +8,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Sequence
 
-from src.cli import new_experiment
+from src.cli import new_experiment, runs
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -18,6 +18,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
     new_experiment.add_parser(subparsers)
+    runs.add_parser(subparsers)
     return parser
 
 
