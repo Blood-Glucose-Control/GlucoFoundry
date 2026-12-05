@@ -100,3 +100,14 @@ def test_hpo_sweep_is_noop_without_flag(tmp_path, monkeypatch) -> None:
         )
         == []
     )
+
+
+def test_trial_status_maps_pruned_to_interrupted() -> None:
+    """Pruned trials are a normal outcome, not failures."""
+    from optuna.trial import TrialState
+
+    from src.workflows.hpo.engine import _trial_status
+
+    assert _trial_status(TrialState.COMPLETE) == "success"
+    assert _trial_status(TrialState.PRUNED) == "interrupted"
+    assert _trial_status(TrialState.FAIL) == "failed"

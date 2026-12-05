@@ -168,3 +168,63 @@ def test_register_model_false_skips_registry(tmp_path, monkeypatch) -> None:
 
     mlflow.set_tracking_uri(tracking_uri)
     assert mlflow.search_registered_models() == []
+
+
+def test_interrupted_status_maps_to_killed(tmp_path) -> None:
+    """A manifest status of 'interrupted' must surface as MLflow KILLED."""
+    manifest = _manifest(status="interrupted")
+    tracking_uri = f"file:{tmp_path}"
+
+    run_id = sync_manifest_to_mlflow(manifest, tracking_uri=tracking_uri)
+
+    mlflow.set_tracking_uri(tracking_uri)
+    run = MlflowClient().get_run(run_id)
+    assert run.info.status == "KILLED"
+    assert run.data.tags["status"] == "interrupted"
+
+
+def test_stepped_metric_keeps_step_zero(tmp_path) -> None:
+    """A record with step=0 and a truthy epoch must log at step 0, not epoch."""
+    manifest = _manifest(
+        metrics_history=[
+            {"step": 0, "epoch": 5, "split": "train", "metric": "loss", "value": 0.9},
+        ],
+        key_metrics={},
+    )
+    tracking_uri = f"file:{tmp_path}"
+
+    run_id = sync_manifest_to_mlflow(manifest, tracking_uri=tracking_uri)
+
+    mlflow.set_tracking_uri(tracking_uri)
+    history = MlflowClient().get_metric_history(run_id, "train_loss")
+    assert [p.step for p in history] == [0]
+
+
+def test_resync_does_not_duplicate_metric_points(tmp_path) -> None:
+    """Re-syncing the same manifest must not append duplicate metric points."""
+    manifest = _manifest()
+    tracking_uri = f"file:{tmp_path}"
+
+    run_id = sync_manifest_to_mlflow(manifest, tracking_uri=tracking_uri)
+    mlflow.set_tracking_uri(tracking_uri)
+    first = len(MlflowClient().get_metric_history(run_id, "train_loss"))
+
+    resynced = sync_manifest_to_mlflow(manifest, tracking_uri=tracking_uri)
+    second = len(MlflowClient().get_metric_history(run_id, "train_loss"))
+
+    assert resynced == run_id
+    assert second == first
+
+
+def test_resolve_tracking_uri_falls_back_to_artifacts_root(
+    tmp_path, monkeypatch
+) -> None:
+    from src.workflows.tracking.mlflow_adapter import _resolve_tracking_uri
+
+    monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
+    monkeypatch.setenv("GLUCOFOUNDRY_ARTIFACTS_ROOT", str(tmp_path))
+    manifest = _manifest()  # no artifact_root set
+
+    resolved = _resolve_tracking_uri(manifest, None)
+
+    assert resolved == str(tmp_path / "mlruns")

@@ -26,6 +26,15 @@ _DEFAULT_MAX_PARAM_VAL_LENGTH = 6000
 _DEFAULT_MAX_TAG_VAL_LENGTH = 5000
 _DEFAULT_MAX_ENTITY_KEY_LENGTH = 250
 
+#: Maps a run-manifest status to its terminal MLflow run status. ``interrupted``
+#: (e.g. a pruned HPO trial or a KeyboardInterrupt) maps to ``KILLED`` so it
+#: stays distinct from genuine failures; unknown statuses are treated as FAILED.
+_MLFLOW_RUN_STATUS = {
+    "success": "FINISHED",
+    "failed": "FAILED",
+    "interrupted": "KILLED",
+}
+
 
 def _import_mlflow() -> Any:
     """Import MLflow lazily, with an actionable error when it is missing."""
@@ -126,7 +135,9 @@ def _resolve_tracking_uri(manifest: Mapping[str, Any], tracking_uri: str | None)
     env_uri = os.environ.get("MLFLOW_TRACKING_URI")
     if env_uri:
         return env_uri
-    artifact_root = manifest.get("artifact_root")
+    artifact_root = manifest.get("artifact_root") or os.environ.get(
+        "GLUCOFOUNDRY_ARTIFACTS_ROOT"
+    )
     base = Path(artifact_root).expanduser() if artifact_root else Path(".")
     return str(base / "mlruns")
 
@@ -164,7 +175,8 @@ def sync_manifest_to_mlflow(
     tracking_uri:
         MLflow tracking URI. Precedence: this argument ->
         ``MLFLOW_TRACKING_URI`` env var -> a local ``mlruns`` file store under
-        the manifest's ``artifact_root`` (falling back to ``./mlruns``).
+        the manifest's ``artifact_root`` or ``GLUCOFOUNDRY_ARTIFACTS_ROOT``
+        (falling back to ``./mlruns`` only when neither is set).
     experiment_name:
         MLflow experiment name. Defaults to the manifest ``workflow_name``.
     register_model:
@@ -183,7 +195,9 @@ def sync_manifest_to_mlflow(
     -----
     The sync is idempotent: runs are deduplicated by the
     ``glucofoundry_run_id`` tag. Re-syncing the same manifest resumes the
-    existing MLflow run instead of creating a duplicate.
+    existing MLflow run instead of creating a duplicate, and does not re-log
+    params/metrics/artifacts (written once when the run is created), so metric
+    histories and registered model versions are never duplicated.
     """
     mlflow = _import_mlflow()
     from mlflow.tracking import MlflowClient
@@ -236,6 +250,7 @@ def sync_manifest_to_mlflow(
         if parent_matches:
             parent_mlflow_run_id = parent_matches[0].info.run_id
 
+    is_new_run = existing_run_id is None
     active = mlflow.start_run(run_id=existing_run_id)
     mlflow_run_id = active.info.run_id
     try:
@@ -243,33 +258,43 @@ def sync_manifest_to_mlflow(
             mlflow.set_tag(MLFLOW_PARENT_RUN_ID, parent_mlflow_run_id)
 
         mlflow.set_tags(_build_tags(manifest, MAX_TAG_VAL_LENGTH))
-        mlflow.log_params(
-            _build_params(manifest, MAX_ENTITY_KEY_LENGTH, MAX_PARAM_VAL_LENGTH)
-        )
 
-        for key, value in (manifest.get("key_metrics") or {}).items():
-            metric = _coerce_float(value)
-            if metric is not None:
-                mlflow.log_metric(str(key)[:MAX_ENTITY_KEY_LENGTH], metric)
+        # Content (params, metrics, artifacts, model) is immutable for a given
+        # manifest, and ``log_metric`` appends rather than replaces. Populate it
+        # only when the run is first created so re-syncing the same manifest is
+        # a true no-op that never duplicates metric points or model versions.
+        if is_new_run:
+            mlflow.log_params(
+                _build_params(manifest, MAX_ENTITY_KEY_LENGTH, MAX_PARAM_VAL_LENGTH)
+            )
 
-        for record in manifest.get("metrics_history") or []:
-            metric_name = record.get("metric")
-            metric_value = _coerce_float(record.get("value"))
-            if metric_name is None or metric_value is None:
-                continue
-            split = record.get("split") or "train"
-            full_name = f"{split}_{metric_name}"[:MAX_ENTITY_KEY_LENGTH]
-            step = record.get("step") or record.get("epoch") or 0
-            mlflow.log_metric(full_name, metric_value, step=int(step))
+            for key, value in (manifest.get("key_metrics") or {}).items():
+                metric = _coerce_float(value)
+                if metric is not None:
+                    mlflow.log_metric(str(key)[:MAX_ENTITY_KEY_LENGTH], metric)
 
-        _log_output_artifacts(mlflow, manifest)
-        if register_model:
-            _maybe_register_model(mlflow, manifest, mlflow_run_id, exp_name)
+            for record in manifest.get("metrics_history") or []:
+                metric_name = record.get("metric")
+                metric_value = _coerce_float(record.get("value"))
+                if metric_name is None or metric_value is None:
+                    continue
+                split = record.get("split") or "train"
+                full_name = f"{split}_{metric_name}"[:MAX_ENTITY_KEY_LENGTH]
+                step = record.get("step")
+                if step is None:
+                    step = record.get("epoch")
+                if step is None:
+                    step = 0
+                mlflow.log_metric(full_name, metric_value, step=int(step))
+
+            _log_output_artifacts(mlflow, manifest)
+            if register_model:
+                _maybe_register_model(mlflow, manifest, mlflow_run_id, exp_name)
     except Exception:
         mlflow.end_run(status="FAILED")
         raise
 
-    final_status = "FINISHED" if manifest.get("status") == "success" else "FAILED"
+    final_status = _MLFLOW_RUN_STATUS.get(str(manifest.get("status")), "FAILED")
     mlflow.end_run(status=final_status)
     return mlflow_run_id
 

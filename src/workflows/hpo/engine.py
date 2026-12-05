@@ -235,6 +235,23 @@ def _make_early_stopping_callback(patience: int):
     return _callback
 
 
+def _trial_status(state: Any) -> str:
+    """Map an Optuna trial state to a run-manifest status.
+
+    ``PRUNED`` is a normal, expected sweep outcome rather than a failure, so it
+    maps to ``interrupted`` (surfaced as MLflow ``KILLED``) to stay visually
+    distinct from genuine failures. ``COMPLETE`` -> ``success``; every other
+    terminal state (``FAIL`` etc.) -> ``failed``.
+    """
+    from optuna.trial import TrialState
+
+    if state == TrialState.COMPLETE:
+        return "success"
+    if state == TrialState.PRUNED:
+        return "interrupted"
+    return "failed"
+
+
 def _maybe_tracking_callback(
     config: Dict[str, Any],
     study_name: str,
@@ -246,8 +263,8 @@ def _maybe_tracking_callback(
     tracking with zero per-family code. It is enabled only when both:
 
     * ``GLUCOFOUNDRY_MLFLOW`` is set to a truthy value, and
-    * ``src.workflows.tracking.sync_manifest_to_mlflow`` imports successfully
-      (i.e. the optional ``[tracking]`` extra is installed).
+    * MLflow is importable (i.e. the optional ``[tracking]`` extra is
+      installed).
 
     When the flag is off or the extra is missing, this returns ``None`` so no
     callback is appended and the sweep runs with zero tracking overhead. A
@@ -257,12 +274,13 @@ def _maybe_tracking_callback(
     """
     if not os.environ.get("GLUCOFOUNDRY_MLFLOW"):
         return None
-    try:
-        from src.workflows.tracking import sync_manifest_to_mlflow
-    except Exception:  # noqa: BLE001 - extra not installed -> no-op callback
-        return None
+    import importlib.util
 
+    if importlib.util.find_spec("mlflow") is None:
+        # Optional [tracking] extra not installed -> no-op (zero overhead).
+        return None
     from src.workflows.runtime.manifest import build_run_manifest, utc_now
+    from src.workflows.tracking import sync_manifest_to_mlflow
 
     raw_paths = config.get("data_config_paths")
     data_config_paths = (
@@ -291,8 +309,6 @@ def _maybe_tracking_callback(
             logger.warning("MLflow parent-run sync failed: %s", exc)
 
     def _callback(_study: optuna.Study, trial: "optuna.trial.FrozenTrial") -> None:
-        from optuna.trial import TrialState
-
         _emit_parent_run()
         now = utc_now()
         try:
@@ -304,7 +320,6 @@ def _maybe_tracking_callback(
                     continue
                 if isinstance(value, (int, float)):
                     key_metrics[str(name)] = value
-            status = "success" if trial.state == TrialState.COMPLETE else "failed"
             manifest = build_run_manifest(
                 run_id=f"{study_name}_trial{trial.number}",
                 parent_run_id=study_name,
@@ -316,7 +331,7 @@ def _maybe_tracking_callback(
                 resolved_runtime_config=dict(trial.params),
                 key_metrics=key_metrics,
                 data_config_paths=data_config_paths,
-                status=status,
+                status=_trial_status(trial.state),
             )
             sync_manifest_to_mlflow(manifest)
         except Exception as exc:  # noqa: BLE001 - tracking must never break sweep
