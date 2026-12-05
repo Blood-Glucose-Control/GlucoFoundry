@@ -126,6 +126,9 @@ moirai = [
 toto = [
     "toto-ts",
 ]
+tracking = [
+    "mlflow>=2.14",
+]
 dev = [
     "babelbetes>=0.2.3",
 ]

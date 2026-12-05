@@ -235,6 +235,117 @@ def _make_early_stopping_callback(patience: int):
     return _callback
 
 
+def _trial_status(state: Any) -> str:
+    """Map an Optuna trial state to a run-manifest status.
+
+    ``PRUNED`` is a normal, expected sweep outcome rather than a failure, so it
+    maps to ``interrupted`` (surfaced as MLflow ``KILLED``) to stay visually
+    distinct from genuine failures. ``COMPLETE`` -> ``success``; every other
+    terminal state (``FAIL`` etc.) -> ``failed``.
+    """
+    from optuna.trial import TrialState
+
+    if state == TrialState.COMPLETE:
+        return "success"
+    if state == TrialState.PRUNED:
+        return "interrupted"
+    return "failed"
+
+
+def _maybe_tracking_callback(
+    config: Dict[str, Any],
+    study_name: str,
+    metric_names: Sequence[str],
+) -> Optional[Callable[[optuna.Study, "optuna.trial.FrozenTrial"], None]]:
+    """Build an opt-in Optuna callback that syncs per-trial manifests to MLflow.
+
+    The callback is a *mechanism* that lives in the engine so every sweep gets
+    tracking with zero per-family code. It is enabled only when both:
+
+    * ``GLUCOFOUNDRY_MLFLOW`` is set to a truthy value, and
+    * MLflow is importable (i.e. the optional ``[tracking]`` extra is
+      installed).
+
+    When the flag is off or the extra is missing, this returns ``None`` so no
+    callback is appended and the sweep runs with zero tracking overhead. A
+    study-level parent run is emitted once (lazily, on the first trial) so
+    trial runs nest under it. Every sync is wrapped so a tracking failure can
+    never break the sweep.
+    """
+    if not os.environ.get("GLUCOFOUNDRY_MLFLOW"):
+        return None
+    import importlib.util
+
+    if importlib.util.find_spec("mlflow") is None:
+        # Optional [tracking] extra not installed -> no-op (zero overhead).
+        return None
+    from src.workflows.runtime.manifest import build_run_manifest, utc_now
+    from src.workflows.tracking import sync_manifest_to_mlflow
+
+    raw_paths = config.get("data_config_paths")
+    data_config_paths = (
+        list(raw_paths) if isinstance(raw_paths, (list, tuple)) else None
+    )
+    parent_emitted = {"done": False}
+
+    def _emit_parent_run() -> None:
+        if parent_emitted["done"]:
+            return
+        now = utc_now()
+        try:
+            parent_manifest = build_run_manifest(
+                run_id=study_name,
+                workflow_name=study_name,
+                workflow_version="hpo",
+                created_at_utc=now,
+                started_at_utc=now,
+                ended_at_utc=now,
+                data_config_paths=data_config_paths,
+                status="success",
+            )
+            sync_manifest_to_mlflow(parent_manifest)
+            # Mark done only after a successful sync so a transient failure on
+            # the first trial can be retried on the next one (otherwise the
+            # study-level parent run is permanently suppressed and trial runs
+            # never nest under it).
+            parent_emitted["done"] = True
+        except Exception as exc:  # noqa: BLE001 - tracking must never break sweep
+            logger.warning("MLflow parent-run sync failed: %s", exc)
+
+    def _callback(_study: optuna.Study, trial: "optuna.trial.FrozenTrial") -> None:
+        _emit_parent_run()
+        now = utc_now()
+        try:
+            key_metrics: Dict[str, Any] = {}
+            if len(metric_names) == 1 and trial.value is not None:
+                key_metrics[str(metric_names[0])] = trial.value
+            for name, value in trial.user_attrs.items():
+                if isinstance(value, bool):
+                    continue
+                if isinstance(value, (int, float)):
+                    key_metrics[str(name)] = value
+            manifest = build_run_manifest(
+                run_id=f"{study_name}_trial{trial.number}",
+                parent_run_id=study_name,
+                workflow_name=study_name,
+                workflow_version="hpo",
+                created_at_utc=trial.datetime_start or now,
+                started_at_utc=trial.datetime_start or now,
+                ended_at_utc=trial.datetime_complete or now,
+                resolved_runtime_config=dict(trial.params),
+                key_metrics=key_metrics,
+                data_config_paths=data_config_paths,
+                status=_trial_status(trial.state),
+            )
+            sync_manifest_to_mlflow(manifest)
+        except Exception as exc:  # noqa: BLE001 - tracking must never break sweep
+            logger.warning(
+                "MLflow trial sync failed for trial %s: %s", trial.number, exc
+            )
+
+    return _callback
+
+
 def build_pruner(config: dict):
     """Construct an Optuna pruner from a config dict, or None if disabled."""
     import optuna
@@ -375,6 +486,12 @@ def cmd_run(
     if patience and not is_multi:
         # study.best_value is undefined for multi-objective; skip the callback.
         callbacks.append(_make_early_stopping_callback(int(patience)))
+
+    tracking_callback = _maybe_tracking_callback(
+        config, config["study_name"], metric_names
+    )
+    if tracking_callback is not None:
+        callbacks.append(tracking_callback)
 
     optimize_kwargs: Dict[str, Any] = dict(
         n_trials=effective_n_trials,
