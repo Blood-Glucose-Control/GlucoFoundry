@@ -6,7 +6,7 @@ import json
 import numpy as np
 import pytest
 
-from src.visualization.nocturnal import (
+from experiments.nocturnal.visualization import (
     DEFAULT_BOXPLOT_QUANTILES,
     DEFAULT_IQR_QUANTILES,
     DEFAULT_PROBABILISTIC_INNER_INTERVAL,
