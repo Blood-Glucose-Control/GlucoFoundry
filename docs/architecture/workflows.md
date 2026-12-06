@@ -149,7 +149,7 @@ flowchart LR
 - Evaluation writes the canonical `run_manifest.json`
   ([`src/workflows/runtime/manifest.py`](/src/workflows/runtime/manifest.py)) and
   `results_summary.json`
-  ([`src/evaluation/storage.py`](/src/evaluation/storage.py)) under the
+  ([`experiments/nocturnal/storage.py`](/experiments/nocturnal/storage.py)) under the
   experiment's own `results/`.
 - This inner loop is exactly what one Optuna trial runs (next section).
 
