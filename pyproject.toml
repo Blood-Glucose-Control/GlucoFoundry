@@ -9,7 +9,7 @@ description = "GlucoFoundry — a task-general toolkit for glucose time-series f
 readme = "README.md"
 license = "Apache-2.0"
 authors = [
-    { name = "Blood-Glucose-Control" },
+    { name = "Christopher Risi" },
 ]
 requires-python = ">=3.12"
 dependencies = [

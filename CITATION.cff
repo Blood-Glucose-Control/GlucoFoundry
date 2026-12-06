@@ -9,7 +9,10 @@ abstract: >-
   orchestration) with self-registering, droppable experiment recipes.
 type: software
 authors:
-  - name: "Blood-Glucose-Control"
+  - given-names: Christopher
+    family-names: Risi
+    orcid: "https://orcid.org/0000-0002-2754-5751"
+    affiliation: "University of Waterloo, School of Computer Science"
 repository-code: "https://github.com/Blood-Glucose-Control/GlucoFoundry"
 url: "https://blood-glucose-control.github.io/GlucoFoundry/"
 license: Apache-2.0
