@@ -42,12 +42,14 @@ GlucoFoundry is forked to run specific experiments, for example:
   forecasting (`experiments/nocturnal/`).
 - **Metabonet** — general 2-hour-ahead glucose forecasting
   (`experiments/metabonet_2026/`). This recipe targets the external
-  **MetaboNet-Bench** benchmark task — built on the MetaboNet Type 1 diabetes
-  dataset — and was GlucoFoundry's entry to the (now-concluded) MetaboNet
-  contest. It is a concrete example of how a small, droppable recipe stands up
-  a reproducible run against an established external benchmark. GlucoFoundry
-  *consumes* MetaboNet-Bench; it does not create or redistribute the benchmark
-  or its dataset, which remain the work of their respective authors.
+  [**MetaboNet-Bench**](https://doi.org/10.1177/1932296826144163) benchmark task
+  — built on the MetaboNet Type 1 diabetes dataset — and was GlucoFoundry's
+  entry to the (now-concluded)
+  [MetaboNet competition](https://metabonetglucose-leaderboard.hf.space/). It is
+  a concrete example of how a small, droppable recipe stands up a reproducible
+  run against an established external benchmark. GlucoFoundry *consumes*
+  MetaboNet-Bench; it does not create or redistribute the benchmark or its
+  dataset, which remain the work of their respective authors.
 
 ## Getting started
 
