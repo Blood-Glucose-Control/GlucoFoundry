@@ -1,5 +1,10 @@
 # GlucoFoundry
 
+[![CI](https://github.com/Blood-Glucose-Control/GlucoFoundry/actions/workflows/cicd.yml/badge.svg)](https://github.com/Blood-Glucose-Control/GlucoFoundry/actions/workflows/cicd.yml)
+[![Docs](https://github.com/Blood-Glucose-Control/GlucoFoundry/actions/workflows/docs.yml/badge.svg)](https://blood-glucose-control.github.io/GlucoFoundry/)
+[![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
+[![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://www.python.org/downloads/)
+
 **Glucose Time-Series Foundation Models — a task-general, reusable research toolkit.**
 
 GlucoFoundry is the canonical upstream for a family of glucose time-series
