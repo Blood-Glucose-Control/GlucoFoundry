@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it using the metadata below."
+title: GlucoFoundry
+abstract: >-
+  GlucoFoundry is a task-general, reusable Python toolkit for glucose
+  time-series foundation-model research. It provides an experiment-agnostic core
+  (data loaders and schemas, a model-adapter layer over time-series foundation
+  models, an Optuna sweep framework, evaluation metrics, and workflow
+  orchestration) with self-registering, droppable experiment recipes.
+type: software
+authors:
+  - given-names: Christopher
+    family-names: Risi
+    orcid: "https://orcid.org/0000-0002-2754-5751"
+    affiliation: "University of Waterloo, School of Computer Science"
+repository-code: "https://github.com/Blood-Glucose-Control/GlucoFoundry"
+url: "https://blood-glucose-control.github.io/GlucoFoundry/"
+license: Apache-2.0
+version: 0.1.0

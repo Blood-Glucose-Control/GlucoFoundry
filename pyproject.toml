@@ -8,6 +8,9 @@ version = "0.1.0"
 description = "GlucoFoundry — a task-general toolkit for glucose time-series foundation-model research"
 readme = "README.md"
 license = "Apache-2.0"
+authors = [
+    { name = "Christopher Risi" },
+]
 requires-python = ">=3.12"
 dependencies = [
     # Development tools
@@ -57,6 +60,12 @@ dependencies = [
 
 [project.scripts]
 glucofoundry = "src.cli.main:main"
+
+[project.urls]
+Homepage = "https://blood-glucose-control.github.io/GlucoFoundry/"
+Repository = "https://github.com/Blood-Glucose-Control/GlucoFoundry"
+Documentation = "https://blood-glucose-control.github.io/GlucoFoundry/"
+Issues = "https://github.com/Blood-Glucose-Control/GlucoFoundry/issues"
 
 [project.optional-dependencies]
 ttm = [
