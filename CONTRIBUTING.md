@@ -8,6 +8,11 @@ sweeps, evaluation, workflows), and each experiment lives as a self-contained,
 droppable recipe under `experiments/<name>/`. Contributions that make the core
 more reusable are especially welcome.
 
+## Code of Conduct
+
+This project adheres to the [Contributor Covenant](./CODE_OF_CONDUCT.md) Code of
+Conduct. By participating, you are expected to uphold it.
+
 ## Quick Start
 
 1. **Fork and clone** the repository
