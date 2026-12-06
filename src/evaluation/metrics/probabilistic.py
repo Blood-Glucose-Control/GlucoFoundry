@@ -31,9 +31,6 @@ from typing import List, Optional
 
 import numpy as np
 
-# Clinical hypoglycemia threshold used throughout this project
-HYPO_THRESHOLD_MMOL: float = 3.9
-
 
 def compute_wql(
     quantile_forecasts: np.ndarray,
@@ -100,7 +97,7 @@ def compute_brier_score(
     quantile_forecasts: np.ndarray,
     actuals: np.ndarray,
     quantile_levels: List[float],
-    threshold: float = HYPO_THRESHOLD_MMOL,
+    threshold: float = 3.9,
 ) -> float:
     """Compute Brier score for P(BG < threshold) over the forecast horizon.
 
@@ -121,7 +118,9 @@ def compute_brier_score(
             (e.g. from TimesFM) are handled correctly.
         actuals: Shape (forecast_length,). Ground-truth BG values.
         quantile_levels: List of quantile levels in ascending order.
-        threshold: BG threshold for the binary event (mmol/L). Default 3.9.
+        threshold: BG threshold for the binary event (mmol/L). Defaults to 3.9
+            (the clinical hypoglycemia cutoff); pass your domain/experiment
+            value to override — this metric is not tied to any one recipe.
 
     Returns:
         float: Mean Brier score across all forecast timesteps.

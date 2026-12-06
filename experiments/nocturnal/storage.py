@@ -19,7 +19,7 @@ Splits the monolithic nocturnal_results.json into three purpose-built tiers:
 
 Usage::
 
-    from .storage import write_nocturnal_results
+    from experiments.nocturnal.storage import write_nocturnal_results
 
     results = evaluate_nocturnal_forecasting(model, data, ..., probabilistic=True)
     metadata = {"model": "chronos2", "dataset": "brown_2019", ...}
@@ -36,7 +36,7 @@ from typing import Any, Dict, List
 import numpy as np
 import pandas as pd
 
-from .metrics.shape import DILATE_COLUMNS
+from src.evaluation.metrics.shape import DILATE_COLUMNS
 
 logger = logging.getLogger(__name__)
 
