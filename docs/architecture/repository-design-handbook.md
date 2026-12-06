@@ -71,10 +71,12 @@ composed approach from reputable sources:
 
 ### 3.6 Visualization
 
-- Visualization is recipe-specific: plotting/figure helpers and figure scripts
-  live under the owning experiment (for example
+- Experiment-level visualization (post-run figure helpers and scripts) lives
+  under the owning experiment (for example
   `experiments/<name>/visualization.py` and its `scripts/` directory), not in
-  core `src/`.
+  core `src/`. Model-family plotting helpers intrinsic to a model stay
+  alongside it under `src/models/<family>/` (e.g.
+  `src/models/chronos2/visualization.py`).
 
 ## 4) Layer boundaries and ownership
 
