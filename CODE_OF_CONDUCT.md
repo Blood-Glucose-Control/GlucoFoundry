@@ -59,18 +59,12 @@ representative at an online or offline event.
 ## Enforcement
 
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
-reported to the community leaders responsible for enforcement — the maintainers
-(organization owners) of the
-[Blood-Glucose-Control](https://github.com/Blood-Glucose-Control) organization —
-privately via GitHub. All complaints will be reviewed and investigated promptly
-and fairly.
+reported to the project maintainers responsible for enforcement by email at
+**cjr.robot.psychologist@gmail.com**. All complaints will be reviewed and
+investigated promptly and fairly.
 
 All community leaders are obligated to respect the privacy and security of the
 reporter of any incident.
-
-<!-- Maintainers: replace the reporting channel above with a dedicated,
-monitored contact (for example a shared email address) when one is available. -->
-
 ## Enforcement Guidelines
 
 Community leaders will follow these Community Impact Guidelines in determining
