@@ -140,6 +140,35 @@ def test_save_load_roundtrip(tmp_path):
     np.testing.assert_allclose(loaded.predict_arrays(list(x[:4])), expected, atol=1e-5)
 
 
+def test_fit_sets_input_zscore_from_training_data(tmp_path):
+    model = CgmJepaForecaster(_cfg(val_fraction=0.0))
+    x, y = _synthetic(64)
+    model.fit((x, y), output_dir=str(tmp_path))
+    assert float(model.net.input_mean) == pytest.approx(float(x.mean()), rel=1e-4)
+    assert float(model.net.input_std) == pytest.approx(float(x.std()), rel=1e-3)
+    # A second fit keeps the stats the head was trained with
+    model.fit((x + 50.0, y), output_dir=str(tmp_path))
+    assert float(model.net.input_mean) == pytest.approx(float(x.mean()), rel=1e-4)
+    # Saved with the model
+    model.save(str(tmp_path))
+    loaded = CgmJepaForecaster.load(str(tmp_path))
+    assert float(loaded.net.input_mean) == pytest.approx(float(x.mean()), rel=1e-4)
+
+
+def test_encoder_sees_zscored_input():
+    model = CgmJepaForecaster(_cfg())
+    seen = {}
+
+    def record(module, inputs, output):
+        seen["x"] = inputs[0].detach()
+
+    model.net.encoder.register_forward_hook(record)
+    x, _ = _synthetic(8)
+    model.predict_arrays(list(x))
+    expected = (x - 140.0) / 60.0  # default stats before any fit
+    np.testing.assert_allclose(seen["x"].reshape(8, -1).numpy(), expected, atol=1e-5)
+
+
 def test_checkpoint_rebuilds_non_default_encoder(tmp_path):
     model = CgmJepaForecaster(_cfg())
     # Swap in an encoder whose shape differs from the defaults
