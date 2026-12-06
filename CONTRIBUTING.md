@@ -10,8 +10,9 @@ more reusable are especially welcome.
 
 ## Code of Conduct
 
-This project adheres to the [Contributor Covenant](./CODE_OF_CONDUCT.md) Code of
-Conduct. By participating, you are expected to uphold it.
+This project adheres to the
+[Contributor Covenant](https://github.com/Blood-Glucose-Control/GlucoFoundry/blob/main/CODE_OF_CONDUCT.md)
+Code of Conduct. By participating, you are expected to uphold it.
 
 ## Quick Start
 
