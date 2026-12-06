@@ -91,22 +91,19 @@ flowchart LR
 Shared visualization helpers live in
 [`src/visualization/nocturnal.py`](/src/visualization/nocturnal.py).
 
-## Canonical run manifest (v1)
+## Canonical run manifest
 
-The maintained forecasting training workflow and nocturnal evaluation workflow now
-emit a canonical run manifest at:
+The maintained forecasting training and nocturnal evaluation workflows emit a
+canonical run manifest (schema `2.0`) at `<workflow_output_dir>/run_manifest.json`.
+It is the tool-agnostic source of truth for a run — identity, timing, code
+provenance, execution context, inputs (config paths + content-hash data
+snapshot ids), the resolved runtime config, outputs, and the result summary
+(`key_metrics`, `metrics_history`, `status`).
 
-- `<workflow_output_dir>/run_manifest.json`
-
-This includes the ratified v1 fields from the design handbook:
-
-- identity (`run_id`, `workflow_name`, `workflow_version`)
-- timing (`created_at_utc`, `started_at_utc`, `ended_at_utc`, `duration_seconds`)
-- code provenance (`git_commit`, `git_branch`, `git_dirty`, `repository`)
-- execution context (`launcher_type`, `host`, `user`, `python_version`, CUDA/SLURM context)
-- inputs (data/model config paths + resolved runtime config)
-- outputs (artifact root + checkpoint/prediction/plot paths)
-- result summary (`key_metrics`, `status`, `failure_message`)
+See [Experiment Tracking](experiment-tracking.md) for how to list and compare
+runs with `glucofoundry runs` and how to optionally sync to MLflow, and the
+[Repository Design Handbook §12](../architecture/repository-design-handbook.md)
+for the authoritative schema.
 
 ## Notes on legacy examples
 
