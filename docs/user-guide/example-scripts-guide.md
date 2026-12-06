@@ -88,8 +88,8 @@ flowchart LR
     SW --> A
 ```
 
-Shared visualization helpers live in
-[`src/visualization/nocturnal.py`](/src/visualization/nocturnal.py).
+Nocturnal visualization helpers live in
+[`experiments/nocturnal/visualization.py`](/experiments/nocturnal/visualization.py).
 
 ## Canonical run manifest
 

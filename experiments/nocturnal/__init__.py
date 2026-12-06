@@ -5,6 +5,6 @@
 
 Self-contained recipe: evaluation (``eval``), summarization (``summarize``),
 episode/holdout analysis, and the CLI entry point (``run_evaluation``).
-Registered with the core via :mod:`register`. Generic forecast-visualization
-helpers remain in the core ``src/visualization`` package.
+Registered with the core via :mod:`.register`. Forecast-visualization helpers
+for this recipe's post-run scripts live in :mod:`.visualization`.
 """
