@@ -15,9 +15,8 @@ Current surface:
 - :func:`critical_difference`, :func:`plot_critical_difference`,
   :func:`spearman_rank_corr` — rank aggregation across datasets (Friedman +
   Nemenyi) and ranking agreement.
-
-Planned additions (subgroup analysis) are tracked in the stats-module umbrella
-issue.
+- :func:`stratified_metrics`, :func:`subgroup_comparison` — per-subgroup metrics
+  and unpaired clustered comparison against a reference subgroup.
 """
 
 from .comparisons import ComparisonResult, paired_cluster_bootstrap
@@ -33,11 +32,17 @@ from .resampling import (
     design_effect,
     intraclass_correlation,
 )
+from .subgroups import (
+    SubgroupComparison,
+    stratified_metrics,
+    subgroup_comparison,
+)
 
 __all__ = [
     "BootstrapResult",
     "ComparisonResult",
     "CriticalDifferenceResult",
+    "SubgroupComparison",
     "cluster_bootstrap",
     "critical_difference",
     "design_effect",
@@ -45,4 +50,6 @@ __all__ = [
     "paired_cluster_bootstrap",
     "plot_critical_difference",
     "spearman_rank_corr",
+    "stratified_metrics",
+    "subgroup_comparison",
 ]

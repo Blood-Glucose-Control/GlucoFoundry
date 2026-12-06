@@ -1,0 +1,124 @@
+# Copyright (c) 2025 Blood-Glucose-Control
+# SPDX-License-Identifier: Apache-2.0
+
+"""Tests for subgroup / stratified metric analysis (stats module)."""
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from src.evaluation.stats import (
+    SubgroupComparison,
+    stratified_metrics,
+    subgroup_comparison,
+)
+
+
+def _subgroup_frame(seed=0):
+    """Two subgroups where 'old' has a higher metric than 'young'; patients nest rows."""
+    rng = np.random.default_rng(seed)
+    rows = []
+    patient = 0
+    for group, level in (("young", 1.0), ("old", 2.0)):
+        for _ in range(20):  # 20 patients per group
+            patient += 1
+            offset = rng.normal(0.0, 0.3)  # patient effect
+            for _ in range(5):  # 5 episodes per patient
+                rows.append(
+                    {
+                        "group": group,
+                        "patient": f"p{patient}",
+                        "rmse": level + offset + rng.normal(0.0, 0.2),
+                    }
+                )
+    return pd.DataFrame(rows)
+
+
+def test_stratified_metrics_estimates_and_counts() -> None:
+    df = _subgroup_frame(seed=1)
+    out = stratified_metrics(df, metric_cols=["rmse"], group_col="group")
+
+    assert set(out["group"]) == {"young", "old"}
+    assert list(out.columns) == ["group", "metric", "n", "estimate"]
+    young = out[out["group"] == "young"].iloc[0]
+    old = out[out["group"] == "old"].iloc[0]
+    assert young["n"] == 100 and old["n"] == 100
+    assert old["estimate"] > young["estimate"]
+    assert young["estimate"] == pytest.approx(
+        float(df[df["group"] == "young"]["rmse"].mean())
+    )
+
+
+def test_stratified_metrics_with_cluster_ci() -> None:
+    df = _subgroup_frame(seed=2)
+    out = stratified_metrics(
+        df,
+        metric_cols=["rmse"],
+        group_col="group",
+        cluster_col="patient",
+        n_boot=300,
+        random_state=0,
+    )
+    assert {"ci_low", "ci_high"}.issubset(out.columns)
+    for _, row in out.iterrows():
+        assert row["ci_low"] <= row["estimate"] <= row["ci_high"]
+
+
+def test_stratified_metrics_drops_nan() -> None:
+    df = pd.DataFrame({"group": ["a", "a", "b"], "rmse": [1.0, np.nan, 2.0]})
+    out = stratified_metrics(df, metric_cols=["rmse"], group_col="group")
+    a = out[out["group"] == "a"].iloc[0]
+    assert a["n"] == 1
+    assert a["estimate"] == pytest.approx(1.0)
+
+
+def test_subgroup_comparison_detects_difference() -> None:
+    df = _subgroup_frame(seed=3)
+    results = subgroup_comparison(
+        df,
+        metric="rmse",
+        group_col="group",
+        reference="young",
+        cluster_col="patient",
+        n_boot=500,
+        random_state=0,
+    )
+    assert len(results) == 1
+    (old_vs_young,) = results
+    assert isinstance(old_vs_young, SubgroupComparison)
+    assert old_vs_young.group == "old"
+    assert old_vs_young.reference == "young"
+    assert old_vs_young.delta == pytest.approx(1.0, abs=0.3)
+    assert old_vs_young.ci_low > 0.0
+    assert old_vs_young.significant
+    assert old_vs_young.p_value < 0.05
+    assert old_vs_young.n_group == 100 and old_vs_young.n_reference == 100
+
+
+def test_subgroup_comparison_null_for_equal_groups() -> None:
+    rng = np.random.default_rng(4)
+    df = pd.DataFrame(
+        {
+            "group": np.repeat(["a", "b"], 100),
+            "patient": [f"p{i // 5}" for i in range(200)],
+            "rmse": rng.normal(1.0, 0.5, 200),
+        }
+    )
+    (res,) = subgroup_comparison(
+        df,
+        metric="rmse",
+        group_col="group",
+        reference="a",
+        cluster_col="patient",
+        n_boot=500,
+        random_state=0,
+    )
+    assert not res.significant
+
+
+def test_subgroup_comparison_missing_reference() -> None:
+    df = _subgroup_frame(seed=5)
+    with pytest.raises(ValueError):
+        subgroup_comparison(df, metric="rmse", group_col="group", reference="nope")
