@@ -84,8 +84,9 @@ sync_manifest_to_mlflow(manifest, tracking_uri="http://mlflow:5000")
 ```
 
 Tracking-URI precedence: the `tracking_uri` argument → `MLFLOW_TRACKING_URI` →
-a local `mlruns` file store under the manifest's artifact root (or
-`GLUCOFOUNDRY_ARTIFACTS_ROOT`). The sync is **idempotent**: runs are
+a local `mlruns` file store under the manifest's artifact root or
+`GLUCOFOUNDRY_ARTIFACTS_ROOT`, falling back to `./mlruns` in the current
+directory when neither is set. The sync is **idempotent**: runs are
 deduplicated by a `glucofoundry_run_id` tag, so re-syncing the same manifest
 updates one run instead of creating duplicates. Params, `key_metrics`, stepped
 `metrics_history`, provenance/execution tags, and output artifacts are
