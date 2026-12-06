@@ -42,6 +42,7 @@ dependencies = [
     "PyWavelets",
     "pyyaml",
     "scikit-learn>=1.4",
+    "scipy>=1.10",
     "sqlalchemy",
     "sktime",
     "tabulate",
