@@ -71,9 +71,12 @@ composed approach from reputable sources:
 
 ### 3.6 Visualization
 
-- Reusable plotting utilities live in `src/visualization/` (shared, core);
-  experiment-specific figure scripts live under the owning experiment's
-  `scripts/` directory.
+- Experiment-level visualization (post-run figure helpers and scripts) lives
+  under the owning experiment (for example
+  `experiments/<name>/visualization.py` and its `scripts/` directory), not in
+  core `src/`. Model-family plotting helpers intrinsic to a model stay
+  alongside it under `src/models/<family>/` (e.g.
+  `src/models/chronos2/visualization.py`).
 
 ## 4) Layer boundaries and ownership
 
