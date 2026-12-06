@@ -54,6 +54,11 @@ pytest --ignore=tests/models
 Model-family tests use dedicated environments — see the `Makefile`
 (`make test-<family>`) and `CONTRIBUTING.md`.
 
+## Code of Conduct
+
+This project adheres to the [Contributor Covenant](CODE_OF_CONDUCT.md) Code of
+Conduct. By participating, you are expected to uphold it.
+
 ## License
 
 GlucoFoundry is licensed under the **Apache License 2.0**. You may use, modify,
