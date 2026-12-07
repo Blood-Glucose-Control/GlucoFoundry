@@ -62,6 +62,11 @@ def _grouped_indices(cluster_ids: Sequence[Any] | np.ndarray) -> list[np.ndarray
     labels = np.asarray(cluster_ids)
     if labels.ndim != 1:
         raise ValueError(f"cluster_ids must be 1-D, got shape {labels.shape}")
+    if labels.dtype.kind in "fc" and np.isnan(labels).any():
+        raise ValueError(
+            "cluster_ids must not contain NaN (each NaN would form its own "
+            "single-row cluster and corrupt the resampling)"
+        )
     order: dict[Any, int] = {}
     buckets: list[list[int]] = []
     for row, label in enumerate(labels.tolist()):
@@ -137,6 +142,11 @@ def cluster_bootstrap(
     if n_boot < 1:
         raise ValueError(f"n_boot must be >= 1, got {n_boot}")
     _check_confidence_level(confidence_level)
+    if len(groups) < 2:
+        raise ValueError(
+            "cluster_bootstrap needs >= 2 distinct clusters; with one cluster "
+            "every replicate is identical and the CI collapses to zero width"
+        )
     rng = np.random.default_rng(random_state)
 
     k = len(groups)

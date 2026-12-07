@@ -100,6 +100,11 @@ def paired_cluster_bootstrap(
     if n_boot < 1:
         raise ValueError(f"n_boot must be >= 1, got {n_boot}")
     _check_confidence_level(confidence_level)
+    if len(groups) < 2:
+        raise ValueError(
+            "paired_cluster_bootstrap needs >= 2 distinct clusters; with one "
+            "cluster every replicate is identical and the CI collapses to zero"
+        )
     rng = np.random.default_rng(random_state)
 
     k = len(groups)

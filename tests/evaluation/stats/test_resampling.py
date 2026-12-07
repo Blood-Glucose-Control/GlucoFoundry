@@ -118,3 +118,13 @@ def test_cluster_bootstrap_rejects_2d_cluster_ids() -> None:
     # A 2-D cluster_ids should raise a dimensionality error, not a length mismatch.
     with pytest.raises(ValueError, match="1-D"):
         cluster_bootstrap([1.0, 2.0], np.array([["a", "b"]]), n_boot=10)
+
+
+def test_cluster_bootstrap_requires_two_clusters() -> None:
+    with pytest.raises(ValueError, match="2 distinct clusters"):
+        cluster_bootstrap([1.0, 2.0, 3.0], ["a", "a", "a"], n_boot=10)
+
+
+def test_cluster_bootstrap_rejects_nan_cluster_ids() -> None:
+    with pytest.raises(ValueError, match="NaN"):
+        cluster_bootstrap([1.0, 2.0], [np.nan, np.nan], n_boot=10)
