@@ -122,3 +122,26 @@ def test_subgroup_comparison_missing_reference() -> None:
     df = _subgroup_frame(seed=5)
     with pytest.raises(ValueError):
         subgroup_comparison(df, metric="rmse", group_col="group", reference="nope")
+
+
+def test_stratified_metrics_single_cluster_subgroup_gives_nan_ci() -> None:
+    # The 'solo' subgroup has one patient (one cluster) -> no clustered CI.
+    df = pd.DataFrame(
+        {
+            "group": ["solo", "solo", "multi", "multi", "multi", "multi"],
+            "patient": ["p1", "p1", "p2", "p3", "p4", "p5"],
+            "rmse": [1.0, 1.2, 2.0, 2.1, 1.9, 2.2],
+        }
+    )
+    out = stratified_metrics(
+        df,
+        metric_cols=["rmse"],
+        group_col="group",
+        cluster_col="patient",
+        n_boot=200,
+        random_state=0,
+    )
+    solo = out[out["group"] == "solo"].iloc[0]
+    multi = out[out["group"] == "multi"].iloc[0]
+    assert np.isnan(solo["ci_low"]) and np.isnan(solo["ci_high"])
+    assert not np.isnan(multi["ci_low"])

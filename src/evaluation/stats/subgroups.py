@@ -112,16 +112,23 @@ def stratified_metrics(
                 "estimate": float(statistic(values)) if values.size else float("nan"),
             }
             if cluster_col is not None and values.size:
-                res = cluster_bootstrap(
-                    values,
-                    clusters,
-                    statistic=statistic,
-                    n_boot=n_boot,
-                    confidence_level=confidence_level,
-                    random_state=random_state,
-                )
-                row["ci_low"] = res.ci_low
-                row["ci_high"] = res.ci_high
+                try:
+                    res = cluster_bootstrap(
+                        values,
+                        clusters,
+                        statistic=statistic,
+                        n_boot=n_boot,
+                        confidence_level=confidence_level,
+                        random_state=random_state,
+                    )
+                    row["ci_low"] = res.ci_low
+                    row["ci_high"] = res.ci_high
+                except ValueError:
+                    # A subgroup with fewer than two clusters (or invalid cluster
+                    # ids) can't support a clustered CI; report NaN rather than
+                    # failing the whole table.
+                    row["ci_low"] = float("nan")
+                    row["ci_high"] = float("nan")
             rows.append(row)
     return pd.DataFrame(rows)
 
