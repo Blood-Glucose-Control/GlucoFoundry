@@ -128,3 +128,10 @@ def test_cluster_bootstrap_requires_two_clusters() -> None:
 def test_cluster_bootstrap_rejects_nan_cluster_ids() -> None:
     with pytest.raises(ValueError, match="NaN"):
         cluster_bootstrap([1.0, 2.0], [np.nan, np.nan], n_boot=10)
+
+
+def test_cluster_bootstrap_rejects_nan_object_cluster_ids() -> None:
+    # Object-dtype ids (e.g. a pandas object column) with a float NaN must be rejected.
+    ids = np.array(["p1", float("nan"), "p1"], dtype=object)
+    with pytest.raises(ValueError, match="NaN"):
+        cluster_bootstrap([1.0, 2.0, 3.0], ids, n_boot=10)
