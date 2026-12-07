@@ -20,7 +20,13 @@ from typing import Any, Sequence
 
 import numpy as np
 
-from .resampling import Statistic, _as_1d_float, _percentile_ci, _validate_pair
+from .resampling import (
+    Statistic,
+    _as_1d_float,
+    _check_confidence_level,
+    _percentile_ci,
+    _validate_pair,
+)
 
 
 @dataclass(frozen=True)
@@ -93,6 +99,7 @@ def paired_cluster_bootstrap(
     groups = _validate_pair(arr_a, cluster_ids)
     if n_boot < 1:
         raise ValueError(f"n_boot must be >= 1, got {n_boot}")
+    _check_confidence_level(confidence_level)
     rng = np.random.default_rng(random_state)
 
     k = len(groups)
