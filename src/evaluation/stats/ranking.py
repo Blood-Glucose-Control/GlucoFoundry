@@ -68,13 +68,19 @@ def _as_score_matrix(
         pass
 
     if isinstance(scores, Mapping):
-        names = tuple(str(key) for key in scores)
+        if not scores:
+            raise ValueError("scores mapping must contain at least one method")
+        # Build names and columns in one pass so they stay aligned even for
+        # Mapping implementations whose __iter__ and items() orders differ.
+        name_list: list[str] = []
         cols: list[np.ndarray] = []
         for key, value in scores.items():
+            name_list.append(str(key))
             col = np.asarray(value, dtype=np.float64)
             if col.ndim != 1:
                 raise ValueError(f"scores[{key!r}] must be 1-D, got shape {col.shape}")
             cols.append(col)
+        names = tuple(name_list)
         lengths = {col.size for col in cols}
         if len(lengths) > 1:
             raise ValueError(
