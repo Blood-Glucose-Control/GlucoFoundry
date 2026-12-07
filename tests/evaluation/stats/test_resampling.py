@@ -99,3 +99,22 @@ def test_resampling_input_validation() -> None:
         cluster_bootstrap([1.0, 2.0], ["a", "b"], n_boot=0)
     with pytest.raises(ValueError):
         intraclass_correlation([1.0, 2.0, 3.0], ["a", "a", "a"])
+
+
+def test_cluster_bootstrap_rejects_non_finite_values() -> None:
+    with pytest.raises(ValueError, match="finite"):
+        cluster_bootstrap([1.0, np.nan, 3.0], ["a", "b", "c"], n_boot=10)
+    with pytest.raises(ValueError, match="finite"):
+        cluster_bootstrap([1.0, np.inf], ["a", "b"], n_boot=10)
+
+
+def test_cluster_bootstrap_validates_confidence_level_up_front() -> None:
+    # Invalid confidence_level must raise before running the bootstrap loop.
+    with pytest.raises(ValueError, match="confidence_level"):
+        cluster_bootstrap([1.0, 2.0], ["a", "b"], n_boot=10, confidence_level=95)
+
+
+def test_cluster_bootstrap_rejects_2d_cluster_ids() -> None:
+    # A 2-D cluster_ids should raise a dimensionality error, not a length mismatch.
+    with pytest.raises(ValueError, match="1-D"):
+        cluster_bootstrap([1.0, 2.0], np.array([["a", "b"]]), n_boot=10)
