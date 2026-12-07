@@ -118,3 +118,37 @@ def test_critical_difference_mapping_length_mismatch() -> None:
 def test_critical_difference_mapping_rejects_non_1d() -> None:
     with pytest.raises(ValueError, match="1-D"):
         critical_difference({"A": [[1.0], [2.0]], "B": [1.0, 2.0], "C": [1.0, 2.0]})
+
+
+def test_critical_difference_rejects_empty_mapping() -> None:
+    with pytest.raises(ValueError, match="at least one method"):
+        critical_difference({})
+
+
+def test_critical_difference_mapping_keeps_names_aligned_with_columns() -> None:
+    from collections.abc import Mapping as ABCMapping
+
+    class ReversedIterMapping(ABCMapping):
+        """A Mapping whose __iter__ order differs from items() insertion order."""
+
+        def __init__(self, data: dict[str, list[float]]) -> None:
+            self._data = data
+
+        def __getitem__(self, key: str) -> list[float]:
+            return self._data[key]
+
+        def __len__(self) -> int:
+            return len(self._data)
+
+        def __iter__(self):
+            return reversed(list(self._data))
+
+    # A is best everywhere, C is worst; names must track their own columns.
+    data = {
+        "A": [1.0, 1.1, 0.9, 1.2],
+        "B": [2.0, 2.1, 1.9, 2.2],
+        "C": [3.0, 3.1, 2.9, 3.2],
+    }
+    res = critical_difference(ReversedIterMapping(data))
+    assert res.average_ranks["A"] == pytest.approx(1.0)
+    assert res.average_ranks["C"] == pytest.approx(3.0)
