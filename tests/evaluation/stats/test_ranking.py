@@ -101,3 +101,20 @@ def test_critical_difference_validates_alpha() -> None:
 def test_spearman_rank_corr_raises_on_constant_input() -> None:
     with pytest.raises(ValueError, match="constant"):
         spearman_rank_corr([1.0, 1.0, 1.0], [1.0, 2.0, 3.0])
+
+
+def test_critical_difference_rejects_duplicate_method_names() -> None:
+    with pytest.raises(ValueError, match="unique"):
+        critical_difference(np.zeros((5, 3)), ["A", "B", "A"])
+
+
+def test_critical_difference_mapping_length_mismatch() -> None:
+    with pytest.raises(ValueError, match="same number of datasets"):
+        critical_difference(
+            {"A": [1.0, 2.0, 3.0], "B": [1.0, 2.0], "C": [1.0, 2.0, 3.0]}
+        )
+
+
+def test_critical_difference_mapping_rejects_non_1d() -> None:
+    with pytest.raises(ValueError, match="1-D"):
+        critical_difference({"A": [[1.0], [2.0]], "B": [1.0, 2.0], "C": [1.0, 2.0]})
