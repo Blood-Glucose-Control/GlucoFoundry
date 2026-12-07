@@ -69,10 +69,19 @@ def _as_score_matrix(
 
     if isinstance(scores, Mapping):
         names = tuple(str(key) for key in scores)
-        matrix = np.column_stack(
-            [np.asarray(col, dtype=np.float64) for col in scores.values()]
-        )
-        return matrix, names
+        cols: list[np.ndarray] = []
+        for key, value in scores.items():
+            col = np.asarray(value, dtype=np.float64)
+            if col.ndim != 1:
+                raise ValueError(f"scores[{key!r}] must be 1-D, got shape {col.shape}")
+            cols.append(col)
+        lengths = {col.size for col in cols}
+        if len(lengths) > 1:
+            raise ValueError(
+                "all methods must have the same number of datasets; got lengths "
+                f"{ {name: col.size for name, col in zip(names, cols)} }"
+            )
+        return np.column_stack(cols), names
 
     matrix = np.asarray(scores, dtype=np.float64)
     if matrix.ndim != 2:
@@ -114,6 +123,8 @@ def critical_difference(
     from scipy import stats
 
     matrix, names = _as_score_matrix(scores, method_names)
+    if len(set(names)) != len(names):
+        raise ValueError(f"method names must be unique, got {names}")
     n_datasets, k = matrix.shape
     if k < 3:
         raise ValueError(

@@ -17,6 +17,7 @@ recipe, not here.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Any, Callable, Sequence
 
@@ -62,7 +63,14 @@ def _grouped_indices(cluster_ids: Sequence[Any] | np.ndarray) -> list[np.ndarray
     labels = np.asarray(cluster_ids)
     if labels.ndim != 1:
         raise ValueError(f"cluster_ids must be 1-D, got shape {labels.shape}")
-    if labels.dtype.kind in "fc" and np.isnan(labels).any():
+    if labels.dtype.kind in "fc":
+        has_nan = bool(np.isnan(labels).any())
+    elif labels.dtype.kind == "O":
+        # Object columns (e.g. from pandas) can hold float('nan') ids.
+        has_nan = any(isinstance(x, float) and math.isnan(x) for x in labels.tolist())
+    else:
+        has_nan = False
+    if has_nan:
         raise ValueError(
             "cluster_ids must not contain NaN (each NaN would form its own "
             "single-row cluster and corrupt the resampling)"
