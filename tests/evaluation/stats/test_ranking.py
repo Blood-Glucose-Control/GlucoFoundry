@@ -88,3 +88,16 @@ def test_plot_critical_difference_smoke() -> None:
     import matplotlib.pyplot as plt
 
     plt.close("all")
+
+
+def test_critical_difference_validates_alpha() -> None:
+    scores = {"A": [1.0, 1.1], "B": [2.0, 2.1], "C": [3.0, 3.1]}
+    with pytest.raises(ValueError, match="alpha"):
+        critical_difference(scores, alpha=0.0)
+    with pytest.raises(ValueError, match="alpha"):
+        critical_difference(scores, alpha=1.0)
+
+
+def test_spearman_rank_corr_raises_on_constant_input() -> None:
+    with pytest.raises(ValueError, match="constant"):
+        spearman_rank_corr([1.0, 1.0, 1.0], [1.0, 2.0, 3.0])
