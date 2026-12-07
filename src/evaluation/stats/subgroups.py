@@ -24,6 +24,7 @@ import numpy as np
 
 from .resampling import (
     Statistic,
+    _check_confidence_level,
     _grouped_indices,
     _percentile_ci,
     cluster_bootstrap,
@@ -148,11 +149,30 @@ def _two_sample_cluster_bootstrap(
     groups_a = _grouped_indices(clusters_a)
     groups_b = _grouped_indices(clusters_b)
     ka, kb = len(groups_a), len(groups_b)
+    if ka < 2 or kb < 2:
+        raise ValueError(
+            "subgroup_comparison needs >= 2 distinct clusters per subgroup; "
+            "with one cluster every replicate is identical and the CI/p-value "
+            "would be misleading"
+        )
+
+    # When every observation is its own cluster (e.g. cluster_col=None), resampling
+    # clusters is identical to i.i.d. resampling of observations, so resample indices
+    # directly instead of concatenating many single-element arrays per replicate.
+    singleton_a = ka == a.size
+    singleton_b = kb == b.size
+
     deltas = np.empty(n_boot, dtype=np.float64)
     for i in range(n_boot):
-        idx_a = np.concatenate([groups_a[c] for c in rng.integers(0, ka, ka)])
-        idx_b = np.concatenate([groups_b[c] for c in rng.integers(0, kb, kb)])
-        deltas[i] = float(statistic(a[idx_a])) - float(statistic(b[idx_b]))
+        if singleton_a:
+            sample_a = a[rng.integers(0, a.size, a.size)]
+        else:
+            sample_a = a[np.concatenate([groups_a[c] for c in rng.integers(0, ka, ka)])]
+        if singleton_b:
+            sample_b = b[rng.integers(0, b.size, b.size)]
+        else:
+            sample_b = b[np.concatenate([groups_b[c] for c in rng.integers(0, kb, kb)])]
+        deltas[i] = float(statistic(sample_a)) - float(statistic(sample_b))
 
     delta = float(statistic(a)) - float(statistic(b))
     ci_low, ci_high = _percentile_ci(deltas, confidence_level)
@@ -187,6 +207,9 @@ def subgroup_comparison(
     groups = {value: sub for value, sub in df.groupby(group_col, sort=True)}
     if reference not in groups:
         raise ValueError(f"reference subgroup {reference!r} not found in {group_col!r}")
+    if n_boot < 1:
+        raise ValueError(f"n_boot must be >= 1, got {n_boot}")
+    _check_confidence_level(confidence_level)
 
     rng = np.random.default_rng(random_state)
     ref_values, ref_clusters = _finite_values_and_clusters(

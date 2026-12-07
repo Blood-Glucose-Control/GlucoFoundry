@@ -124,6 +124,60 @@ def test_subgroup_comparison_missing_reference() -> None:
         subgroup_comparison(df, metric="rmse", group_col="group", reference="nope")
 
 
+def test_subgroup_comparison_without_cluster_col() -> None:
+    # cluster_col=None treats each observation as its own cluster (ordinary
+    # bootstrap); exercises the direct-index resampling fast path.
+    df = _subgroup_frame(seed=7)
+    (res,) = subgroup_comparison(
+        df,
+        metric="rmse",
+        group_col="group",
+        reference="young",
+        n_boot=300,
+        random_state=0,
+    )
+    assert res.group == "old"
+    assert res.delta == pytest.approx(1.0, abs=0.3)
+    assert res.ci_low > 0.0
+    assert res.significant
+    assert res.n_group == 100 and res.n_reference == 100
+
+
+def test_subgroup_comparison_requires_two_clusters() -> None:
+    # The 'solo' subgroup has a single patient (one cluster) -> misleading
+    # inference, so the comparison must raise rather than silently proceed.
+    df = pd.DataFrame(
+        {
+            "group": ["ref", "ref", "ref", "ref", "solo", "solo"],
+            "patient": ["p1", "p1", "p2", "p2", "p3", "p3"],
+            "rmse": [1.0, 1.1, 1.2, 0.9, 2.0, 2.2],
+        }
+    )
+    with pytest.raises(ValueError, match="distinct clusters"):
+        subgroup_comparison(
+            df,
+            metric="rmse",
+            group_col="group",
+            reference="ref",
+            cluster_col="patient",
+            n_boot=100,
+            random_state=0,
+        )
+
+
+def test_subgroup_comparison_validates_n_boot() -> None:
+    df = _subgroup_frame(seed=6)
+    with pytest.raises(ValueError, match="n_boot"):
+        subgroup_comparison(
+            df,
+            metric="rmse",
+            group_col="group",
+            reference="young",
+            cluster_col="patient",
+            n_boot=0,
+        )
+
+
 def test_stratified_metrics_single_cluster_subgroup_gives_nan_ci() -> None:
     # The 'solo' subgroup has one patient (one cluster) -> no clustered CI.
     df = pd.DataFrame(
