@@ -61,3 +61,10 @@ def test_comparison_input_validation() -> None:
         paired_cluster_bootstrap([1.0, 2.0], [1.0], ["a", "a"], n_boot=10)
     with pytest.raises(ValueError):
         paired_cluster_bootstrap([1.0, 2.0], [1.0, 2.0], ["a"], n_boot=10)
+
+
+def test_comparison_validates_confidence_level_up_front() -> None:
+    with pytest.raises(ValueError, match="confidence_level"):
+        paired_cluster_bootstrap(
+            [1.0, 2.0], [1.0, 2.0], ["a", "b"], n_boot=10, confidence_level=95
+        )

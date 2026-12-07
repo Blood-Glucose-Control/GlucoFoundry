@@ -49,6 +49,8 @@ def _as_1d_float(values: Sequence[float] | np.ndarray, *, name: str) -> np.ndarr
     array = np.asarray(values, dtype=np.float64)
     if array.ndim != 1:
         raise ValueError(f"{name} must be 1-D, got shape {array.shape}")
+    if not np.all(np.isfinite(array)):
+        raise ValueError(f"{name} must be finite (no NaN/Inf)")
     return array
 
 
@@ -75,21 +77,28 @@ def _grouped_indices(cluster_ids: Sequence[Any] | np.ndarray) -> list[np.ndarray
 def _validate_pair(
     values: np.ndarray, cluster_ids: Sequence[Any] | np.ndarray
 ) -> list[np.ndarray]:
-    if len(values) != len(np.asarray(cluster_ids)):
+    labels = np.asarray(cluster_ids)
+    if labels.ndim != 1:
+        raise ValueError(f"cluster_ids must be 1-D, got shape {labels.shape}")
+    if values.size != labels.size:
         raise ValueError(
             "values and cluster_ids must have the same length: "
-            f"{len(values)} != {len(np.asarray(cluster_ids))}"
+            f"{values.size} != {labels.size}"
         )
-    if len(values) == 0:
+    if values.size == 0:
         raise ValueError("values must be non-empty")
-    return _grouped_indices(cluster_ids)
+    return _grouped_indices(labels)
+
+
+def _check_confidence_level(confidence_level: float) -> None:
+    if not 0.0 < confidence_level < 1.0:
+        raise ValueError(f"confidence_level must be in (0, 1), got {confidence_level}")
 
 
 def _percentile_ci(
     distribution: np.ndarray, confidence_level: float
 ) -> tuple[float, float]:
-    if not 0.0 < confidence_level < 1.0:
-        raise ValueError(f"confidence_level must be in (0, 1), got {confidence_level}")
+    _check_confidence_level(confidence_level)
     alpha = 1.0 - confidence_level
     low, high = np.percentile(distribution, [100 * alpha / 2, 100 * (1 - alpha / 2)])
     return float(low), float(high)
@@ -127,6 +136,7 @@ def cluster_bootstrap(
     groups = _validate_pair(array, cluster_ids)
     if n_boot < 1:
         raise ValueError(f"n_boot must be >= 1, got {n_boot}")
+    _check_confidence_level(confidence_level)
     rng = np.random.default_rng(random_state)
 
     k = len(groups)
