@@ -5,11 +5,17 @@
 
 from __future__ import annotations
 
+import sys
+
 import matplotlib
 import numpy as np
 import pytest
 
-matplotlib.use("Agg")  # headless backend for the plot smoke test
+# Force a headless backend for the plot smoke test, but only if pyplot has not
+# been imported yet: switching the backend after matplotlib.pyplot is loaded can
+# raise and would make this test order-dependent.
+if "matplotlib.pyplot" not in sys.modules:
+    matplotlib.use("Agg")
 
 from src.evaluation.stats import (  # noqa: E402
     CriticalDifferenceResult,
