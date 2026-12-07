@@ -135,3 +135,20 @@ def test_cluster_bootstrap_rejects_nan_object_cluster_ids() -> None:
     ids = np.array(["p1", float("nan"), "p1"], dtype=object)
     with pytest.raises(ValueError, match="NaN"):
         cluster_bootstrap([1.0, 2.0, 3.0], ids, n_boot=10)
+
+
+@pytest.mark.parametrize("nan_id", [np.float32("nan"), np.float16("nan")])
+def test_cluster_bootstrap_rejects_non_python_float_nan_object_ids(nan_id) -> None:
+    # A NumPy narrow-float NaN in an object array is not a Python float, so an
+    # isinstance(x, float) guard would miss it; it must still be rejected.
+    ids = np.array(["p1", nan_id, "p1"], dtype=object)
+    with pytest.raises(ValueError, match="NaN"):
+        cluster_bootstrap([1.0, 2.0, 3.0], ids, n_boot=10)
+
+
+def test_cluster_bootstrap_rejects_decimal_nan_object_ids() -> None:
+    from decimal import Decimal
+
+    ids = np.array(["p1", Decimal("nan"), "p1"], dtype=object)
+    with pytest.raises(ValueError, match="NaN"):
+        cluster_bootstrap([1.0, 2.0, 3.0], ids, n_boot=10)
