@@ -55,6 +55,19 @@ def _as_1d_float(values: Sequence[float] | np.ndarray, *, name: str) -> np.ndarr
     return array
 
 
+def _is_nan_scalar(value: Any) -> bool:
+    """``True`` for any NaN scalar (Python/NumPy float of any width, Decimal).
+
+    ``math.isnan`` accepts any real scalar and raises for non-numeric objects
+    (strings, ``None``, ``pd.NA``), so it catches ``np.float32('nan')`` and
+    ``Decimal('nan')`` that an ``isinstance(x, float)`` check would miss.
+    """
+    try:
+        return math.isnan(value)
+    except (TypeError, ValueError):
+        return False
+
+
 def _grouped_indices(cluster_ids: Sequence[Any] | np.ndarray) -> list[np.ndarray]:
     """Return, for each distinct cluster, the array of row indices it owns.
 
@@ -66,8 +79,9 @@ def _grouped_indices(cluster_ids: Sequence[Any] | np.ndarray) -> list[np.ndarray
     if labels.dtype.kind in "fc":
         has_nan = bool(np.isnan(labels).any())
     elif labels.dtype.kind == "O":
-        # Object columns (e.g. from pandas) can hold float('nan') ids.
-        has_nan = any(isinstance(x, float) and math.isnan(x) for x in labels.tolist())
+        # Object columns (e.g. from pandas) can hold NaN ids of any numeric
+        # type (float32, Decimal, ...), not just Python float.
+        has_nan = any(_is_nan_scalar(x) for x in labels.tolist())
     else:
         has_nan = False
     if has_nan:
