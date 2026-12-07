@@ -68,3 +68,8 @@ def test_comparison_validates_confidence_level_up_front() -> None:
         paired_cluster_bootstrap(
             [1.0, 2.0], [1.0, 2.0], ["a", "b"], n_boot=10, confidence_level=95
         )
+
+
+def test_paired_requires_two_clusters() -> None:
+    with pytest.raises(ValueError, match="2 distinct clusters"):
+        paired_cluster_bootstrap([1.0, 2.0], [1.0, 2.0], ["a", "a"], n_boot=10)

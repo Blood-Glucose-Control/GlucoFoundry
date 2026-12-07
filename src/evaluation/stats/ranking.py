@@ -122,6 +122,8 @@ def critical_difference(
         )
     if n_datasets < 2:
         raise ValueError("critical_difference needs >= 2 datasets")
+    if not 0.0 < alpha < 1.0:
+        raise ValueError(f"alpha must be in (0, 1), got {alpha}")
     if not np.all(np.isfinite(matrix)):
         raise ValueError("scores must be finite (no NaN/Inf)")
 
@@ -174,6 +176,11 @@ def spearman_rank_corr(
     # Spearman rho is the Pearson correlation of the (average-tie) ranks.
     rank_a = stats.rankdata(arr_a)
     rank_b = stats.rankdata(arr_b)
+    if rank_a.std() == 0.0 or rank_b.std() == 0.0:
+        raise ValueError(
+            "spearman_rank_corr is undefined when an input is constant "
+            "(zero variance after ranking)"
+        )
     return float(np.corrcoef(rank_a, rank_b)[0, 1])
 
 
