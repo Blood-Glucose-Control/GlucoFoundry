@@ -12,24 +12,44 @@ Current surface:
   :func:`design_effect` — clustered resampling and clustering diagnostics.
 - :func:`paired_cluster_bootstrap` — paired model comparison with a bootstrap
   CI and p-value.
-
-Planned additions (rank / critical-difference diagrams, subgroup analysis) are
-tracked in the stats-module umbrella issue.
+- :func:`critical_difference`, :func:`plot_critical_difference`,
+  :func:`spearman_rank_corr` — rank aggregation across datasets (Friedman +
+  Nemenyi) and ranking agreement.
+- :func:`stratified_metrics`, :func:`subgroup_comparison` — per-subgroup metrics
+  and unpaired clustered comparison against a reference subgroup.
 """
 
 from .comparisons import ComparisonResult, paired_cluster_bootstrap
+from .ranking import (
+    CriticalDifferenceResult,
+    critical_difference,
+    plot_critical_difference,
+    spearman_rank_corr,
+)
 from .resampling import (
     BootstrapResult,
     cluster_bootstrap,
     design_effect,
     intraclass_correlation,
 )
+from .subgroups import (
+    SubgroupComparison,
+    stratified_metrics,
+    subgroup_comparison,
+)
 
 __all__ = [
     "BootstrapResult",
     "ComparisonResult",
+    "CriticalDifferenceResult",
+    "SubgroupComparison",
     "cluster_bootstrap",
+    "critical_difference",
     "design_effect",
     "intraclass_correlation",
     "paired_cluster_bootstrap",
+    "plot_critical_difference",
+    "spearman_rank_corr",
+    "stratified_metrics",
+    "subgroup_comparison",
 ]
