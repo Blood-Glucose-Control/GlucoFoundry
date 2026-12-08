@@ -19,17 +19,14 @@ experiment recipe, not by core.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Callable, Sequence
+from typing import Any, Callable, Sequence
 
 import numpy as np
 
-if (
-    TYPE_CHECKING
-):  # pragma: no cover - typing only, avoids an evaluation->workflows import
-    from src.workflows.runtime.manifest_reader import RunRecord
-
 #: A run record is anything exposing a numeric ``key_metrics`` mapping, e.g.
-#: :class:`src.workflows.runtime.manifest_reader.RunRecord`.
+#: :class:`src.workflows.runtime.manifest_reader.RunRecord`. Typed as ``Any`` so
+#: this adapter stays decoupled from ``src.workflows`` and accepts any run-like
+#: object with the expected attribute.
 Run = Any
 
 
@@ -38,10 +35,10 @@ def _mean(values: Sequence[float]) -> float:
 
 
 def score_matrix_from_runs(
-    records: Sequence["RunRecord"],
+    records: Sequence[Run],
     *,
-    method: Callable[[Any], str],
-    dataset: Callable[[Any], str],
+    method: Callable[[Run], str],
+    dataset: Callable[[Run], str],
     metric: str,
     aggregate: Callable[[Sequence[float]], float] = _mean,
 ) -> Any:

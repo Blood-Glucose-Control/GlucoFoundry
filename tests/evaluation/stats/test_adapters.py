@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -14,7 +16,7 @@ from src.workflows.runtime.manifest_reader import RunRecord
 
 def _run(dataset: str, method: str, **metrics: float) -> RunRecord:
     return RunRecord(
-        path=f"/runs/{dataset}/{method}/run_manifest.json",  # type: ignore[arg-type]
+        path=Path(f"/runs/{dataset}/{method}/run_manifest.json"),
         manifest={
             "data_config_paths": [f"configs/data/{dataset}.yaml"],
             "model_config_path": f"configs/models/{method}.yaml",
