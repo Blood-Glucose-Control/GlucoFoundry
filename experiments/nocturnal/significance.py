@@ -93,14 +93,26 @@ def load_episode_metrics(
                 _EPISODES_FILENAME,
             )
             continue
-        summary = json.loads(summary_path.read_text(encoding="utf-8"))
+        try:
+            summary = json.loads(summary_path.read_text(encoding="utf-8"))
+            episodes = pd.read_parquet(episodes_path)
+        except (OSError, ValueError) as exc:
+            # Malformed JSON / unreadable or corrupt parquet: skip this run so one
+            # bad artifact never aborts the whole load. (JSONDecodeError and
+            # pyarrow's ArrowInvalid both subclass ValueError.)
+            log.warning("skipping %s: could not read artifacts (%s)", run_dir, exc)
+            continue
+        if not isinstance(summary, dict):
+            log.warning(
+                "skipping %s: results_summary.json is not a JSON object", run_dir
+            )
+            continue
         model, dataset = summary.get("model"), summary.get("dataset")
         if model is None or dataset is None:
             log.warning(
                 "skipping %s: results_summary.json lacks model/dataset", run_dir
             )
             continue
-        episodes = pd.read_parquet(episodes_path)
         required = {"patient_id", "anchor", metric}
         if not required.issubset(episodes.columns):
             log.warning(

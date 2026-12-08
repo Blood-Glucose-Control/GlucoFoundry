@@ -270,3 +270,26 @@ def test_load_episode_metrics_reads_and_skips(tmp_path) -> None:
     assert list(out.columns) == ["model", "dataset", "patient_id", "anchor", "rmse"]
     assert set(out["model"]) == {"A", "B"}
     assert len(out) == 4
+
+
+def test_load_episode_metrics_skips_malformed_run(tmp_path) -> None:
+    good = tmp_path / "good"
+    good.mkdir()
+    (good / "results_summary.json").write_text(
+        json.dumps({"model": "A", "dataset": "d1"})
+    )
+    pd.DataFrame({"patient_id": ["p1"], "anchor": ["e0"], "rmse": [1.0]}).to_parquet(
+        good / "episodes.parquet"
+    )
+
+    # Malformed results_summary.json (invalid JSON) must be skipped, not raise.
+    bad = tmp_path / "bad"
+    bad.mkdir()
+    (bad / "results_summary.json").write_text("{ this is not valid json ")
+    pd.DataFrame({"patient_id": ["p1"], "anchor": ["e0"], "rmse": [2.0]}).to_parquet(
+        bad / "episodes.parquet"
+    )
+
+    out = load_episode_metrics([good, bad], metric="rmse")
+    assert set(out["model"]) == {"A"}
+    assert len(out) == 1
