@@ -17,8 +17,11 @@ Current surface:
   Nemenyi) and ranking agreement.
 - :func:`stratified_metrics`, :func:`subgroup_comparison` — per-subgroup metrics
   and unpaired clustered comparison against a reference subgroup.
+- :func:`score_matrix_from_runs` — build a datasets-by-methods score table from
+  run manifests for :func:`critical_difference`.
 """
 
+from .adapters import score_matrix_from_runs
 from .comparisons import ComparisonResult, paired_cluster_bootstrap
 from .ranking import (
     CriticalDifferenceResult,
@@ -49,6 +52,7 @@ __all__ = [
     "intraclass_correlation",
     "paired_cluster_bootstrap",
     "plot_critical_difference",
+    "score_matrix_from_runs",
     "spearman_rank_corr",
     "stratified_metrics",
     "subgroup_comparison",
