@@ -102,6 +102,14 @@ def stratified_metrics(
     """
     import pandas as pd
 
+    if cluster_col is not None:
+        # Validate the global bootstrap controls up front so a real
+        # misconfiguration fails loudly instead of being silently turned into
+        # NaN CIs for every subgroup below.
+        if n_boot < 1:
+            raise ValueError(f"n_boot must be >= 1, got {n_boot}")
+        _check_confidence_level(confidence_level)
+
     rows: list[dict[str, Any]] = []
     for group_value, sub in df.groupby(group_col, sort=True):
         for metric in metric_cols:
@@ -113,7 +121,13 @@ def stratified_metrics(
                 "estimate": float(statistic(values)) if values.size else float("nan"),
             }
             if cluster_col is not None and values.size:
-                try:
+                if len(_grouped_indices(clusters)) < 2:
+                    # A subgroup with fewer than two clusters can't support a
+                    # clustered CI; report NaN for that subgroup rather than
+                    # failing the whole table. (Invalid cluster ids still raise.)
+                    row["ci_low"] = float("nan")
+                    row["ci_high"] = float("nan")
+                else:
                     res = cluster_bootstrap(
                         values,
                         clusters,
@@ -124,12 +138,6 @@ def stratified_metrics(
                     )
                     row["ci_low"] = res.ci_low
                     row["ci_high"] = res.ci_high
-                except ValueError:
-                    # A subgroup with fewer than two clusters (or invalid cluster
-                    # ids) can't support a clustered CI; report NaN rather than
-                    # failing the whole table.
-                    row["ci_low"] = float("nan")
-                    row["ci_high"] = float("nan")
             rows.append(row)
     return pd.DataFrame(rows)
 

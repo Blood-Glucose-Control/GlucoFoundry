@@ -199,3 +199,28 @@ def test_stratified_metrics_single_cluster_subgroup_gives_nan_ci() -> None:
     multi = out[out["group"] == "multi"].iloc[0]
     assert np.isnan(solo["ci_low"]) and np.isnan(solo["ci_high"])
     assert not np.isnan(multi["ci_low"])
+
+
+def test_stratified_metrics_validates_n_boot() -> None:
+    # An invalid n_boot must fail loudly, not be masked as NaN CIs.
+    df = _subgroup_frame(seed=8)
+    with pytest.raises(ValueError, match="n_boot"):
+        stratified_metrics(
+            df,
+            metric_cols=["rmse"],
+            group_col="group",
+            cluster_col="patient",
+            n_boot=0,
+        )
+
+
+def test_stratified_metrics_validates_confidence_level() -> None:
+    df = _subgroup_frame(seed=9)
+    with pytest.raises(ValueError, match="confidence_level"):
+        stratified_metrics(
+            df,
+            metric_cols=["rmse"],
+            group_col="group",
+            cluster_col="patient",
+            confidence_level=95,
+        )
