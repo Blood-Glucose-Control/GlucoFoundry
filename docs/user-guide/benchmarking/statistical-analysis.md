@@ -1,0 +1,159 @@
+# Statistical Analysis <a id="statistical-analysis"></a>
+
+Benchmark differences between models are often numerically small, so GlucoFoundry
+ships a generic, reusable statistics module (`src/evaluation/stats/`) for
+reporting results with proper rigor: **bootstrap confidence intervals**, **paired
+model comparisons**, **rank / critical-difference (CD) diagrams**, and **subgroup
+breakdowns**. Because observations are typically **nested within clusters** (for
+example, many episodes per patient), the resampling helpers resample whole
+clusters rather than individual rows — a naive i.i.d. bootstrap would treat
+correlated observations as independent and understate uncertainty.
+
+## Mechanism vs. policy
+
+The module is **domain-agnostic machinery**. It makes no glucose or dataset
+assumptions: a "cluster" is any grouping id, a "statistic" is any callable over a
+1-D array, and a "subgroup" is any value of a grouping column.
+
+- **Mechanism (here, in `src/evaluation/stats/`):** the statistical functions,
+  which take **tidy inputs** — per-observation values plus cluster ids, or a
+  datasets-by-methods score table — and return typed result objects.
+- **Policy (in the experiment recipe):** which column is the cluster (for example
+  `patient_id`), which metric, which subgroups, which model pairs, and any
+  thresholds. Detailed per-run result layouts (such as a per-episode table) are
+  recipe artifacts, not a toolkit-wide format.
+
+## Public API
+
+| Function | Purpose |
+| --- | --- |
+| `cluster_bootstrap` | Clustered bootstrap CI for a statistic. |
+| `intraclass_correlation`, `design_effect` | Clustering diagnostics (how much the nesting inflates uncertainty). |
+| `paired_cluster_bootstrap` | Paired model comparison (Δ, CI, p-value). |
+| `critical_difference`, `plot_critical_difference` | Friedman + Nemenyi rank analysis and CD diagram across datasets. |
+| `spearman_rank_corr` | Rank-agreement between two orderings. |
+| `stratified_metrics`, `subgroup_comparison` | Per-subgroup estimates and unpaired clustered comparison to a reference subgroup. |
+| `score_matrix_from_runs` | Build a datasets-by-methods score table from run manifests, ready for `critical_difference`. |
+
+All functions are importable from `src.evaluation.stats`. The rank analysis uses
+SciPy, which is installed as a core dependency.
+
+## Cross-dataset ranking from run manifests
+
+The [run manifest](../experiment-tracking.md) is the toolkit-wide, tool-agnostic
+record of each run and its `key_metrics`. `score_matrix_from_runs` pivots those
+run-level metrics into the datasets-by-methods table that `critical_difference`
+consumes. You supply callables that label each run's method and dataset, because
+the manifest records config paths rather than bare names:
+
+```python
+from src.workflows.runtime.manifest_reader import load_runs
+from src.evaluation.stats import (
+    critical_difference,
+    plot_critical_difference,
+    score_matrix_from_runs,
+)
+
+runs = load_runs("experiments/nocturnal/results")
+
+def method(run) -> str:
+    # Label the model however the recipe organizes its config paths.
+    return run.manifest["model_config_path"].split("/")[-2]
+
+def dataset(run) -> str:
+    return run.manifest["data_config_paths"][0].split("/")[-1].removesuffix(".yaml")
+
+scores = score_matrix_from_runs(runs, method=method, dataset=dataset, metric="rmse")
+result = critical_difference(scores)          # Friedman omnibus + Nemenyi CD
+ax = plot_critical_difference(result)         # CD diagram (requires matplotlib)
+```
+
+`critical_difference` needs a **complete, finite** table (every dataset × method
+cell has a run); `score_matrix_from_runs` raises a clear error if the grid is
+incomplete. It requires at least three methods and two datasets. Duplicate
+`(dataset, method)` cells (for example repeats or seeds) are combined with the
+`aggregate` callable (mean by default).
+
+## Per-observation confidence intervals and paired comparisons
+
+The clustered functions take a tidy, per-observation table that the recipe
+produces (one row per observation, with a metric column and a cluster-id column).
+Here the cluster is the patient:
+
+```python
+import pandas as pd
+from src.evaluation.stats import cluster_bootstrap, paired_cluster_bootstrap
+
+episodes = pd.read_parquet("<run_dir>/episodes.parquet")  # a recipe artifact
+
+# 95% clustered CI for a model's mean per-episode RMSE (clusters = patients):
+ci = cluster_bootstrap(
+    episodes["rmse"].to_numpy(),
+    episodes["patient_id"].to_numpy(),
+    n_boot=10000,
+    random_state=0,
+)
+print(ci.estimate, ci.ci_low, ci.ci_high)
+
+# Paired comparison of two models evaluated on the SAME episodes:
+pair = model_a.merge(model_b, on=["episode_id", "patient_id"], suffixes=("_a", "_b"))
+delta = paired_cluster_bootstrap(
+    pair["rmse_a"].to_numpy(),
+    pair["rmse_b"].to_numpy(),
+    pair["patient_id"].to_numpy(),
+)
+print(delta.delta, delta.ci_low, delta.ci_high, delta.p_value)
+```
+
+`paired_cluster_bootstrap` requires `a` and `b` to be **aligned** (same length and
+observation order) and sharing the same `cluster_ids`; each replicate resamples
+the same clusters for both models so the comparison stays paired. For a custom
+metric such as RMSE, pass squared errors as the values with
+`statistic=lambda v: float(np.sqrt(np.mean(v)))`.
+
+## Subgroup analysis
+
+Clinical utility hinges on performance *within* subgroups (for example by age,
+sex, or treatment regimen). `stratified_metrics` reports each subgroup's estimate
+(optionally with a clustered CI), and `subgroup_comparison` compares each subgroup
+to a reference with an **unpaired** clustered bootstrap (different subgroups are
+different patients):
+
+```python
+from src.evaluation.stats import stratified_metrics, subgroup_comparison
+
+table = stratified_metrics(
+    episodes,
+    metric_cols=["rmse"],
+    group_col="age_band",     # policy: which column defines the subgroups
+    cluster_col="patient_id",
+)
+
+comparisons = subgroup_comparison(
+    episodes,
+    metric="rmse",
+    group_col="age_band",
+    reference="18-25",
+    cluster_col="patient_id",
+)
+for c in comparisons:
+    print(c.group, c.delta, c.ci_low, c.ci_high, c.significant)
+```
+
+A subgroup (or either side of a comparison) needs at least two distinct clusters;
+`stratified_metrics` reports a `NaN` CI for a single-cluster subgroup rather than
+failing the whole table, while `subgroup_comparison` raises so a single-cluster
+comparison is never reported as if it were meaningful.
+
+## Inputs at a glance
+
+- **Per-observation functions** (`cluster_bootstrap`, `paired_cluster_bootstrap`,
+  `stratified_metrics`, `subgroup_comparison`) take arrays or a tidy DataFrame of
+  per-observation metric values plus cluster/group ids.
+- **Rank analysis** (`critical_difference`) takes a datasets-by-methods score
+  table — a 2-D array, a DataFrame (columns = methods), or a mapping
+  `method -> per-dataset scores` — which `score_matrix_from_runs` can build from
+  run manifests.
+
+Inputs must be finite; the functions validate their arguments and raise
+`ValueError` with a clear message on malformed input.

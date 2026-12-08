@@ -31,6 +31,7 @@ nav:
         - Model Training: user-guide/modeling/model-training.md
       - Benchmarking:
         - Model Benchmarking: user-guide/benchmarking/model-benchmarking.md
+        - Statistical Analysis: user-guide/benchmarking/statistical-analysis.md
       - Experiment Tracking: user-guide/experiment-tracking.md
   - Contributing: contributing.md
 markdown_extensions:
