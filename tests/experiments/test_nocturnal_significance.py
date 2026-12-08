@@ -184,6 +184,57 @@ def test_cross_dataset_critical_difference_incomplete_grid_raises() -> None:
         cross_dataset_critical_difference(df)
 
 
+def test_clustered_metric_cis_empty_input_keeps_schema() -> None:
+    empty = load_episode_metrics([])  # empty frame with the load schema
+    out = clustered_metric_cis(empty)
+    assert list(out.columns) == [
+        "model",
+        "dataset",
+        "n",
+        "n_patients",
+        "estimate",
+        "ci_low",
+        "ci_high",
+    ]
+    assert len(out) == 0
+
+
+def test_paired_model_comparisons_empty_result_keeps_schema() -> None:
+    # Only the reference model present -> no comparisons, but the schema holds.
+    df = pd.DataFrame(
+        [
+            {
+                "model": "B",
+                "dataset": "d1",
+                "patient_id": "p1",
+                "anchor": "e0",
+                "rmse": 2.0,
+            },
+            {
+                "model": "B",
+                "dataset": "d1",
+                "patient_id": "p2",
+                "anchor": "e0",
+                "rmse": 2.1,
+            },
+        ]
+    )
+    out = paired_model_comparisons(df, reference="B", n_boot=100, random_state=0)
+    assert list(out.columns) == [
+        "dataset",
+        "model",
+        "reference",
+        "n_paired",
+        "n_patients",
+        "delta",
+        "ci_low",
+        "ci_high",
+        "p_value",
+        "significant",
+    ]
+    assert len(out) == 0
+
+
 def test_load_episode_metrics_reads_and_skips(tmp_path) -> None:
     r1 = tmp_path / "run1"
     r1.mkdir()

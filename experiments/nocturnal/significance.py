@@ -40,6 +40,20 @@ log = logging.getLogger(__name__)
 _SUMMARY_FILENAME = "results_summary.json"
 _EPISODES_FILENAME = "episodes.parquet"
 
+_CI_COLUMNS = ("model", "dataset", "n", "n_patients", "estimate", "ci_low", "ci_high")
+_PAIRED_COLUMNS = (
+    "dataset",
+    "model",
+    "reference",
+    "n_paired",
+    "n_patients",
+    "delta",
+    "ci_low",
+    "ci_high",
+    "p_value",
+    "significant",
+)
+
 
 def _check_bootstrap_args(n_boot: int, confidence_level: float) -> None:
     if n_boot < 1:
@@ -61,7 +75,8 @@ def load_episode_metrics(
 
     Returns:
         A pandas DataFrame with columns ``model``, ``dataset``, ``patient_id``,
-        ``anchor`` and ``metric``.
+        ``anchor`` and the metric column (named by the ``metric`` argument, e.g.
+        ``rmse``).
     """
     import pandas as pd
 
@@ -150,7 +165,7 @@ def clustered_metric_cis(
             )
             row["ci_low"], row["ci_high"] = res.ci_low, res.ci_high
         rows.append(row)
-    return pd.DataFrame(rows)
+    return pd.DataFrame(rows, columns=pd.Index(_CI_COLUMNS))
 
 
 def paired_model_comparisons(
@@ -233,7 +248,7 @@ def paired_model_comparisons(
                     "significant": not (cmp.ci_low <= 0.0 <= cmp.ci_high),
                 }
             )
-    return pd.DataFrame(rows)
+    return pd.DataFrame(rows, columns=pd.Index(_PAIRED_COLUMNS))
 
 
 def cross_dataset_critical_difference(
