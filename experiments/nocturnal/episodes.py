@@ -104,6 +104,51 @@ class MealRelativeAnchor:
 Anchor = Union[time, MealRelativeAnchor]
 
 
+@dataclass(frozen=True)
+class SleepEvidenceConfig:
+    """How to flag an overnight episode as a "quiet" (likely-sleep) night.
+
+    A quiet night has **no insulin bolus** in the forecast horizon: meals and
+    corrections are bolused (awake behaviour), whereas rescue carbs that treat a
+    (looming) hypo are not — so a hypo-rescue night still counts as quiet, which
+    is the point (those nights are part of the scenario, not evidence of being
+    awake). The bolus is detected as a **peak single-step dose** since basal is a
+    thin per-step drip rolled into ``dose_units`` for pump therapy.
+
+    Attributes:
+        insulin_col: Insulin-dose column.
+        bolus_threshold: Units in a single step for a dose to count as a bolus.
+        carb_col: Carbohydrate column (only used when ``max_horizon_carbs`` is set).
+        max_horizon_carbs: If set, a night whose un-bolused horizon carbohydrates
+            sum to at least this is also treated as not-quiet (a large un-bolused
+            meal). ``None`` (default) keeps rescue-carb nights quiet regardless of
+            carb amount.
+    """
+
+    insulin_col: str = "dose_units"
+    bolus_threshold: float = 1.0
+    carb_col: str = "carbohydrate_g"
+    max_horizon_carbs: Optional[float] = None
+
+
+def _quiet_night(forecast_window: pd.DataFrame, config: SleepEvidenceConfig) -> bool:
+    """``True`` when the forecast horizon shows no awake insulin/meal behaviour."""
+    has_bolus = False
+    if config.insulin_col in forecast_window.columns:
+        doses = forecast_window[config.insulin_col].fillna(0.0)
+        has_bolus = bool(len(doses)) and float(doses.max()) >= config.bolus_threshold
+    if has_bolus:
+        return False
+    if (
+        config.max_horizon_carbs is not None
+        and config.carb_col in forecast_window.columns
+    ):
+        carbs = forecast_window[config.carb_col].fillna(0.0)
+        if float(carbs.sum()) >= config.max_horizon_carbs:
+            return False
+    return True
+
+
 def parse_anchor(spec: str) -> Anchor:
     """Parse an anchor spec string (e.g. a CLI value) into an :data:`Anchor`.
 
@@ -136,6 +181,7 @@ def build_overnight_episodes(
     interval_mins: int = SAMPLING_INTERVAL_MINUTES,
     max_bg_gap_steps: int = 11,
     anchor: Anchor = time(0, 0),
+    sleep_evidence: Optional[SleepEvidenceConfig] = None,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
     """Build overnight-anchored episodes for nocturnal forecasting evaluation.
 
@@ -243,7 +289,8 @@ def build_overnight_episodes(
             window_start, window_end, freq=freq, inclusive="left"
         )
 
-        window_df = df.reindex(window_index)[cols_to_get]
+        full_window = df.reindex(window_index)
+        window_df = full_window[cols_to_get]
 
         # Interpolate short BG gaps using the shared gap handling module.
         # Uses all-or-nothing semantics: a gap is only filled if its entire
@@ -275,14 +322,17 @@ def build_overnight_episodes(
             else:
                 future_covariates[cov_col] = np.zeros(len(forecast_df))
 
-        episodes.append(
-            {
-                "anchor": anchor_ts,
-                "context_df": context_df,
-                "target_bg": target_bg,
-                "future_covariates": future_covariates,
-            }
-        )
+        episode = {
+            "anchor": anchor_ts,
+            "context_df": context_df,
+            "target_bg": target_bg,
+            "future_covariates": future_covariates,
+        }
+        if sleep_evidence is not None:
+            episode["quiet_night"] = _quiet_night(
+                full_window.iloc[context_length:], sleep_evidence
+            )
+        episodes.append(episode)
 
     return episodes, skip_stats
 

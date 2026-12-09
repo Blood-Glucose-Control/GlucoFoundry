@@ -44,7 +44,11 @@ from experiments.nocturnal.covariates import (
     bucket_from_covariates,
     model_supports_past_covariates,
 )
-from experiments.nocturnal.episodes import anchor_label, parse_anchor
+from experiments.nocturnal.episodes import (
+    SleepEvidenceConfig,
+    anchor_label,
+    parse_anchor,
+)
 from experiments.nocturnal.eval import (
     STEPS_PER_HOUR,
     evaluate_nocturnal_forecasting,
@@ -497,6 +501,7 @@ def main() -> int:
             compute_dilate=not args.no_dilate,
             episode_context_length=args.episode_context_length,
             anchor=anchor,
+            sleep_evidence=SleepEvidenceConfig(),
         )
 
         # Log overall results
