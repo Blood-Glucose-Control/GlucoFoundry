@@ -198,3 +198,11 @@ def test_anchor_stability_summary_no_other_anchors() -> None:
     assert (summ["n_anchors"] == 0).all()
     assert (~summ["stable"]).all()
     assert summ["min_spearman"].isna().all()
+
+
+def test_anchor_stability_summary_requires_rank_columns() -> None:
+    from experiments.nocturnal.anchor_robustness import anchor_stability_summary
+
+    bad = pd.DataFrame({"dataset": ["d1"], "anchor": ["0000"]})  # no 'spearman'
+    with pytest.raises(ValueError, match="rank_stability is missing required columns"):
+        anchor_stability_summary(bad)

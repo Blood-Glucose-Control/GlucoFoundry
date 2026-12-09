@@ -42,10 +42,12 @@ _STABILITY_SUMMARY_COLUMNS = (
 )
 
 
-def _require_columns(frame: Any, columns: Sequence[str]) -> None:
+def _require_columns(
+    frame: Any, columns: Sequence[str], *, name: str = "episodes"
+) -> None:
     missing = [c for c in columns if c not in frame.columns]
     if missing:
-        raise ValueError(f"episodes is missing required columns: {missing}")
+        raise ValueError(f"{name} is missing required columns: {missing}")
 
 
 def load_anchor_metrics(run_dirs: Sequence[str | Path], *, metric: str = "rmse") -> Any:
@@ -257,7 +259,9 @@ def anchor_stability_summary(
     """
     import pandas as pd
 
-    _require_columns(rank_stability, ("dataset", "anchor", "spearman"))
+    _require_columns(
+        rank_stability, ("dataset", "anchor", "spearman"), name="rank_stability"
+    )
     rows: list[dict[str, Any]] = []
     for dataset, dsub in rank_stability.groupby("dataset", sort=True):
         others = dsub[(dsub["anchor"] != baseline_anchor) & dsub["spearman"].notna()]
