@@ -1,15 +1,24 @@
 # Copyright (c) 2025 Blood-Glucose-Control
 # SPDX-License-Identifier: Apache-2.0
 
-"""Nocturnal (midnight-anchored) episode builders.
+"""Overnight-anchored episode builders for the nocturnal task.
 
-Builds midnight-anchored episodes for the nocturnal hypoglycemia forecasting
-task: context windows ending at midnight with a fixed overnight forecast
-horizon. Lives in the nocturnal recipe (not core) so the core stays
-experiment-agnostic; resolved by name via the experiment registry.
+Builds overnight episodes for nocturnal hypoglycemia forecasting: a context
+window ending at an **anchor** with a fixed overnight forecast horizon after it.
+The anchor is configurable (see :func:`build_overnight_episodes`):
+
+- a **wall-clock time** (``datetime.time``), e.g. midnight or 22:00, repeated
+  daily; or
+- a :class:`MealRelativeAnchor`, which anchors each day's episode a fixed lead
+  before the first meal of the day (an "announcement-based" overnight window).
+
+Lives in the nocturnal recipe (not core) so the core stays experiment-agnostic;
+resolved by name via the experiment registry.
 """
 
-from typing import Any, Dict, List, Optional, Tuple
+from dataclasses import dataclass
+from datetime import time, timedelta
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 import numpy as np
 import pandas as pd
@@ -20,7 +29,30 @@ from src.data.utils import get_patient_column
 from src.evaluation.episode_builders import SAMPLING_INTERVAL_MINUTES
 
 
-def build_midnight_episodes(
+@dataclass(frozen=True)
+class MealRelativeAnchor:
+    """Anchor each day's episode relative to the first meal of that day.
+
+    The forecast window ends ``lead`` before the first meal, so the anchor (the
+    context/forecast boundary) is ``first_meal - forecast_horizon - lead``. With
+    an 8 h forecast horizon and a 30 min lead, the episode is the 8 h window
+    ending 30 min before breakfast (i.e. it starts 8.5 h before the meal).
+
+    Attributes:
+        lead: Gap between the end of the forecast window and the first meal.
+        carb_col: Column holding per-step carbohydrate intake; a "meal" is any
+            timestamp where this value is greater than zero.
+    """
+
+    lead: timedelta = timedelta(minutes=30)
+    carb_col: str = "carbohydrate_g"
+
+
+#: An episode anchor: a wall-clock time-of-day or a meal-relative spec.
+Anchor = Union[time, MealRelativeAnchor]
+
+
+def build_overnight_episodes(
     patient_df: pd.DataFrame,
     context_length: int,
     forecast_length: int,
@@ -28,14 +60,15 @@ def build_midnight_episodes(
     covariate_cols: Optional[List[str]] = None,
     interval_mins: int = SAMPLING_INTERVAL_MINUTES,
     max_bg_gap_steps: int = 11,
+    anchor: Anchor = time(0, 0),
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
-    """Build midnight-anchored episodes for nocturnal forecasting evaluation.
+    """Build overnight-anchored episodes for nocturnal forecasting evaluation.
 
-    Extracts context windows ending at midnight with covariate values
+    Extracts context windows ending at the anchor with covariate values
     (e.g., IOB, COB) for both context and forecast horizon.
 
     Each episode contains:
-        - anchor: midnight timestamp
+        - anchor: the anchor timestamp (context/forecast boundary)
         - context_df: DataFrame with context_length rows (BG + covariates)
         - target_bg: numpy array of forecast_length ground truth BG values
         - future_covariates: Dict[covariate_name -> numpy array] for horizon
@@ -48,6 +81,10 @@ def build_midnight_episodes(
         covariate_cols: Covariate columns (e.g., ["iob"]). If None, covariates
             are not included but episodes are still built (BG-only).
         interval_mins: Sampling interval in minutes.
+        anchor: Where to place each day's episode. A ``datetime.time`` anchors at
+            that wall-clock time every day (default midnight); a
+            :class:`MealRelativeAnchor` anchors a fixed lead before the first
+            meal of each day.
         max_bg_gap_steps: Maximum consecutive missing BG steps to fill via
             linear interpolation before considering an episode invalid.
             Default is 11 (fills gaps up to 55 min at 5-min sampling).
@@ -100,21 +137,11 @@ def build_midnight_episodes(
     )
     df = df.reindex(grid)
 
-    # Compute valid midnight range
+    # Compute valid anchor range
     dt = pd.Timedelta(minutes=interval_mins)
     earliest = df.index.min() + context_length * dt
     latest = df.index.max() - (forecast_length - 1) * dt
-
-    first_midnight = (
-        earliest.normalize()
-    )  #  truncates the timestamp to midnight (00:00:00) of the same day.
-    if first_midnight < earliest:
-        first_midnight += pd.Timedelta(days=1)
-
-    last_midnight = (
-        latest.normalize()
-    )  # truncates the timestamp to midnight (00:00:00) of the same day.
-    if last_midnight < first_midnight:
+    if latest < earliest:
         return [], skip_stats
 
     # Build episodes
@@ -122,12 +149,20 @@ def build_midnight_episodes(
     cols_to_get = [target_col] + (covariate_cols or [])
     cols_to_get = [c for c in cols_to_get if c in df.columns]
 
-    all_anchors = pd.date_range(first_midnight, last_midnight, freq="D")
+    all_anchors = _anchor_timestamps(
+        df,
+        anchor,
+        earliest=earliest,
+        latest=latest,
+        dt=dt,
+        freq=freq,
+        forecast_length=forecast_length,
+    )
     skip_stats["total_anchors"] = len(all_anchors)
 
-    for anchor in all_anchors:
-        window_start = anchor - context_length * dt
-        window_end = anchor + forecast_length * dt
+    for anchor_ts in all_anchors:
+        window_start = anchor_ts - context_length * dt
+        window_end = anchor_ts + forecast_length * dt
         window_index = pd.date_range(
             window_start, window_end, freq=freq, inclusive="left"
         )
@@ -148,7 +183,7 @@ def build_midnight_episodes(
         # Skip if BG gaps remain after interpolation (gap too long)
         if window_df[target_col].isna().any():
             skip_stats["skipped_bg_nan"] += 1
-            skip_stats["skipped_anchors"].append(anchor)
+            skip_stats["skipped_anchors"].append(anchor_ts)
             continue
 
         context_df = window_df.iloc[:context_length].copy()
@@ -166,7 +201,7 @@ def build_midnight_episodes(
 
         episodes.append(
             {
-                "anchor": anchor,
+                "anchor": anchor_ts,
                 "context_df": context_df,
                 "target_bg": target_bg,
                 "future_covariates": future_covariates,
@@ -176,14 +211,87 @@ def build_midnight_episodes(
     return episodes, skip_stats
 
 
+def _anchor_timestamps(
+    df: pd.DataFrame,
+    anchor: Anchor,
+    *,
+    earliest: pd.Timestamp,
+    latest: pd.Timestamp,
+    dt: pd.Timedelta,
+    freq: str,
+    forecast_length: int,
+) -> pd.DatetimeIndex:
+    """Resolve the anchor spec to the concrete anchor timestamps on the grid."""
+    if isinstance(anchor, MealRelativeAnchor):
+        return _meal_relative_anchors(
+            df,
+            anchor,
+            earliest=earliest,
+            latest=latest,
+            dt=dt,
+            freq=freq,
+            forecast_length=forecast_length,
+        )
+
+    # Wall-clock time-of-day, repeated daily within the valid range.
+    offset = pd.Timedelta(
+        hours=anchor.hour, minutes=anchor.minute, seconds=anchor.second
+    )
+    first = earliest.normalize() + offset
+    if first < earliest:
+        first += pd.Timedelta(days=1)
+    last = latest.normalize() + offset
+    if last > latest:
+        last -= pd.Timedelta(days=1)
+    if last < first:
+        return pd.DatetimeIndex([])
+    return pd.date_range(first, last, freq="D")
+
+
+def _meal_relative_anchors(
+    df: pd.DataFrame,
+    anchor: MealRelativeAnchor,
+    *,
+    earliest: pd.Timestamp,
+    latest: pd.Timestamp,
+    dt: pd.Timedelta,
+    freq: str,
+    forecast_length: int,
+) -> pd.DatetimeIndex:
+    """One anchor per day, placed a fixed lead before that day's first meal.
+
+    ``anchor = first_meal - forecast_length * dt - lead``, snapped to the grid so
+    the episode window aligns with the regular sampling index. Days with no meal
+    or whose anchor falls outside the valid range are skipped.
+    """
+    if anchor.carb_col not in df.columns:
+        return pd.DatetimeIndex([])
+    carbs = df[anchor.carb_col].fillna(0.0)
+    meal_times = df.index[carbs > 0.0]
+
+    anchors: list[pd.Timestamp] = []
+    seen_days: set[Any] = set()
+    horizon = forecast_length * dt
+    for meal_ts in meal_times:  # df.index is sorted, so the first per day wins
+        day = meal_ts.normalize()
+        if day in seen_days:
+            continue
+        seen_days.add(day)
+        anchor_ts = (meal_ts - horizon - anchor.lead).floor(freq)
+        if earliest <= anchor_ts <= latest:
+            anchors.append(anchor_ts)
+    return pd.DatetimeIndex(sorted(anchors))
+
+
 def build_patient_episodes(
     holdout_data: pd.DataFrame,
     patients: List[str],
     context_length: int,
     forecast_length: int,
     covariate_cols: Optional[List[str]] = None,
+    anchor: Anchor = time(0, 0),
 ) -> Dict[str, List[Dict[str, Any]]]:
-    """Build midnight episodes grouped by patient.
+    """Build overnight episodes grouped by patient.
 
     Args:
         holdout_data: Combined holdout DataFrame (all patients).
@@ -191,6 +299,8 @@ def build_patient_episodes(
         context_length: Number of context steps per episode.
         forecast_length: Number of forecast steps per episode.
         covariate_cols: Optional covariate columns to include.
+        anchor: Episode anchor (wall-clock time or :class:`MealRelativeAnchor`);
+            see :func:`build_overnight_episodes`.
 
     Returns:
         Dict mapping patient_id -> list of episode dicts (each with 'patient_id' added).
@@ -205,11 +315,12 @@ def build_patient_episodes(
             continue
         if "datetime" in pdf.columns:
             pdf = pdf.set_index(pd.to_datetime(pdf["datetime"]))
-        episodes, _ = build_midnight_episodes(
+        episodes, _ = build_overnight_episodes(
             pdf,
             context_length,
             forecast_length,
             covariate_cols=covariate_cols,
+            anchor=anchor,
         )
         valid = [
             {**ep, "patient_id": pid}

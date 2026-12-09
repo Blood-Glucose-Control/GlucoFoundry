@@ -24,7 +24,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from experiments.nocturnal.episodes import build_midnight_episodes
+from experiments.nocturnal.episodes import build_overnight_episodes
 from src.data.preprocessing.data_splitting import split_multipatient_dataframe
 from src.data.utils import get_patient_column
 from src.evaluation.episode_builders import SAMPLING_INTERVAL_MINUTES
@@ -142,7 +142,7 @@ def evaluate_nocturnal_forecasting(
             if episode_context_length and episode_context_length > context_length
             else context_length
         )
-        episodes, _ = build_midnight_episodes(
+        episodes, _ = build_overnight_episodes(
             patient_df,
             context_length=_ep_ctx,
             forecast_length=forecast_length,
