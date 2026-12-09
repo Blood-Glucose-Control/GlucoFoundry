@@ -44,6 +44,7 @@ from experiments.nocturnal.covariates import (
     bucket_from_covariates,
     model_supports_past_covariates,
 )
+from experiments.nocturnal.episodes import anchor_label, parse_anchor
 from experiments.nocturnal.eval import (
     STEPS_PER_HOUR,
     evaluate_nocturnal_forecasting,
@@ -78,6 +79,7 @@ def setup_output_directory(
     forecast_length: int,
     checkpoint: Optional[str] = None,
     output_dir: Optional[str] = None,
+    anchor_lbl: str = "0000",
 ) -> Path:
     """Create and return output directory path."""
     if output_dir is None:
@@ -89,7 +91,7 @@ def setup_output_directory(
             / "nocturnal_forecasting"
             / f"{context_length}ctx_{forecast_length}fh"
             / model_name
-            / f"{timestamp}_{dataset_name}_{mode}"
+            / f"{timestamp}_{dataset_name}_{mode}_a{anchor_lbl}"
         )
 
     output_path = Path(output_dir)
@@ -236,6 +238,15 @@ def parse_arguments() -> argparse.Namespace:
         help="Forecast horizon in steps (default: 72 = 6 hours)",
     )
     parser.add_argument(
+        "--anchor",
+        type=str,
+        default="00:00",
+        help=(
+            "Episode anchor: a wall-clock time 'HH:MM' (default 00:00 = midnight) "
+            "or 'meal' for meal-relative (announcement-based) anchoring."
+        ),
+    )
+    parser.add_argument(
         "--covariate-cols",
         type=str,
         nargs="*",
@@ -349,6 +360,9 @@ def main() -> int:
     # Set CUDA device to avoid DataParallel issues
     os.environ["CUDA_VISIBLE_DEVICES"] = str(args.cuda_device)
 
+    anchor = parse_anchor(args.anchor)
+    anchor_lbl = anchor_label(anchor)
+
     output_path = setup_output_directory(
         args.model,
         args.dataset,
@@ -356,6 +370,7 @@ def main() -> int:
         args.forecast_length,
         args.checkpoint,
         args.output_dir,
+        anchor_lbl,
     )
     log_file = setup_file_logging(output_path, "nocturnal_evaluation.log")
 
@@ -481,6 +496,7 @@ def main() -> int:
             probabilistic=args.probabilistic,
             compute_dilate=not args.no_dilate,
             episode_context_length=args.episode_context_length,
+            anchor=anchor,
         )
 
         # Log overall results
@@ -510,6 +526,7 @@ def main() -> int:
             "mode": mode.lower(),
             "checkpoint": args.checkpoint,
             "dataset": args.dataset,
+            "anchor": anchor_lbl,
             "timestamp": datetime.now().isoformat(),
             "config": resolved_config,
             "cov_bucket": bucket_from_covariates(
@@ -577,6 +594,7 @@ def main() -> int:
                 "config_dir": args.config_dir,
                 "context_length": args.context_length,
                 "forecast_length": args.forecast_length,
+                "anchor": anchor_lbl,
                 "patients": args.patients or [],
                 "cuda_device": args.cuda_device,
                 "probabilistic": args.probabilistic,

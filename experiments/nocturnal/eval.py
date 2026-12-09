@@ -17,6 +17,7 @@ be compared on the same leaderboard.
 """
 
 import logging
+from datetime import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -24,7 +25,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from experiments.nocturnal.episodes import build_overnight_episodes
+from experiments.nocturnal.episodes import Anchor, build_overnight_episodes
 from src.data.preprocessing.data_splitting import split_multipatient_dataframe
 from src.data.utils import get_patient_column
 from src.evaluation.episode_builders import SAMPLING_INTERVAL_MINUTES
@@ -58,8 +59,9 @@ def evaluate_nocturnal_forecasting(
     probabilistic: bool = False,
     compute_dilate: bool = True,
     episode_context_length: Optional[int] = None,
+    anchor: Anchor = time(0, 0),
 ) -> Dict[str, Any]:
-    """Evaluate model on midnight-anchored nocturnal forecasting task.
+    """Evaluate model on overnight-anchored nocturnal forecasting task.
 
     Builds midnight episodes per patient and calls model.predict_batch() to
     forecast all episodes in a single call. When probabilistic=True, passes
@@ -149,6 +151,7 @@ def evaluate_nocturnal_forecasting(
             target_col=target_col,
             covariate_cols=effective_covs or None,
             interval_mins=interval_mins,
+            anchor=anchor,
         )
 
         if not episodes:

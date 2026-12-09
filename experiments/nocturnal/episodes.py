@@ -104,6 +104,29 @@ class MealRelativeAnchor:
 Anchor = Union[time, MealRelativeAnchor]
 
 
+def parse_anchor(spec: str) -> Anchor:
+    """Parse an anchor spec string (e.g. a CLI value) into an :data:`Anchor`.
+
+    ``"meal"`` -> a default :class:`MealRelativeAnchor`; ``"HH:MM"`` -> a
+    wall-clock :class:`datetime.time`. Raises ``ValueError`` on anything else.
+    """
+    s = spec.strip().lower()
+    if s == "meal":
+        return MealRelativeAnchor()
+    try:
+        hh, mm = s.split(":")
+        return time(int(hh), int(mm))
+    except (ValueError, TypeError):
+        raise ValueError(f"invalid anchor {spec!r}; use 'HH:MM' or 'meal'") from None
+
+
+def anchor_label(anchor: Anchor) -> str:
+    """Short, filesystem-safe label for an anchor (e.g. ``"2230"`` or ``"meal"``)."""
+    if isinstance(anchor, MealRelativeAnchor):
+        return "meal"
+    return f"{anchor.hour:02d}{anchor.minute:02d}"
+
+
 def build_overnight_episodes(
     patient_df: pd.DataFrame,
     context_length: int,
