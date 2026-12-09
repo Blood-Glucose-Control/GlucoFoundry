@@ -33,7 +33,7 @@ from src.models.autogluon_data_utils import (  # noqa: E402
 )
 from src.models.chronos2.config import Chronos2Config  # noqa: E402
 from src.models.chronos2.model import Chronos2Forecaster  # noqa: E402
-from src.models.chronos2.utils import build_midnight_episodes  # noqa: E402
+from src.models.chronos2.utils import build_overnight_episodes  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -143,7 +143,7 @@ class TestChronos2:
 
     def test_midnight_episodes(self):
         """Episodes are midnight-anchored with correct dimensions."""
-        episodes = build_midnight_episodes(
+        episodes = build_overnight_episodes(
             _make_patient_df(n_days=10),
             "bg_mM",
             ["iob"],
@@ -166,7 +166,7 @@ class TestChronos2:
         """Short data and missing covariates → empty results, not crashes."""
         # Too short for context + horizon (288 < 512+72)
         assert (
-            build_midnight_episodes(
+            build_overnight_episodes(
                 _make_patient_df(n_days=1),
                 "bg_mM",
                 ["iob"],
@@ -179,7 +179,7 @@ class TestChronos2:
 
         # No covariate columns at all
         assert (
-            build_midnight_episodes(
+            build_overnight_episodes(
                 _make_patient_df(n_days=10, include_iob=False),
                 "bg_mM",
                 ["iob"],

@@ -1,14 +1,17 @@
 # Copyright (c) 2025 Blood-Glucose-Control
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for midnight-anchored episode building."""
+"""Tests for overnight-anchored episode building."""
+
+from datetime import time, timedelta
 
 import numpy as np
 import pandas as pd
 import pytest
 
 from experiments.nocturnal.episodes import (
-    build_midnight_episodes,
+    MealRelativeAnchor,
+    build_overnight_episodes,
     build_patient_episodes,
 )
 from src.evaluation.episode_builders import (
@@ -33,15 +36,15 @@ def _make_patient_df(
     return pd.DataFrame(data, index=index)
 
 
-class TestBuildMidnightEpisodes:
-    """Test build_midnight_episodes function."""
+class TestBuildOvernightEpisodes:
+    """Test build_overnight_episodes function."""
 
     def test_episodes_anchored_at_midnight_with_correct_lengths(self):
         """Core behavior: episodes anchor at midnight, context/target have correct sizes."""
         context_len, forecast_len = 144, 72  # 12h context, 6h forecast
         df = _make_patient_df(n_days=5, bg_value=8.0)
 
-        episodes, skip_stats = build_midnight_episodes(
+        episodes, skip_stats = build_overnight_episodes(
             df, context_length=context_len, forecast_length=forecast_len
         )
 
@@ -59,7 +62,7 @@ class TestBuildMidnightEpisodes:
     def test_no_episodes_when_data_too_short(self):
         """Boundary: returns empty list if data can't fit context + forecast."""
         df = _make_patient_df(n_days=1)  # 24h can't fit 512-step (~42.7h) context
-        episodes, skip_stats = build_midnight_episodes(
+        episodes, skip_stats = build_overnight_episodes(
             df, context_length=512, forecast_length=72
         )
         assert episodes == []
@@ -76,7 +79,7 @@ class TestBuildMidnightEpisodes:
         )
         df.loc[mask, "bg_mM"] = np.nan
 
-        episodes, skip_stats = build_midnight_episodes(
+        episodes, skip_stats = build_overnight_episodes(
             df, context_length=144, forecast_length=72
         )
         anchors = [ep["anchor"] for ep in episodes]
@@ -87,7 +90,7 @@ class TestBuildMidnightEpisodes:
     def test_covariates_returned_when_available(self):
         """Covariate data (IOB) is included in future_covariates dict."""
         df = _make_patient_df(n_days=5, include_iob=True, iob_value=2.0)
-        episodes, _ = build_midnight_episodes(
+        episodes, _ = build_overnight_episodes(
             df, context_length=144, forecast_length=72, covariate_cols=["iob"]
         )
 
@@ -100,7 +103,7 @@ class TestBuildMidnightEpisodes:
     def test_works_without_covariates(self):
         """BG-only models: episodes built with empty future_covariates."""
         df = _make_patient_df(n_days=5)  # No IOB column
-        episodes, _ = build_midnight_episodes(
+        episodes, _ = build_overnight_episodes(
             df, context_length=144, forecast_length=72, covariate_cols=["iob"]
         )
 
@@ -111,7 +114,7 @@ class TestBuildMidnightEpisodes:
     def test_context_df_includes_covariates(self):
         """Context DataFrame includes covariate columns alongside BG."""
         df = _make_patient_df(n_days=5, include_iob=True, iob_value=1.0)
-        episodes, _ = build_midnight_episodes(
+        episodes, _ = build_overnight_episodes(
             df, context_length=144, forecast_length=72, covariate_cols=["iob"]
         )
 
@@ -125,7 +128,7 @@ class TestBuildMidnightEpisodes:
         """Verify anchor timestamps match expected midnight dates."""
         # 5 days starting Jan 1: expect midnights Jan 2, 3, 4, 5
         df = _make_patient_df(n_days=5, start="2024-01-01")
-        episodes, _ = build_midnight_episodes(
+        episodes, _ = build_overnight_episodes(
             df, context_length=144, forecast_length=72
         )
 
@@ -146,7 +149,7 @@ class TestBuildMidnightEpisodes:
         dup_row = pd.DataFrame({"bg_mM": [9.0]}, index=[dup_idx])
         df = pd.concat([df, dup_row])
 
-        episodes, _ = build_midnight_episodes(
+        episodes, _ = build_overnight_episodes(
             df, context_length=144, forecast_length=72
         )
 
@@ -159,7 +162,7 @@ class TestBuildMidnightEpisodes:
         # Remove some rows to create gaps
         df = df.drop(df.index[50:65])  # 75 min gap
 
-        episodes, skip_stats = build_midnight_episodes(
+        episodes, skip_stats = build_overnight_episodes(
             df, context_length=144, forecast_length=72
         )
 
@@ -174,7 +177,7 @@ class TestBuildMidnightEpisodes:
         df = _make_patient_df(n_days=5, start="2024-01-01")
         assert df.index.tz is None  # Confirm naive
 
-        episodes, _ = build_midnight_episodes(
+        episodes, _ = build_overnight_episodes(
             df, context_length=144, forecast_length=72
         )
 
@@ -189,7 +192,7 @@ class TestBuildMidnightEpisodes:
         gap_time = pd.Timestamp("2024-01-03 00:30")
         df.loc[gap_time, "bg_mM"] = np.nan
 
-        episodes, skip_stats = build_midnight_episodes(
+        episodes, skip_stats = build_overnight_episodes(
             df, context_length=144, forecast_length=72, max_bg_gap_steps=2
         )
         anchors = [ep["anchor"] for ep in episodes]
@@ -206,7 +209,7 @@ class TestBuildMidnightEpisodes:
                 pd.Timestamp("2024-01-03 00:05") + pd.Timedelta(minutes=5 * i), "bg_mM"
             ] = np.nan
 
-        episodes, skip_stats = build_midnight_episodes(
+        episodes, skip_stats = build_overnight_episodes(
             df, context_length=144, forecast_length=72, max_bg_gap_steps=2
         )
         anchors = [ep["anchor"] for ep in episodes]
@@ -219,7 +222,7 @@ class TestBuildMidnightEpisodes:
         gap_time = pd.Timestamp("2024-01-03 00:30")
         df.loc[gap_time, "bg_mM"] = np.nan
 
-        episodes, skip_stats = build_midnight_episodes(
+        episodes, skip_stats = build_overnight_episodes(
             df, context_length=144, forecast_length=72, max_bg_gap_steps=0
         )
         anchors = [ep["anchor"] for ep in episodes]
@@ -234,7 +237,7 @@ class TestBuildMidnightEpisodes:
         df = df.rename(columns={"bg_mM": "glucose"})  # Remove expected column
 
         with pytest.raises(ValueError, match="Target column 'bg_mM' not found"):
-            build_midnight_episodes(df, context_length=144, forecast_length=72)
+            build_overnight_episodes(df, context_length=144, forecast_length=72)
 
 
 # ---------------------------------------------------------------------------
@@ -389,3 +392,283 @@ class TestSelectEpisodesStratified:
         n_available = len(by_patient["pat_A"])
         selected = select_episodes_stratified(by_patient, per_patient=9999, seed=42)
         assert len(selected) == n_available
+
+
+# ---------------------------------------------------------------------------
+# Tests for configurable anchors (wall-clock sweep + meal-relative)
+# ---------------------------------------------------------------------------
+
+
+def _make_patient_df_with_meals(
+    n_days: int = 6,
+    interval_mins: int = 5,
+    start: str = "2024-01-01",
+    meal_hour: int = 8,
+    carbs: float = 40.0,
+) -> pd.DataFrame:
+    """Patient frame with one meal (carbohydrate_g > 0) per day at ``meal_hour``."""
+    df = _make_patient_df(n_days=n_days, interval_mins=interval_mins, start=start)
+    df["carbohydrate_g"] = 0.0
+    for d in range(n_days):
+        meal_ts = pd.Timestamp(start) + pd.Timedelta(days=d, hours=meal_hour)
+        if meal_ts in df.index:
+            df.loc[meal_ts, "carbohydrate_g"] = carbs
+    return df
+
+
+class TestConfigurableAnchors:
+    """Wall-clock anchor sweep and meal-relative (announcement-based) anchoring."""
+
+    def test_wall_clock_anchor_at_2200(self):
+        df = _make_patient_df(n_days=5, bg_value=8.0)
+        episodes, _ = build_overnight_episodes(
+            df, context_length=144, forecast_length=72, anchor=time(22, 0)
+        )
+        assert len(episodes) == 4  # Jan 1..4 at 22:00 (Jan 5 22:00 exceeds forecast)
+        for ep in episodes:
+            assert ep["anchor"].hour == 22 and ep["anchor"].minute == 0
+            assert len(ep["context_df"]) == 144
+            assert len(ep["target_bg"]) == 72
+
+    def test_wall_clock_anchor_half_hour(self):
+        df = _make_patient_df(n_days=5, bg_value=7.5)
+        episodes, _ = build_overnight_episodes(
+            df, context_length=72, forecast_length=72, anchor=time(0, 30)
+        )
+        assert len(episodes) >= 4
+        for ep in episodes:
+            assert ep["anchor"].hour == 0 and ep["anchor"].minute == 30
+
+    def test_wall_clock_anchor_snapped_to_grid(self):
+        # 00:02 is not aligned to 5-min sampling; it must snap to the grid (00:00)
+        # and still produce episodes rather than silently yielding none.
+        df = _make_patient_df(n_days=5, bg_value=8.0, interval_mins=5)
+        episodes, _ = build_overnight_episodes(
+            df, context_length=144, forecast_length=72, anchor=time(0, 2)
+        )
+        assert len(episodes) == 4
+        for ep in episodes:
+            assert ep["anchor"].minute % 5 == 0  # on the sampling grid
+            assert ep["anchor"].hour == 0 and ep["anchor"].minute == 0
+
+    def test_meal_relative_anchor_before_first_meal(self):
+        # Meal at 08:00; forecast 6h (72 steps) + 30 min lead -> anchor at 01:30.
+        df = _make_patient_df_with_meals(n_days=6, meal_hour=8)
+        episodes, _ = build_overnight_episodes(
+            df,
+            context_length=72,
+            forecast_length=72,
+            anchor=MealRelativeAnchor(lead=timedelta(minutes=30)),
+        )
+        assert len(episodes) == 5  # day 1's overnight window precedes the data start
+        for ep in episodes:
+            assert ep["anchor"].hour == 1 and ep["anchor"].minute == 30
+
+    def test_meal_relative_only_first_meal_per_day(self):
+        df = _make_patient_df_with_meals(n_days=6, meal_hour=8)
+        # Add a later meal the same days; the earlier (08:00) one must win.
+        for d in range(6):
+            later = pd.Timestamp("2024-01-01") + pd.Timedelta(days=d, hours=13)
+            if later in df.index:
+                df.loc[later, "carbohydrate_g"] = 60.0
+        episodes, _ = build_overnight_episodes(
+            df, context_length=72, forecast_length=72, anchor=MealRelativeAnchor()
+        )
+        for ep in episodes:
+            assert ep["anchor"].hour == 1 and ep["anchor"].minute == 30
+
+    def test_meal_relative_no_carb_column_is_empty(self):
+        df = _make_patient_df(n_days=5)  # no carbohydrate_g column
+        episodes, skip_stats = build_overnight_episodes(
+            df, context_length=72, forecast_length=72, anchor=MealRelativeAnchor()
+        )
+        assert episodes == []
+        assert skip_stats["total_anchors"] == 0
+
+    def test_meal_relative_no_meals_is_empty(self):
+        df = _make_patient_df(n_days=5)
+        df["carbohydrate_g"] = 0.0  # column present but no meals
+        episodes, _ = build_overnight_episodes(
+            df, context_length=72, forecast_length=72, anchor=MealRelativeAnchor()
+        )
+        assert episodes == []
+
+
+def _df_with_carb_events(
+    events: list,
+    n_days: int = 4,
+    start: str = "2024-01-01",
+    interval_mins: int = 5,
+    bg_value: float = 7.0,
+) -> pd.DataFrame:
+    """Patient frame with explicit carb events.
+
+    Each event is a dict: {day, time:'HH:MM', carbs, bg?(at event), dose?}.
+    """
+    df = _make_patient_df(
+        n_days=n_days, interval_mins=interval_mins, start=start, bg_value=bg_value
+    )
+    df["carbohydrate_g"] = 0.0
+    df["dose_units"] = 0.0
+    for ev in events:
+        ts = (
+            pd.Timestamp(start)
+            + pd.Timedelta(days=ev["day"])
+            + pd.Timedelta(hours=int(ev["time"][:2]), minutes=int(ev["time"][3:]))
+        )
+        if ts in df.index:
+            df.loc[ts, "carbohydrate_g"] = ev.get("carbs", 0.0)
+            df.loc[ts, "dose_units"] = ev.get("dose", 0.0)
+            if "bg" in ev:
+                df.loc[ts, "bg_mM"] = ev["bg"]
+    return df
+
+
+class TestMealRelativeRescueHandling:
+    """Rescue-carb, breakfast-window, overnight-fast, and bolus handling."""
+
+    def test_valid_breakfast_produces_anchor(self):
+        df = _df_with_carb_events(
+            [{"day": d, "time": "08:00", "carbs": 40.0} for d in range(5)], n_days=5
+        )
+        episodes, _ = build_overnight_episodes(df, 72, 72, anchor=MealRelativeAnchor())
+        assert len(episodes) >= 3
+        for ep in episodes:
+            assert ep["anchor"].hour == 1 and ep["anchor"].minute == 30
+
+    def test_ignores_small_rescue_carbs(self):
+        # 15 g < min_meal_carbs (20) -> a rescue, not a meal.
+        df = _df_with_carb_events(
+            [{"day": d, "time": "08:00", "carbs": 15.0} for d in range(4)], n_days=4
+        )
+        episodes, _ = build_overnight_episodes(df, 72, 72, anchor=MealRelativeAnchor())
+        assert episodes == []
+
+    def test_ignores_carbs_eaten_at_low_bg(self):
+        # Large carb but eaten at a low BG -> a rescue treatment, excluded.
+        df = _df_with_carb_events(
+            [{"day": d, "time": "06:00", "carbs": 40.0, "bg": 3.5} for d in range(4)],
+            n_days=4,
+        )
+        episodes, _ = build_overnight_episodes(df, 72, 72, anchor=MealRelativeAnchor())
+        assert episodes == []
+
+    def test_ignores_carbs_after_recent_hypo(self):
+        # BG recovers by the carb, but dipped below threshold 15 min earlier.
+        df = _df_with_carb_events(
+            [{"day": d, "time": "06:00", "carbs": 40.0} for d in range(4)], n_days=4
+        )
+        for d in range(4):
+            dip = pd.Timestamp("2024-01-01") + pd.Timedelta(days=d, hours=5, minutes=45)
+            if dip in df.index:
+                df.loc[dip, "bg_mM"] = 3.5
+        episodes, _ = build_overnight_episodes(df, 72, 72, anchor=MealRelativeAnchor())
+        assert episodes == []
+
+    def test_custom_hypo_threshold(self):
+        df = _df_with_carb_events(
+            [{"day": d, "time": "08:00", "carbs": 40.0, "bg": 4.3} for d in range(5)],
+            n_days=5,
+        )
+        # 4.3 <= default 4.5 -> excluded
+        assert (
+            build_overnight_episodes(df, 72, 72, anchor=MealRelativeAnchor())[0] == []
+        )
+        # 4.3 > 4.0 -> included
+        ok, _ = build_overnight_episodes(
+            df, 72, 72, anchor=MealRelativeAnchor(hypo_threshold=4.0)
+        )
+        assert len(ok) >= 3
+
+    def test_hypo_lookback_covers_full_window(self):
+        # A hypo exactly 30 min before the carb (the default lookback) is excluded.
+        df = _df_with_carb_events(
+            [{"day": d, "time": "06:00", "carbs": 40.0} for d in range(4)], n_days=4
+        )
+        for d in range(4):
+            dip = pd.Timestamp("2024-01-01") + pd.Timedelta(days=d, hours=5, minutes=30)
+            if dip in df.index:
+                df.loc[dip, "bg_mM"] = 3.5
+        episodes, _ = build_overnight_episodes(df, 72, 72, anchor=MealRelativeAnchor())
+        assert episodes == []
+
+    def test_hypo_check_follows_target_col(self):
+        # bg_col is unset, so the hypo check must follow the builder's target_col.
+        df = _df_with_carb_events(
+            [{"day": d, "time": "08:00", "carbs": 40.0} for d in range(4)], n_days=4
+        )
+        df = df.rename(columns={"bg_mM": "glucose"})
+        for d in range(4):
+            ts = pd.Timestamp("2024-01-01") + pd.Timedelta(days=d, hours=8)
+            if ts in df.index:
+                df.loc[ts, "glucose"] = 3.5
+        episodes, _ = build_overnight_episodes(
+            df, 72, 72, target_col="glucose", anchor=MealRelativeAnchor()
+        )
+        assert episodes == []
+
+    def test_skips_meal_outside_breakfast_window(self):
+        # Only meal is at 13:00, outside the 04:00-11:00 window.
+        df = _df_with_carb_events(
+            [{"day": d, "time": "13:00", "carbs": 50.0} for d in range(4)], n_days=4
+        )
+        episodes, _ = build_overnight_episodes(df, 72, 72, anchor=MealRelativeAnchor())
+        assert episodes == []
+
+    def test_requires_overnight_fast(self):
+        # A meal 02:30 then breakfast 06:00: the <5 h gap disqualifies the day.
+        events = []
+        for d in range(4):
+            events.append({"day": d, "time": "02:30", "carbs": 40.0})
+            events.append({"day": d, "time": "06:00", "carbs": 40.0})
+        df = _df_with_carb_events(events, n_days=4)
+        episodes, _ = build_overnight_episodes(df, 72, 72, anchor=MealRelativeAnchor())
+        assert episodes == []
+
+    def test_require_bolus_with_dose_present(self):
+        df = _df_with_carb_events(
+            [{"day": d, "time": "08:00", "carbs": 40.0, "dose": 5.0} for d in range(5)],
+            n_days=5,
+        )
+        episodes, _ = build_overnight_episodes(
+            df, 72, 72, anchor=MealRelativeAnchor(require_bolus=True)
+        )
+        assert len(episodes) >= 3
+
+    def test_require_bolus_without_dose_skips(self):
+        df = _df_with_carb_events(
+            [{"day": d, "time": "08:00", "carbs": 40.0, "dose": 0.0} for d in range(4)],
+            n_days=4,
+        )
+        episodes, _ = build_overnight_episodes(
+            df, 72, 72, anchor=MealRelativeAnchor(require_bolus=True)
+        )
+        assert episodes == []
+
+    def test_require_bolus_without_insulin_column_is_noop(self):
+        # No dose_units column at all -> bolus filter is skipped (with a warning).
+        df = _make_patient_df_with_meals(n_days=5, meal_hour=8)
+        episodes, _ = build_overnight_episodes(
+            df, 72, 72, anchor=MealRelativeAnchor(require_bolus=True)
+        )
+        assert len(episodes) >= 3
+
+    def test_require_bolus_not_fooled_by_basal(self):
+        # A thin basal drip (rolled into dose_units) must NOT count as a meal bolus:
+        # the peak single-step dose stays below min_bolus even though its sum does not.
+        df = _df_with_carb_events(
+            [{"day": d, "time": "08:00", "carbs": 40.0} for d in range(4)], n_days=4
+        )
+        df["dose_units"] = 0.1  # basal-like drip at every step, no bolus spike
+        episodes, _ = build_overnight_episodes(
+            df, 72, 72, anchor=MealRelativeAnchor(require_bolus=True)
+        )
+        assert episodes == []
+
+    def test_meal_relative_anchor_validates_config(self):
+        with pytest.raises(ValueError, match="window"):
+            MealRelativeAnchor(window=(time(11, 0), time(4, 0)))
+        with pytest.raises(ValueError, match="min_meal_carbs"):
+            MealRelativeAnchor(min_meal_carbs=-1.0)
+        with pytest.raises(ValueError, match="min_fast"):
+            MealRelativeAnchor(min_fast=timedelta(minutes=-5))

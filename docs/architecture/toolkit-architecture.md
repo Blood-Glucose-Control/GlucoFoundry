@@ -91,17 +91,17 @@ A recipe's `register.py` registers an `ExperimentSpec`:
 
 ```python
 from src.experiments.registry import ExperimentSpec, register_experiment
-from experiments.nocturnal.episodes import build_midnight_episodes
+from experiments.nocturnal.episodes import build_overnight_episodes
 from experiments.nocturnal.eval import evaluate_nocturnal_forecasting
 from experiments.nocturnal.summarize import NocturnalSummarizer
 
 register_experiment(
     ExperimentSpec(
         name="nocturnal",
-        build_episodes=build_midnight_episodes,
+        build_episodes=build_overnight_episodes,
         summarizer=NocturnalSummarizer,
         evaluate=evaluate_nocturnal_forecasting,
-        description="Overnight (midnight-anchored) hypoglycemia forecasting.",
+        description="Overnight (anchor-configurable) hypoglycemia forecasting.",
     )
 )
 ```

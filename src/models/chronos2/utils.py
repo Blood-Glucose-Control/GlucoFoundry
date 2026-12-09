@@ -19,11 +19,11 @@ from ...experiments.registry import get_episode_builder
 logger = logging.getLogger(__name__)
 
 __all__ = [
-    "build_midnight_episodes",
+    "build_overnight_episodes",
 ]
 
 
-def build_midnight_episodes(
+def build_overnight_episodes(
     patient_df: pd.DataFrame,
     target_col: str,
     covariate_cols: Optional[List[str]] = None,
@@ -31,7 +31,7 @@ def build_midnight_episodes(
     context_len: int = 512,
     horizon: int = 72,
 ) -> List[Dict[str, Any]]:
-    """Build Chronos-2 style midnight episodes with covariate compatibility.
+    """Build Chronos-2 style overnight (midnight) episodes with covariate compat.
 
     The shared evaluation builder is now the source of truth. This wrapper keeps
     Chronos-2 compatibility behavior:
@@ -52,8 +52,8 @@ def build_midnight_episodes(
 
     # Resolve the nocturnal episode builder from the experiment registry by name
     # (no import-time coupling to the nocturnal recipe from core model code).
-    _build_midnight_episodes_shared = get_episode_builder("nocturnal")
-    episodes, _ = _build_midnight_episodes_shared(
+    _shared_builder = get_episode_builder("nocturnal")
+    episodes, _ = _shared_builder(
         patient_df=df,
         context_length=context_len,
         forecast_length=horizon,
