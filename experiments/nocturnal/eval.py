@@ -25,7 +25,11 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from experiments.nocturnal.episodes import Anchor, build_overnight_episodes
+from experiments.nocturnal.episodes import (
+    Anchor,
+    SleepEvidenceConfig,
+    build_overnight_episodes,
+)
 from src.data.preprocessing.data_splitting import split_multipatient_dataframe
 from src.data.utils import get_patient_column
 from src.evaluation.episode_builders import SAMPLING_INTERVAL_MINUTES
@@ -60,6 +64,7 @@ def evaluate_nocturnal_forecasting(
     compute_dilate: bool = True,
     episode_context_length: Optional[int] = None,
     anchor: Anchor = time(0, 0),
+    sleep_evidence: Optional[SleepEvidenceConfig] = None,
 ) -> Dict[str, Any]:
     """Evaluate model on overnight-anchored nocturnal forecasting task.
 
@@ -152,6 +157,7 @@ def evaluate_nocturnal_forecasting(
             covariate_cols=effective_covs or None,
             interval_mins=interval_mins,
             anchor=anchor,
+            sleep_evidence=sleep_evidence,
         )
 
         if not episodes:
@@ -176,6 +182,7 @@ def evaluate_nocturnal_forecasting(
                     "patient_id": str(patient_id),
                     "anchor": ep["anchor"],
                     "target_bg": ep["target_bg"],
+                    "quiet_night": ep.get("quiet_night"),
                 }
             )
 
@@ -322,6 +329,13 @@ def evaluate_nocturnal_forecasting(
             ep_result["wql"] = ep_wql
             ep_result["brier"] = ep_brier
             ep_result.update(ep_prob)
+
+        if sleep_evidence is not None:
+            # Always emit the column when the signal is requested (None when the
+            # night couldn't be classified, e.g. no insulin data) so episodes.parquet
+            # keeps a stable schema for Phase B stratification.
+            qn = meta.get("quiet_night")
+            ep_result["quiet_night"] = None if qn is None else bool(qn)
 
         all_episode_results.append(ep_result)
 
