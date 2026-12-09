@@ -125,7 +125,10 @@ def load_sleep_metrics(run_dirs: Sequence[str | Path], *, metric: str = "rmse") 
             )
             continue
         frame = episodes[["patient_id", _QUIET_COLUMN, metric]].copy()
-        frame[_QUIET_COLUMN] = frame[_QUIET_COLUMN].astype(bool)
+        # Do NOT blanket-cast quiet_night to bool here: bool(NaN) is True, so an
+        # astype(bool) would silently turn an unknown night into a quiet one before
+        # _with_subsets' notna() filter could drop it. Preserve missing values and
+        # let the stratification helper exclude them.
         frame.insert(0, "dataset", str(dataset))
         frame.insert(0, "model", str(model))
         frames.append(frame)

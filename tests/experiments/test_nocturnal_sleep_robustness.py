@@ -220,6 +220,30 @@ def test_load_sleep_metrics_reads_and_skips(tmp_path) -> None:
     assert len(out) == 4  # the legacy run is skipped
 
 
+def test_load_sleep_metrics_preserves_missing_quiet(tmp_path) -> None:
+    # A missing quiet_night must stay missing (not be coerced to True/quiet), so
+    # the downstream notna() filter can drop it.
+    rd = tmp_path / "run_na"
+    rd.mkdir()
+    (rd / "results_summary.json").write_text(
+        json.dumps({"model": "A", "dataset": "d1"})
+    )
+    pd.DataFrame(
+        {
+            "patient_id": ["p1", "p2", "p3"],
+            "quiet_night": [True, None, False],
+            "rmse": [1.0, 1.1, 1.2],
+        }
+    ).to_parquet(rd / "episodes.parquet")
+
+    out = load_sleep_metrics([rd], metric="rmse")
+    assert int(out["quiet_night"].isna().sum()) == 1  # the None is still missing
+    assert bool(out["quiet_night"].dropna().isin([True, False]).all())
+    # And the stratification excludes the unknown row rather than counting it quiet.
+    rs = ranking_stability(out)
+    assert len(rs) == 1
+
+
 def test_load_sleep_metrics_empty_when_nothing_valid(tmp_path) -> None:
     out = load_sleep_metrics([tmp_path / "missing"], metric="rmse")
     assert out.empty
