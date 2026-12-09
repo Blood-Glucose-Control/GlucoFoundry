@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -32,6 +33,12 @@ _SUMMARY_FILENAME = "results_summary.json"
 _EPISODES_FILENAME = "episodes.parquet"
 
 _RANK_STABILITY_COLUMNS = ("dataset", "anchor", "n_models", "spearman")
+
+
+def _require_columns(frame: Any, columns: Sequence[str]) -> None:
+    missing = [c for c in columns if c not in frame.columns]
+    if missing:
+        raise ValueError(f"episodes is missing required columns: {missing}")
 
 
 def load_anchor_metrics(run_dirs: Sequence[str | Path], *, metric: str = "rmse") -> Any:
@@ -77,6 +84,13 @@ def load_anchor_metrics(run_dirs: Sequence[str | Path], *, metric: str = "rmse")
             summary.get("dataset"),
             summary.get("anchor"),
         )
+        if anchor is None:
+            # Fallback: infer the label from the run-dir name (``..._a2230`` /
+            # ``..._ameal``), so the loader also works for runs that predate the
+            # anchor metadata field or whose key is missing.
+            match = re.search(r"_a([A-Za-z0-9]+)$", run_dir.name)
+            if match:
+                anchor = match.group(1)
         if model is None or dataset is None or anchor is None:
             log.warning(
                 "skipping %s: results_summary.json lacks model/dataset/anchor", run_dir
@@ -116,6 +130,7 @@ def metric_by_anchor(
     """
     import pandas as pd
 
+    _require_columns(episodes, ("anchor", metric))
     frames: list[Any] = []
     for anchor, sub in episodes.groupby("anchor", sort=True):
         res = clustered_metric_cis(
@@ -156,15 +171,17 @@ def ranking_stability(
     For each dataset, models are scored by their mean ``metric`` at each anchor;
     the Spearman correlation of an anchor's scores against the baseline anchor's
     scores (over the models present in both) measures whether the **ranking** is
-    stable. ``1.0`` means identical ordering; lower values flag anchor-dependent
-    rankings. The baseline vs itself is ``1.0``.
+    stable. ``1.0`` means identical ordering; low or negative values flag
+    anchor-dependent rankings. The baseline vs itself is ``1.0`` **when it has at
+    least two models with distinct scores**; a ranking of fewer than two models
+    (or all-tied scores) is undefined and reported as ``NaN``.
 
     Returns a DataFrame with ``dataset``, ``anchor``, ``n_models`` and
-    ``spearman`` (NaN when fewer than two shared models or a constant score
-    vector makes the correlation undefined).
+    ``spearman``.
     """
     import pandas as pd
 
+    _require_columns(episodes, ("dataset", "anchor", "model", metric))
     means = (
         episodes.groupby(["dataset", "anchor", "model"], sort=True)[metric]
         .mean()

@@ -9,6 +9,7 @@ import json
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from experiments.nocturnal.anchor_robustness import (
     load_anchor_metrics,
@@ -112,3 +113,38 @@ def test_load_anchor_metrics_reads_label_and_skips(tmp_path) -> None:
     assert list(out.columns) == ["model", "dataset", "anchor", "patient_id", "rmse"]
     assert set(out["anchor"]) == {"0000", "2230"}  # metadata label, not the timestamp
     assert len(out) == 4  # the no-anchor run is skipped
+
+
+def test_load_anchor_metrics_infers_label_from_dir_name(tmp_path) -> None:
+    # results_summary.json lacks 'anchor'; it must be inferred from '..._a2230'.
+    rd = tmp_path / "2026-01-01_120000_d1_zeroshot_a2230"
+    rd.mkdir()
+    (rd / "results_summary.json").write_text(
+        json.dumps({"model": "A", "dataset": "d1"})
+    )
+    pd.DataFrame({"patient_id": ["p1", "p2"], "rmse": [1.0, 1.1]}).to_parquet(
+        rd / "episodes.parquet"
+    )
+    out = load_anchor_metrics([rd], metric="rmse")
+    assert set(out["anchor"]) == {"2230"}
+    assert len(out) == 2
+
+
+def test_ranking_stability_single_model_baseline_is_nan() -> None:
+    # A ranking of fewer than two models is undefined -> NaN (not 1.0).
+    out = ranking_stability(
+        _anchor_episodes({"0000": [("A", 1.0)]}), baseline_anchor="0000"
+    )
+    assert len(out) == 2  # 2 datasets
+    assert out["spearman"].isna().all()
+    assert (out["n_models"] == 1).all()
+
+
+def test_analysis_functions_require_metric_column() -> None:
+    df = pd.DataFrame(
+        {"model": ["A"], "dataset": ["d1"], "anchor": ["0000"], "patient_id": ["p1"]}
+    )
+    with pytest.raises(ValueError, match="missing required columns"):
+        metric_by_anchor(df, metric="rmse")
+    with pytest.raises(ValueError, match="missing required columns"):
+        ranking_stability(df, metric="rmse")
