@@ -652,3 +652,23 @@ class TestMealRelativeRescueHandling:
             df, 72, 72, anchor=MealRelativeAnchor(require_bolus=True)
         )
         assert len(episodes) >= 3
+
+    def test_require_bolus_not_fooled_by_basal(self):
+        # A thin basal drip (rolled into dose_units) must NOT count as a meal bolus:
+        # the peak single-step dose stays below min_bolus even though its sum does not.
+        df = _df_with_carb_events(
+            [{"day": d, "time": "08:00", "carbs": 40.0} for d in range(4)], n_days=4
+        )
+        df["dose_units"] = 0.1  # basal-like drip at every step, no bolus spike
+        episodes, _ = build_overnight_episodes(
+            df, 72, 72, anchor=MealRelativeAnchor(require_bolus=True)
+        )
+        assert episodes == []
+
+    def test_meal_relative_anchor_validates_config(self):
+        with pytest.raises(ValueError, match="window"):
+            MealRelativeAnchor(window=(time(11, 0), time(4, 0)))
+        with pytest.raises(ValueError, match="min_meal_carbs"):
+            MealRelativeAnchor(min_meal_carbs=-1.0)
+        with pytest.raises(ValueError, match="min_fast"):
+            MealRelativeAnchor(min_fast=timedelta(minutes=-5))

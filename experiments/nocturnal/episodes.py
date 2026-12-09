@@ -37,9 +37,10 @@ class MealRelativeAnchor:
     """Anchor each day's episode a fixed lead before that day's first *meal*.
 
     The forecast window ends ``lead`` before the meal, so the anchor (the
-    context/forecast boundary) is ``first_meal - forecast_horizon - lead``. With
-    an 8 h horizon and a 30 min lead, the episode is the 8 h window ending 30 min
-    before breakfast (i.e. it starts 8.5 h before the meal).
+    context/forecast boundary) is ``first_meal - forecast_horizon - lead``. With,
+    for example, an 8 h forecast horizon and a 30 min lead, the episode is the 8 h
+    window ending 30 min before breakfast (it starts 8.5 h before the meal); the
+    actual horizon is whatever ``forecast_length`` the caller uses.
 
     "First meal" is detected robustly for T1D data: it is the first carb event
     that falls inside a breakfast ``window``, is at least ``min_meal_carbs`` grams
@@ -84,6 +85,19 @@ class MealRelativeAnchor:
     insulin_col: str = "dose_units"
     min_bolus: float = 1.0
     bolus_window: timedelta = timedelta(minutes=30)
+
+    def __post_init__(self) -> None:
+        if self.window[0] >= self.window[1]:
+            raise ValueError(
+                f"window start {self.window[0]} must be before end {self.window[1]}"
+            )
+        if self.min_meal_carbs < 0:
+            raise ValueError(f"min_meal_carbs must be >= 0, got {self.min_meal_carbs}")
+        if self.min_bolus < 0:
+            raise ValueError(f"min_bolus must be >= 0, got {self.min_bolus}")
+        for name in ("lead", "min_fast", "hypo_lookback", "bolus_window"):
+            if getattr(self, name) < timedelta(0):
+                raise ValueError(f"{name} must be non-negative")
 
 
 #: An episode anchor: a wall-clock time-of-day or a meal-relative spec.
@@ -297,7 +311,9 @@ def _meal_mask(
     """Boolean mask of timestamps that count as a genuine *meal* (not a rescue).
 
     A meal is a carb event of at least ``min_meal_carbs`` grams that is not eaten
-    at/just after a low BG and (optionally) is accompanied by a meal bolus.
+    at/just after a low BG and (optionally) is accompanied by a meal bolus. A carb
+    event with a missing BG is treated as non-hypo (not excluded) — conservative,
+    since we can't confirm it was a rescue.
     """
     carbs = df[anchor.carb_col].fillna(0.0).to_numpy()
     mask = carbs >= anchor.min_meal_carbs
@@ -317,10 +333,14 @@ def _meal_mask(
         if anchor.insulin_col in df.columns:
             doses = df[anchor.insulin_col].fillna(0.0)
             bolus_steps = max(1, int(anchor.bolus_window / dt))
-            nearby = doses.rolling(
+            # Use the peak single-step dose (not the sum): a meal bolus is a spike,
+            # while basal — which is rolled into dose_units for pump therapy — is a
+            # thin per-step drip whose sum over the window could masquerade as a
+            # bolus. The peak separates the two.
+            peak = doses.rolling(
                 window=2 * bolus_steps + 1, center=True, min_periods=1
-            ).sum()
-            mask = mask & (nearby.to_numpy() >= anchor.min_bolus)
+            ).max()
+            mask = mask & (peak.to_numpy() >= anchor.min_bolus)
         else:
             log.warning(
                 "MealRelativeAnchor.require_bolus set but column %r is absent; "
@@ -345,8 +365,10 @@ def _meal_relative_anchors(
     """One anchor per day, placed ``lead`` before that day's first qualifying meal.
 
     ``anchor = first_meal - forecast_length * dt - lead``, snapped to the grid.
-    The first meal must fall inside the breakfast ``window`` and follow at least
-    ``min_fast`` without another meal; days without such a meal are skipped. See
+    Only the **first** in-window meal of each day is considered: it must follow at
+    least ``min_fast`` without another meal, otherwise that day is skipped (a day
+    whose first meal isn't post-overnight-fast is treated as ambiguous rather than
+    falling back to a later meal). Days without such a meal are skipped. See
     :class:`MealRelativeAnchor` for the rescue-vs-meal detection.
     """
     if anchor.carb_col not in df.columns:
