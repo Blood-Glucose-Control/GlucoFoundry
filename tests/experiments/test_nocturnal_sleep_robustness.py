@@ -1,0 +1,210 @@
+# Copyright (c) 2025 Blood-Glucose-Control
+# SPDX-License-Identifier: Apache-2.0
+
+"""Tests for sleep-misalignment robustness analysis (nocturnal)."""
+
+from __future__ import annotations
+
+import json
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from experiments.nocturnal.sleep_robustness import (
+    load_sleep_metrics,
+    metric_by_sleep_subset,
+    ranking_stability,
+    sleep_stability_summary,
+)
+
+
+def _sleep_episodes(
+    quiet_levels: dict,
+    awake_levels: dict,
+    *,
+    seed: int = 0,
+    n_patients: int = 8,
+    reps_quiet: int = 3,
+    reps_awake: int = 3,
+) -> pd.DataFrame:
+    """Synthetic per-episode table with a ``quiet_night`` flag.
+
+    ``quiet_levels`` / ``awake_levels`` map a model to its RMSE level on quiet /
+    awake episodes (higher = worse). Episodes nest within patients (clustering);
+    ``reps_quiet`` / ``reps_awake`` set how many of each stratum per patient, so
+    the full cohort can be made to follow the dominant stratum.
+    """
+    rng = np.random.default_rng(seed)
+    rows = []
+    for ds in ("d1", "d2"):
+        for p in range(n_patients):
+            pid = f"{ds}_p{p}"
+            offset = rng.normal(0.0, 0.2)
+            for quiet, levels, reps in (
+                (True, quiet_levels, reps_quiet),
+                (False, awake_levels, reps_awake),
+            ):
+                for name, level in levels.items():
+                    for _ in range(reps):
+                        rows.append(
+                            {
+                                "model": name,
+                                "dataset": ds,
+                                "patient_id": pid,
+                                "quiet_night": quiet,
+                                "rmse": level + offset + rng.normal(0.0, 0.1),
+                            }
+                        )
+    return pd.DataFrame(rows)
+
+
+def test_metric_by_sleep_subset_shape_and_bounds() -> None:
+    df = _sleep_episodes({"A": 1.0, "B": 2.0}, {"A": 1.5, "B": 2.5})
+    out = metric_by_sleep_subset(df, n_boot=200, random_state=0)
+    assert len(out) == 12  # 3 subsets x 2 models x 2 datasets
+    assert set(out["subset"]) == {"all", "quiet", "awake"}
+    row = out[
+        (out["subset"] == "quiet") & (out["model"] == "A") & (out["dataset"] == "d1")
+    ].iloc[0]
+    assert row["ci_low"] <= row["estimate"] <= row["ci_high"]
+    # The quiet subset keeps A better than its awake score.
+    quiet_a = out[(out["subset"] == "quiet") & (out["model"] == "A")]["estimate"].mean()
+    awake_a = out[(out["subset"] == "awake") & (out["model"] == "A")]["estimate"].mean()
+    assert quiet_a < awake_a
+
+
+def test_metric_by_sleep_subset_omits_empty_stratum() -> None:
+    # No awake episodes at all -> the awake subset is simply absent.
+    df = _sleep_episodes({"A": 1.0, "B": 2.0}, {}, reps_awake=0)
+    out = metric_by_sleep_subset(df, n_boot=100, random_state=0)
+    assert set(out["subset"]) == {"all", "quiet"}
+
+
+def test_ranking_stability_detects_stable_and_flipped() -> None:
+    # Quiet keeps A<B<C; awake reverses it. Quiet dominates the full cohort.
+    out = ranking_stability(
+        _sleep_episodes(
+            {"A": 1.0, "B": 2.0, "C": 3.0},
+            {"A": 3.0, "B": 2.0, "C": 1.0},
+            reps_quiet=5,
+            reps_awake=1,
+        )
+    )
+    assert len(out) == 6  # 2 datasets x 3 subsets
+    assert np.allclose(out[out["subset"] == "all"]["spearman"].to_numpy(), 1.0)
+    assert (out[out["subset"] == "quiet"]["spearman"].to_numpy() > 0.9).all()
+    assert (out[out["subset"] == "awake"]["spearman"].to_numpy() < -0.9).all()
+
+
+def test_ranking_stability_single_model_baseline_is_nan() -> None:
+    out = ranking_stability(_sleep_episodes({"A": 1.0}, {"A": 2.0}))
+    assert (out["spearman"].isna()).all()
+    assert (out["n_models"] == 1).all()
+
+
+def test_analysis_functions_require_quiet_and_metric_columns() -> None:
+    df = pd.DataFrame(
+        {"model": ["A"], "dataset": ["d1"], "patient_id": ["p1"], "rmse": [1.0]}
+    )  # no quiet_night
+    with pytest.raises(ValueError, match="missing required columns"):
+        metric_by_sleep_subset(df, metric="rmse")
+    with pytest.raises(ValueError, match="missing required columns"):
+        ranking_stability(df, metric="rmse")
+
+
+def test_sleep_stability_summary_stable() -> None:
+    rs = ranking_stability(
+        _sleep_episodes(
+            {"A": 1.0, "B": 2.0, "C": 3.0},
+            {"A": 1.1, "B": 2.1, "C": 3.1},  # same order on both strata
+        )
+    )
+    summ = sleep_stability_summary(rs, threshold=0.9)
+    assert len(summ) == 2  # 2 datasets
+    assert summ["stable"].all()
+    assert (summ["min_spearman"] > 0.9).all()
+    assert summ["worst_subset"].isin({"quiet", "awake"}).all()
+
+
+def test_sleep_stability_summary_unstable() -> None:
+    rs = ranking_stability(
+        _sleep_episodes(
+            {"A": 1.0, "B": 2.0, "C": 3.0},
+            {"A": 3.0, "B": 2.0, "C": 1.0},  # awake reverses the ranking
+            reps_quiet=5,
+            reps_awake=1,
+        )
+    )
+    summ = sleep_stability_summary(rs)
+    assert (~summ["stable"]).all()
+    assert (summ["min_spearman"] < 0).all()
+    assert (summ["worst_subset"] == "awake").all()
+
+
+def test_sleep_stability_summary_no_strata() -> None:
+    # A rank_stability frame with only the baseline cohort -> nothing to compare.
+    rs = pd.DataFrame(
+        {"dataset": ["d1"], "subset": ["all"], "n_models": [3], "spearman": [1.0]}
+    )
+    summ = sleep_stability_summary(rs)
+    assert (summ["n_subsets"] == 0).all()
+    assert (~summ["stable"]).all()
+    assert summ["min_spearman"].isna().all()
+
+
+def test_sleep_stability_summary_requires_rank_columns() -> None:
+    bad = pd.DataFrame({"dataset": ["d1"], "subset": ["quiet"]})  # no 'spearman'
+    with pytest.raises(ValueError, match="rank_stability is missing required columns"):
+        sleep_stability_summary(bad)
+
+
+def test_load_sleep_metrics_reads_and_skips(tmp_path) -> None:
+    for name, quiet in (("run_a", True), ("run_b", False)):
+        rd = tmp_path / name
+        rd.mkdir()
+        (rd / "results_summary.json").write_text(
+            json.dumps({"model": "A", "dataset": "d1"})
+        )
+        pd.DataFrame(
+            {
+                "patient_id": ["p1", "p2"],
+                "quiet_night": [quiet, not quiet],
+                "rmse": [1.0, 1.1],
+            }
+        ).to_parquet(rd / "episodes.parquet")
+
+    # A run that predates the sleep signal (no quiet_night column) is skipped.
+    legacy = tmp_path / "run_legacy"
+    legacy.mkdir()
+    (legacy / "results_summary.json").write_text(
+        json.dumps({"model": "A", "dataset": "d1"})
+    )
+    pd.DataFrame({"patient_id": ["p1"], "rmse": [9.0]}).to_parquet(
+        legacy / "episodes.parquet"
+    )
+
+    out = load_sleep_metrics(
+        [tmp_path / "run_a", tmp_path / "run_b", legacy], metric="rmse"
+    )
+    assert list(out.columns) == [
+        "model",
+        "dataset",
+        "patient_id",
+        "quiet_night",
+        "rmse",
+    ]
+    assert out["quiet_night"].dtype == bool
+    assert len(out) == 4  # the legacy run is skipped
+
+
+def test_load_sleep_metrics_empty_when_nothing_valid(tmp_path) -> None:
+    out = load_sleep_metrics([tmp_path / "missing"], metric="rmse")
+    assert out.empty
+    assert list(out.columns) == [
+        "model",
+        "dataset",
+        "patient_id",
+        "quiet_night",
+        "rmse",
+    ]
