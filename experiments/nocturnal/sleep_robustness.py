@@ -12,8 +12,12 @@ the horizon) and are therefore mislabelled as pure overnight-forecasting cases.
 
 A quiet night has no insulin bolus in the forecast horizon (meals/corrections are
 bolused; hypo rescue carbs are not, so a rescue night stays quiet). The two
-non-trivial subsets are ``quiet`` (``quiet_night`` True) and ``awake``
-(``quiet_night`` False); ``all`` is the full cohort used as the ranking baseline.
+disjoint strata are ``quiet`` (``quiet_night`` True) and ``awake``
+(``quiet_night`` False). Ranking stability is assessed as **quiet vs awake** — a
+disjoint contrast, so the correlation is not biased toward agreement the way a
+subset-vs-full-cohort comparison would be (the full cohort contains the subset).
+The ``all`` cohort is still reported by :func:`metric_by_sleep_subset` as a
+descriptive reference estimate.
 
 Policy layer over :mod:`src.evaluation.stats` and
 :mod:`experiments.nocturnal.significance`. Functions return tidy DataFrames;
@@ -39,9 +43,11 @@ _SUMMARY_FILENAME = "results_summary.json"
 _EPISODES_FILENAME = "episodes.parquet"
 _QUIET_COLUMN = "quiet_night"
 
-#: Cohort baseline plus the two sleep-evidence strata, in report order.
+#: Full cohort plus the two sleep-evidence strata, in report order.
 _ALL_SUBSET = "all"
-_SUBSET_ORDER = (_ALL_SUBSET, "quiet", "awake")
+_QUIET_SUBSET = "quiet"
+_AWAKE_SUBSET = "awake"
+_SUBSET_ORDER = (_ALL_SUBSET, _QUIET_SUBSET, _AWAKE_SUBSET)
 
 _SLEEP_CI_COLUMNS = (
     "subset",
@@ -53,14 +59,8 @@ _SLEEP_CI_COLUMNS = (
     "ci_low",
     "ci_high",
 )
-_RANK_STABILITY_COLUMNS = ("dataset", "subset", "n_models", "spearman")
-_STABILITY_SUMMARY_COLUMNS = (
-    "dataset",
-    "n_subsets",
-    "min_spearman",
-    "worst_subset",
-    "stable",
-)
+_RANK_STABILITY_COLUMNS = ("dataset", "n_models", "spearman")
+_STABILITY_SUMMARY_COLUMNS = ("dataset", "n_models", "spearman", "stable")
 
 
 def _require_columns(
@@ -142,18 +142,28 @@ def _with_subsets(episodes: Any) -> Any:
 
     Every episode appears once under ``all`` and once under its stratum (``quiet``
     or ``awake``), so grouping by ``subset`` yields the full cohort and each
-    sleep-evidence subset from a single pass.
+    sleep-evidence subset from a single pass. Episodes whose ``quiet_night`` is
+    missing (NaN) are dropped with a warning rather than being silently coerced to
+    "quiet", so a mixed-vintage concatenation never biases a stratum.
     """
     import pandas as pd
 
     _require_columns(episodes, (_QUIET_COLUMN,))
+    valid = episodes[_QUIET_COLUMN].notna()
+    if not bool(valid.all()):
+        log.warning(
+            "dropping %d episode(s) with missing %s before stratifying",
+            int((~valid).sum()),
+            _QUIET_COLUMN,
+        )
+        episodes = episodes[valid]
     quiet_flag = episodes[_QUIET_COLUMN].astype(bool)
     all_view = episodes.copy()
     all_view.insert(0, "subset", _ALL_SUBSET)
     quiet_view = episodes[quiet_flag].copy()
-    quiet_view.insert(0, "subset", "quiet")
+    quiet_view.insert(0, "subset", _QUIET_SUBSET)
     awake_view = episodes[~quiet_flag].copy()
-    awake_view.insert(0, "subset", "awake")
+    awake_view.insert(0, "subset", _AWAKE_SUBSET)
     return pd.concat([all_view, quiet_view, awake_view], ignore_index=True)
 
 
@@ -169,13 +179,19 @@ def metric_by_sleep_subset(
 
     Computes the metric on the full cohort (``all``) and on the ``quiet`` and
     ``awake`` strata, so you can see how each model's error moves — and whether the
-    CIs overlap — when awake-behaviour nights are removed. Returns a DataFrame with
-    a ``subset`` column plus the columns of
+    CIs overlap — when awake-behaviour nights are removed. Note the ``all`` row is
+    not independent of the strata (``all`` contains both), so treat it as a
+    reference, not as a third independent sample. Returns a DataFrame with a
+    ``subset`` column plus the columns of
     :func:`~experiments.nocturnal.significance.clustered_metric_cis`.
     """
     import pandas as pd
 
-    _require_columns(episodes, (_QUIET_COLUMN, metric))
+    # clustered_metric_cis groups by model/dataset and clusters on patient_id, so
+    # validate those here for a clear error instead of a later KeyError.
+    _require_columns(
+        episodes, (_QUIET_COLUMN, "model", "dataset", "patient_id", metric)
+    )
     stacked = _with_subsets(episodes)
     frames: list[Any] = []
     for subset in _SUBSET_ORDER:
@@ -197,58 +213,45 @@ def metric_by_sleep_subset(
 
 
 def ranking_stability(episodes: Any, *, metric: str = "rmse") -> Any:
-    """Spearman rank-correlation of each stratum's model ranking vs the full cohort.
+    """Spearman rank-correlation of the quiet-night ranking vs the awake-night ranking.
 
-    For each dataset, models are scored by their mean ``metric`` on the full cohort
-    (``all``) and on each stratum; the Spearman correlation of a stratum's scores
-    against the full-cohort scores (over the models present in both) measures
-    whether the **ranking** survives restricting to that stratum. ``1.0`` means the
-    ordering is unchanged; low or negative values flag a stratum that reorders the
-    models. ``all`` vs itself is ``1.0`` when it has at least two models with
-    distinct scores; fewer than two shared models (or all-tied scores) is undefined
-    and reported as ``NaN``.
+    The two strata are **disjoint** (``quiet`` = no horizon bolus, ``awake`` = a
+    horizon bolus), so — unlike comparing a subset to the full cohort that contains
+    it — this correlation is not biased toward agreement by shared episodes. For
+    each dataset, models are scored by their mean ``metric`` on the quiet episodes
+    and on the awake episodes; the Spearman correlation over the models present in
+    **both** strata measures whether restricting to clean sleep nights preserves
+    the model ordering. ``1.0`` means the ranking is unchanged; low or negative
+    values flag a ranking driven by awake-behaviour episodes. Fewer than two shared
+    models (or all-tied scores) is undefined and reported as ``NaN``.
 
-    Returns a DataFrame with ``dataset``, ``subset``, ``n_models`` and ``spearman``.
+    Returns a DataFrame with ``dataset``, ``n_models`` and ``spearman``.
     """
     import pandas as pd
 
     _require_columns(episodes, (_QUIET_COLUMN, "dataset", "model", metric))
     stacked = _with_subsets(episodes)
+    strata = stacked[stacked["subset"].isin((_QUIET_SUBSET, _AWAKE_SUBSET))]
     means = (
-        stacked.groupby(["dataset", "subset", "model"], sort=True)[metric]
+        strata.groupby(["dataset", "subset", "model"], sort=True)[metric]
         .mean()
         .reset_index()
     )
     rows: list[dict[str, Any]] = []
     for dataset, dsub in means.groupby("dataset", sort=True):
-        base = dsub[dsub["subset"] == _ALL_SUBSET]
-        if base.empty:
-            log.warning("dataset %r has no %r cohort; skipping", dataset, _ALL_SUBSET)
-            continue
-        base_scores = base.set_index("model")[metric]
-        for subset in _SUBSET_ORDER:
-            ssub = dsub[dsub["subset"] == subset]
-            if ssub.empty:
-                continue
-            s_scores = ssub.set_index("model")[metric]
-            shared = [m for m in base_scores.index if m in s_scores.index]
-            spearman = float("nan")
-            if len(shared) >= 2:
-                try:
-                    spearman = spearman_rank_corr(
-                        base_scores[shared].to_numpy(),
-                        s_scores[shared].to_numpy(),
-                    )
-                except ValueError:
-                    spearman = float("nan")  # constant scores -> undefined ordering
-            rows.append(
-                {
-                    "dataset": dataset,
-                    "subset": subset,
-                    "n_models": len(shared),
-                    "spearman": spearman,
-                }
-            )
+        quiet_scores = dsub[dsub["subset"] == _QUIET_SUBSET].set_index("model")[metric]
+        awake_scores = dsub[dsub["subset"] == _AWAKE_SUBSET].set_index("model")[metric]
+        shared = [m for m in quiet_scores.index if m in awake_scores.index]
+        spearman = float("nan")
+        if len(shared) >= 2:
+            try:
+                spearman = spearman_rank_corr(
+                    quiet_scores[shared].to_numpy(),
+                    awake_scores[shared].to_numpy(),
+                )
+            except ValueError:
+                spearman = float("nan")  # constant scores -> undefined ordering
+        rows.append({"dataset": dataset, "n_models": len(shared), "spearman": spearman})
     return pd.DataFrame(rows, columns=pd.Index(_RANK_STABILITY_COLUMNS))
 
 
@@ -257,55 +260,30 @@ def sleep_stability_summary(
     *,
     threshold: float = 0.9,
 ) -> Any:
-    """Roll up :func:`ranking_stability` into a one-line-per-dataset verdict.
+    """Add a stable/flipped verdict to :func:`ranking_stability`.
 
-    For each dataset, reports the **worst (minimum) Spearman** rank-correlation
-    across the non-baseline strata (``quiet``/``awake`` vs the full cohort), the
-    stratum that achieves it, and ``stable`` = ``min_spearman >= threshold``.
-    Undefined (``NaN``) correlations are ignored; a dataset with no comparable
-    stratum reports ``n_subsets=0`` and ``stable=False``.
+    For each dataset, ``stable`` = ``spearman >= threshold``. An undefined
+    (``NaN``) correlation — too few shared models, all-tied scores, or a dataset
+    with no awake (or no quiet) episodes to compare — cannot be certified and is
+    reported as ``stable=False``.
 
     This is the short "do conclusions hold on clean sleep nights, or are they
-    driven by awake-behaviour episodes?" summary: a high ``min_spearman`` means the
-    model ranking is unchanged by the stratification, while a low/negative value
-    flags a stratum that reorders the models.
+    driven by awake-behaviour episodes?" verdict: a high ``spearman`` means the
+    quiet and awake nights rank the models the same way, while a low/negative value
+    flags a ranking that flips between the strata.
 
     Args:
         rank_stability: The output of :func:`ranking_stability`.
-        threshold: Minimum worst-case Spearman for a dataset to count as stable.
+        threshold: Minimum Spearman for a dataset to count as stable.
 
     Returns:
-        A DataFrame with ``dataset``, ``n_subsets``, ``min_spearman``,
-        ``worst_subset`` and ``stable``.
+        A DataFrame with ``dataset``, ``n_models``, ``spearman`` and ``stable``.
     """
-    import pandas as pd
 
-    _require_columns(
-        rank_stability, ("dataset", "subset", "spearman"), name="rank_stability"
-    )
-    rows: list[dict[str, Any]] = []
-    for dataset, dsub in rank_stability.groupby("dataset", sort=True):
-        others = dsub[(dsub["subset"] != _ALL_SUBSET) & dsub["spearman"].notna()]
-        if others.empty:
-            rows.append(
-                {
-                    "dataset": dataset,
-                    "n_subsets": 0,
-                    "min_spearman": float("nan"),
-                    "worst_subset": None,
-                    "stable": False,
-                }
-            )
-            continue
-        worst = others.loc[others["spearman"].idxmin()]
-        min_spearman = float(worst["spearman"])
-        rows.append(
-            {
-                "dataset": dataset,
-                "n_subsets": int(len(others)),
-                "min_spearman": min_spearman,
-                "worst_subset": str(worst["subset"]),
-                "stable": bool(min_spearman >= threshold),
-            }
-        )
-    return pd.DataFrame(rows, columns=pd.Index(_STABILITY_SUMMARY_COLUMNS))
+    _require_columns(rank_stability, ("dataset", "spearman"), name="rank_stability")
+    out = rank_stability.copy()
+    if "n_models" not in out.columns:
+        out["n_models"] = 0
+    # NaN >= threshold is False, so undefined rankings are reported as not stable.
+    out["stable"] = out["spearman"].ge(threshold).astype(bool)
+    return out[list(_STABILITY_SUMMARY_COLUMNS)].reset_index(drop=True)

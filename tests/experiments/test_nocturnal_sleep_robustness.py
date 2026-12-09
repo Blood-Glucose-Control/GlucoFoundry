@@ -81,26 +81,54 @@ def test_metric_by_sleep_subset_omits_empty_stratum() -> None:
     assert set(out["subset"]) == {"all", "quiet"}
 
 
-def test_ranking_stability_detects_stable_and_flipped() -> None:
-    # Quiet keeps A<B<C; awake reverses it. Quiet dominates the full cohort.
+def test_ranking_stability_stable_when_strata_agree() -> None:
+    # Quiet and awake rank models the same way -> spearman ~1.
+    out = ranking_stability(
+        _sleep_episodes(
+            {"A": 1.0, "B": 2.0, "C": 3.0},
+            {"A": 1.1, "B": 2.1, "C": 3.1},
+        )
+    )
+    assert len(out) == 2  # one row per dataset (quiet vs awake)
+    assert set(out.columns) == {"dataset", "n_models", "spearman"}
+    assert (out["n_models"] == 3).all()
+    assert (out["spearman"] > 0.9).all()
+
+
+def test_ranking_stability_flips_when_awake_reverses() -> None:
+    # Awake reverses the quiet ranking -> spearman ~-1 (disjoint contrast).
     out = ranking_stability(
         _sleep_episodes(
             {"A": 1.0, "B": 2.0, "C": 3.0},
             {"A": 3.0, "B": 2.0, "C": 1.0},
-            reps_quiet=5,
-            reps_awake=1,
         )
     )
-    assert len(out) == 6  # 2 datasets x 3 subsets
-    assert np.allclose(out[out["subset"] == "all"]["spearman"].to_numpy(), 1.0)
-    assert (out[out["subset"] == "quiet"]["spearman"].to_numpy() > 0.9).all()
-    assert (out[out["subset"] == "awake"]["spearman"].to_numpy() < -0.9).all()
+    assert (out["spearman"] < -0.9).all()
 
 
-def test_ranking_stability_single_model_baseline_is_nan() -> None:
+def test_ranking_stability_single_model_is_nan() -> None:
     out = ranking_stability(_sleep_episodes({"A": 1.0}, {"A": 2.0}))
     assert (out["spearman"].isna()).all()
     assert (out["n_models"] == 1).all()
+
+
+def test_ranking_stability_nan_quiet_flag_dropped() -> None:
+    # Episodes with a missing quiet_night are dropped, not coerced to "quiet".
+    df = _sleep_episodes({"A": 1.0, "B": 2.0}, {"A": 2.0, "B": 1.0})
+    df["quiet_night"] = df["quiet_night"].astype("object")
+    df.loc[df.index[:5], "quiet_night"] = np.nan
+    out = ranking_stability(df)
+    assert len(out) == 2  # still one row per dataset; no crash on NaN
+    assert set(out["dataset"]) == {"d1", "d2"}
+
+
+def test_metric_by_sleep_subset_requires_cluster_columns() -> None:
+    # clustered_metric_cis needs model/dataset/patient_id -> validated up front.
+    df = pd.DataFrame(
+        {"quiet_night": [True, False], "rmse": [1.0, 2.0]}
+    )  # missing model/dataset/patient_id
+    with pytest.raises(ValueError, match="missing required columns"):
+        metric_by_sleep_subset(df, metric="rmse")
 
 
 def test_analysis_functions_require_quiet_and_metric_columns() -> None:
@@ -122,9 +150,9 @@ def test_sleep_stability_summary_stable() -> None:
     )
     summ = sleep_stability_summary(rs, threshold=0.9)
     assert len(summ) == 2  # 2 datasets
+    assert list(summ.columns) == ["dataset", "n_models", "spearman", "stable"]
     assert summ["stable"].all()
-    assert (summ["min_spearman"] > 0.9).all()
-    assert summ["worst_subset"].isin({"quiet", "awake"}).all()
+    assert (summ["spearman"] > 0.9).all()
 
 
 def test_sleep_stability_summary_unstable() -> None:
@@ -132,29 +160,23 @@ def test_sleep_stability_summary_unstable() -> None:
         _sleep_episodes(
             {"A": 1.0, "B": 2.0, "C": 3.0},
             {"A": 3.0, "B": 2.0, "C": 1.0},  # awake reverses the ranking
-            reps_quiet=5,
-            reps_awake=1,
         )
     )
     summ = sleep_stability_summary(rs)
     assert (~summ["stable"]).all()
-    assert (summ["min_spearman"] < 0).all()
-    assert (summ["worst_subset"] == "awake").all()
+    assert (summ["spearman"] < 0).all()
 
 
-def test_sleep_stability_summary_no_strata() -> None:
-    # A rank_stability frame with only the baseline cohort -> nothing to compare.
-    rs = pd.DataFrame(
-        {"dataset": ["d1"], "subset": ["all"], "n_models": [3], "spearman": [1.0]}
-    )
+def test_sleep_stability_summary_nan_is_not_stable() -> None:
+    # An undefined (NaN) correlation can't be certified stable.
+    rs = pd.DataFrame({"dataset": ["d1"], "n_models": [1], "spearman": [np.nan]})
     summ = sleep_stability_summary(rs)
-    assert (summ["n_subsets"] == 0).all()
     assert (~summ["stable"]).all()
-    assert summ["min_spearman"].isna().all()
+    assert summ["spearman"].isna().all()
 
 
 def test_sleep_stability_summary_requires_rank_columns() -> None:
-    bad = pd.DataFrame({"dataset": ["d1"], "subset": ["quiet"]})  # no 'spearman'
+    bad = pd.DataFrame({"dataset": ["d1"], "n_models": [2]})  # no 'spearman'
     with pytest.raises(ValueError, match="rank_stability is missing required columns"):
         sleep_stability_summary(bad)
 
