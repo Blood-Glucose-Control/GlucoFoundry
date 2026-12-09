@@ -117,7 +117,12 @@ class SleepEvidenceConfig:
 
     Attributes:
         insulin_col: Insulin-dose column.
-        bolus_threshold: Units in a single step for a dose to count as a bolus.
+        bolus_threshold: Peak single-step dose (units) for a step to count as a
+            bolus. The default ``1.0`` U is a deliberate floor: a meal bolus or a
+            correction is typically a few units, so ``1.0`` U cleanly separates a
+            real bolus spike from both basal drip and sub-unit micro-dosing noise.
+            Lower it (e.g. ``0.5``) to treat small corrections as awake behaviour,
+            or raise it to require a clearly meal-sized bolus.
         carb_col: Carbohydrate column (only used when ``max_horizon_carbs`` is set).
         max_horizon_carbs: If set, a night whose un-bolused horizon carbohydrates
             sum to at least this is also treated as not-quiet (a large un-bolused
@@ -130,14 +135,45 @@ class SleepEvidenceConfig:
     carb_col: str = "carbohydrate_g"
     max_horizon_carbs: Optional[float] = None
 
+    def __post_init__(self) -> None:
+        if not self.insulin_col:
+            raise ValueError("insulin_col must be a non-empty column name")
+        if self.bolus_threshold <= 0:
+            raise ValueError(
+                f"bolus_threshold must be > 0, got {self.bolus_threshold} "
+                "(a non-positive threshold marks every horizon as containing a bolus)"
+            )
+        if self.max_horizon_carbs is not None:
+            if not self.carb_col:
+                raise ValueError(
+                    "carb_col must be a non-empty column name when "
+                    "max_horizon_carbs is set"
+                )
+            if self.max_horizon_carbs <= 0:
+                raise ValueError(
+                    f"max_horizon_carbs must be > 0 when set, got "
+                    f"{self.max_horizon_carbs}"
+                )
+
+
+def _has_bolus(doses: Any, threshold: float) -> bool:
+    """``True`` if any single step reaches a bolus-sized dose.
+
+    Uses the **peak** single-step dose, not the window sum: a meal/correction bolus
+    is a spike, while basal (rolled into ``dose_units`` for pump therapy) is a thin
+    per-step drip whose sum could masquerade as a bolus. ``MealRelativeAnchor``'s
+    ``require_bolus`` filter uses the same peak-not-sum principle (with a rolling
+    window, since it scores every candidate anchor rather than one horizon).
+    """
+    doses = doses.fillna(0.0)
+    return bool(len(doses)) and float(doses.max()) >= threshold
+
 
 def _quiet_night(forecast_window: pd.DataFrame, config: SleepEvidenceConfig) -> bool:
     """``True`` when the forecast horizon shows no awake insulin/meal behaviour."""
-    has_bolus = False
-    if config.insulin_col in forecast_window.columns:
-        doses = forecast_window[config.insulin_col].fillna(0.0)
-        has_bolus = bool(len(doses)) and float(doses.max()) >= config.bolus_threshold
-    if has_bolus:
+    if config.insulin_col in forecast_window.columns and _has_bolus(
+        forecast_window[config.insulin_col], config.bolus_threshold
+    ):
         return False
     if (
         config.max_horizon_carbs is not None
@@ -282,6 +318,19 @@ def build_overnight_episodes(
     )
     skip_stats["total_anchors"] = len(all_anchors)
 
+    # When sleep evidence is requested but the insulin column is absent, we cannot
+    # tell a quiet night from an awake one, so quiet_night is left undefined (None)
+    # rather than defaulting to "quiet" — a single warning avoids per-episode spam.
+    sleep_insulin_available = (
+        sleep_evidence is not None and sleep_evidence.insulin_col in df.columns
+    )
+    if sleep_evidence is not None and not sleep_insulin_available:
+        log.warning(
+            "sleep_evidence requested but insulin column %r is absent; "
+            "quiet_night will be undefined (None) for these episodes",
+            sleep_evidence.insulin_col,
+        )
+
     for anchor_ts in all_anchors:
         window_start = anchor_ts - context_length * dt
         window_end = anchor_ts + forecast_length * dt
@@ -329,8 +378,10 @@ def build_overnight_episodes(
             "future_covariates": future_covariates,
         }
         if sleep_evidence is not None:
-            episode["quiet_night"] = _quiet_night(
-                full_window.iloc[context_length:], sleep_evidence
+            episode["quiet_night"] = (
+                _quiet_night(full_window.iloc[context_length:], sleep_evidence)
+                if sleep_insulin_available
+                else None
             )
         episodes.append(episode)
 
@@ -409,7 +460,8 @@ def _meal_mask(
             # Use the peak single-step dose (not the sum): a meal bolus is a spike,
             # while basal — which is rolled into dose_units for pump therapy — is a
             # thin per-step drip whose sum over the window could masquerade as a
-            # bolus. The peak separates the two.
+            # bolus. The peak separates the two. (``SleepEvidenceConfig`` /
+            # ``_has_bolus`` apply the same peak-not-sum principle to the horizon.)
             peak = doses.rolling(
                 window=2 * bolus_steps + 1, center=True, min_periods=1
             ).max()

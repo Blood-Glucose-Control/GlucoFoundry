@@ -715,13 +715,15 @@ class TestSleepEvidence:
         assert episodes
         assert all(ep["quiet_night"] is True for ep in episodes)
 
-    def test_missing_insulin_column_defaults_to_quiet(self):
+    def test_missing_insulin_column_leaves_quiet_night_undefined(self):
+        # No insulin data -> we can't tell quiet from awake, so quiet_night is None
+        # (the key is present but undefined), not a silent "quiet".
         df = _make_patient_df(n_days=5)  # no dose_units column
         episodes, _ = build_overnight_episodes(
             df, 72, 72, sleep_evidence=SleepEvidenceConfig()
         )
         assert episodes
-        assert all(ep["quiet_night"] is True for ep in episodes)
+        assert all(ep["quiet_night"] is None for ep in episodes)
 
     def test_no_config_omits_quiet_night_key(self):
         df = _df_with_carb_events(
@@ -750,6 +752,17 @@ class TestSleepEvidence:
         )
         assert strict
         assert all(ep["quiet_night"] is False for ep in strict)
+
+    def test_config_rejects_invalid_thresholds(self):
+        # A non-positive bolus_threshold would mark every horizon as having a bolus.
+        with pytest.raises(ValueError, match="bolus_threshold"):
+            SleepEvidenceConfig(bolus_threshold=0.0)
+        with pytest.raises(ValueError, match="bolus_threshold"):
+            SleepEvidenceConfig(bolus_threshold=-1.0)
+        with pytest.raises(ValueError, match="max_horizon_carbs"):
+            SleepEvidenceConfig(max_horizon_carbs=-5.0)
+        with pytest.raises(ValueError, match="insulin_col"):
+            SleepEvidenceConfig(insulin_col="")
 
 
 class TestAnchorParsing:
