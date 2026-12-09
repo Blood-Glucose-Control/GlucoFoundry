@@ -33,6 +33,13 @@ _SUMMARY_FILENAME = "results_summary.json"
 _EPISODES_FILENAME = "episodes.parquet"
 
 _RANK_STABILITY_COLUMNS = ("dataset", "anchor", "n_models", "spearman")
+_STABILITY_SUMMARY_COLUMNS = (
+    "dataset",
+    "n_anchors",
+    "min_spearman",
+    "worst_anchor",
+    "stable",
+)
 
 
 def _require_columns(frame: Any, columns: Sequence[str]) -> None:
@@ -219,3 +226,61 @@ def ranking_stability(
                 }
             )
     return pd.DataFrame(rows, columns=pd.Index(_RANK_STABILITY_COLUMNS))
+
+
+def anchor_stability_summary(
+    rank_stability: Any,
+    *,
+    baseline_anchor: str = "0000",
+    threshold: float = 0.9,
+) -> Any:
+    """Roll up :func:`ranking_stability` into a one-line-per-dataset verdict.
+
+    For each dataset, reports the **worst (minimum) Spearman** rank-correlation
+    across the non-baseline anchors (the worst-case ranking agreement vs the
+    baseline), the anchor that achieves it, and ``stable`` = ``min_spearman >=
+    threshold``. Undefined (``NaN``) correlations are ignored; a dataset with no
+    comparable non-baseline anchor reports ``n_anchors=0`` and ``stable=False``.
+
+    This is the short "are conclusions stable or anchor-dependent?" summary: a
+    high ``min_spearman`` means model rankings hold across all anchors, while a
+    low/negative value flags an anchor that reorders the models.
+
+    Args:
+        rank_stability: The output of :func:`ranking_stability`.
+        baseline_anchor: The anchor used as the ranking baseline (excluded).
+        threshold: Minimum worst-case Spearman for a dataset to count as stable.
+
+    Returns:
+        A DataFrame with ``dataset``, ``n_anchors``, ``min_spearman``,
+        ``worst_anchor`` and ``stable``.
+    """
+    import pandas as pd
+
+    _require_columns(rank_stability, ("dataset", "anchor", "spearman"))
+    rows: list[dict[str, Any]] = []
+    for dataset, dsub in rank_stability.groupby("dataset", sort=True):
+        others = dsub[(dsub["anchor"] != baseline_anchor) & dsub["spearman"].notna()]
+        if others.empty:
+            rows.append(
+                {
+                    "dataset": dataset,
+                    "n_anchors": 0,
+                    "min_spearman": float("nan"),
+                    "worst_anchor": None,
+                    "stable": False,
+                }
+            )
+            continue
+        worst = others.loc[others["spearman"].idxmin()]
+        min_spearman = float(worst["spearman"])
+        rows.append(
+            {
+                "dataset": dataset,
+                "n_anchors": int(len(others)),
+                "min_spearman": min_spearman,
+                "worst_anchor": str(worst["anchor"]),
+                "stable": bool(min_spearman >= threshold),
+            }
+        )
+    return pd.DataFrame(rows, columns=pd.Index(_STABILITY_SUMMARY_COLUMNS))

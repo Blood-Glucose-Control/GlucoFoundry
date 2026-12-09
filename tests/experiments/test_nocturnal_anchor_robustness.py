@@ -148,3 +148,53 @@ def test_analysis_functions_require_metric_column() -> None:
         metric_by_anchor(df, metric="rmse")
     with pytest.raises(ValueError, match="missing required columns"):
         ranking_stability(df, metric="rmse")
+
+
+def test_anchor_stability_summary_stable() -> None:
+    from experiments.nocturnal.anchor_robustness import anchor_stability_summary
+
+    rs = ranking_stability(
+        _anchor_episodes(
+            {
+                "0000": [("A", 1.0), ("B", 2.0), ("C", 3.0)],
+                "2230": [("A", 1.1), ("B", 2.1), ("C", 3.1)],  # same order
+            }
+        ),
+        baseline_anchor="0000",
+    )
+    summ = anchor_stability_summary(rs, baseline_anchor="0000", threshold=0.9)
+    assert len(summ) == 2
+    assert summ["stable"].all()
+    assert (summ["min_spearman"] > 0.9).all()
+    assert (summ["worst_anchor"] == "2230").all()
+
+
+def test_anchor_stability_summary_unstable() -> None:
+    from experiments.nocturnal.anchor_robustness import anchor_stability_summary
+
+    rs = ranking_stability(
+        _anchor_episodes(
+            {
+                "0000": [("A", 1.0), ("B", 2.0), ("C", 3.0)],
+                "meal": [("A", 3.0), ("B", 2.0), ("C", 1.0)],  # reversed
+            }
+        ),
+        baseline_anchor="0000",
+    )
+    summ = anchor_stability_summary(rs, baseline_anchor="0000")
+    assert (~summ["stable"]).all()
+    assert (summ["min_spearman"] < 0).all()
+    assert (summ["worst_anchor"] == "meal").all()
+
+
+def test_anchor_stability_summary_no_other_anchors() -> None:
+    from experiments.nocturnal.anchor_robustness import anchor_stability_summary
+
+    rs = ranking_stability(
+        _anchor_episodes({"0000": [("A", 1.0), ("B", 2.0), ("C", 3.0)]}),
+        baseline_anchor="0000",
+    )
+    summ = anchor_stability_summary(rs, baseline_anchor="0000")
+    assert (summ["n_anchors"] == 0).all()
+    assert (~summ["stable"]).all()
+    assert summ["min_spearman"].isna().all()
