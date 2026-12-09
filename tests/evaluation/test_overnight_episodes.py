@@ -672,3 +672,43 @@ class TestMealRelativeRescueHandling:
             MealRelativeAnchor(min_meal_carbs=-1.0)
         with pytest.raises(ValueError, match="min_fast"):
             MealRelativeAnchor(min_fast=timedelta(minutes=-5))
+
+
+class TestAnchorParsing:
+    """parse_anchor / anchor_label helpers used by the CLI and sweep launcher."""
+
+    def test_parse_wall_clock(self):
+        from experiments.nocturnal.episodes import parse_anchor
+
+        assert parse_anchor("22:30") == time(22, 30)
+        assert parse_anchor("00:00") == time(0, 0)
+        assert parse_anchor(" 01:00 ") == time(1, 0)
+
+    def test_parse_meal(self):
+        from experiments.nocturnal.episodes import MealRelativeAnchor, parse_anchor
+
+        assert parse_anchor("meal") == MealRelativeAnchor()
+        assert parse_anchor("MEAL") == MealRelativeAnchor()
+
+    def test_parse_invalid_raises(self):
+        from experiments.nocturnal.episodes import parse_anchor
+
+        for bad in ("foo", "2230", "25:00", "12:99"):
+            with pytest.raises(ValueError):
+                parse_anchor(bad)
+
+    def test_anchor_label(self):
+        from experiments.nocturnal.episodes import (
+            MealRelativeAnchor,
+            anchor_label,
+        )
+
+        assert anchor_label(time(22, 30)) == "2230"
+        assert anchor_label(time(0, 0)) == "0000"
+        assert anchor_label(MealRelativeAnchor()) == "meal"
+
+    def test_label_roundtrips_with_parse(self):
+        from experiments.nocturnal.episodes import anchor_label, parse_anchor
+
+        for spec, lbl in (("22:30", "2230"), ("01:00", "0100"), ("meal", "meal")):
+            assert anchor_label(parse_anchor(spec)) == lbl
