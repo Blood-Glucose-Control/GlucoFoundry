@@ -16,6 +16,7 @@ Lives in the nocturnal recipe (not core) so the core stays experiment-agnostic;
 resolved by name via the experiment registry.
 """
 
+import logging
 from dataclasses import dataclass
 from datetime import time, timedelta
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -28,24 +29,60 @@ from src.data.preprocessing.gap_handling import interpolate_small_gaps
 from src.data.utils import get_patient_column
 from src.evaluation.episode_builders import SAMPLING_INTERVAL_MINUTES
 
+log = logging.getLogger(__name__)
+
 
 @dataclass(frozen=True)
 class MealRelativeAnchor:
-    """Anchor each day's episode relative to the first meal of that day.
+    """Anchor each day's episode a fixed lead before that day's first *meal*.
 
-    The forecast window ends ``lead`` before the first meal, so the anchor (the
+    The forecast window ends ``lead`` before the meal, so the anchor (the
     context/forecast boundary) is ``first_meal - forecast_horizon - lead``. With
-    an 8 h forecast horizon and a 30 min lead, the episode is the 8 h window
-    ending 30 min before breakfast (i.e. it starts 8.5 h before the meal).
+    an 8 h horizon and a 30 min lead, the episode is the 8 h window ending 30 min
+    before breakfast (i.e. it starts 8.5 h before the meal).
+
+    "First meal" is detected robustly for T1D data: it is the first carb event
+    that falls inside a breakfast ``window``, is at least ``min_meal_carbs`` grams
+    (so small rescue/correction sugars are ignored), is **not** eaten at/just
+    after a low BG (``exclude_hypo_bg`` — rescues treat the very event we forecast,
+    so including them would be leaky), optionally has an accompanying meal bolus
+    (``require_bolus``), and follows at least ``min_fast`` without another meal.
+    Days with no such meal (e.g. skipped breakfast) are skipped — so meal-relative
+    anchoring is an honest *subset* sensitivity check alongside the wall-clock
+    sweep, not a replacement for it.
 
     Attributes:
-        lead: Gap between the end of the forecast window and the first meal.
-        carb_col: Column holding per-step carbohydrate intake; a "meal" is any
-            timestamp where this value is greater than zero.
+        lead: Gap between the end of the forecast window and the meal.
+        carb_col: Per-step carbohydrate-intake column (grams).
+        window: ``(start, end)`` local time-of-day window a meal must fall in.
+        min_fast: Minimum time without another meal required before the meal.
+        min_meal_carbs: Grams below which a carb event is treated as a rescue,
+            not a meal.
+        exclude_hypo_bg: Drop carb events eaten at/just after a low BG (rescues).
+        bg_col: BG column used for the hypo check.
+        hypo_threshold: BG (mmol/L) at/below which a carb event is a likely rescue.
+        hypo_lookback: Also exclude if BG was below ``hypo_threshold`` this recently
+            before the carb.
+        require_bolus: Require a meal bolus near the carb (meals are bolused,
+            rescues are not). No-op (with a warning) if ``insulin_col`` is absent.
+        insulin_col: Insulin-dose column (may include basal, hence ``min_bolus``).
+        min_bolus: Units within ``bolus_window`` needed to count as a meal bolus.
+        bolus_window: Half-window around the carb searched for a bolus.
     """
 
     lead: timedelta = timedelta(minutes=30)
     carb_col: str = "carbohydrate_g"
+    window: Tuple[time, time] = (time(4, 0), time(11, 0))
+    min_fast: timedelta = timedelta(hours=5)
+    min_meal_carbs: float = 20.0
+    exclude_hypo_bg: bool = True
+    bg_col: str = "bg_mM"
+    hypo_threshold: float = 4.5
+    hypo_lookback: timedelta = timedelta(minutes=30)
+    require_bolus: bool = False
+    insulin_col: str = "dose_units"
+    min_bolus: float = 1.0
+    bolus_window: timedelta = timedelta(minutes=30)
 
 
 #: An episode anchor: a wall-clock time-of-day or a meal-relative spec.
@@ -157,6 +194,7 @@ def build_overnight_episodes(
         dt=dt,
         freq=freq,
         forecast_length=forecast_length,
+        target_col=target_col,
     )
     skip_stats["total_anchors"] = len(all_anchors)
 
@@ -220,6 +258,7 @@ def _anchor_timestamps(
     dt: pd.Timedelta,
     freq: str,
     forecast_length: int,
+    target_col: str,
 ) -> pd.DatetimeIndex:
     """Resolve the anchor spec to the concrete anchor timestamps on the grid."""
     if isinstance(anchor, MealRelativeAnchor):
@@ -231,6 +270,7 @@ def _anchor_timestamps(
             dt=dt,
             freq=freq,
             forecast_length=forecast_length,
+            target_col=target_col,
         )
 
     # Wall-clock time-of-day, repeated daily within the valid range.
@@ -248,6 +288,43 @@ def _anchor_timestamps(
     return pd.date_range(first, last, freq="D")
 
 
+def _meal_mask(
+    df: pd.DataFrame, anchor: MealRelativeAnchor, dt: pd.Timedelta, target_col: str
+) -> np.ndarray:
+    """Boolean mask of timestamps that count as a genuine *meal* (not a rescue).
+
+    A meal is a carb event of at least ``min_meal_carbs`` grams that is not eaten
+    at/just after a low BG and (optionally) is accompanied by a meal bolus.
+    """
+    carbs = df[anchor.carb_col].fillna(0.0).to_numpy()
+    mask = carbs >= anchor.min_meal_carbs
+
+    if anchor.exclude_hypo_bg and anchor.bg_col in df.columns:
+        bg = df[anchor.bg_col]
+        hypo_now = (bg <= anchor.hypo_threshold).to_numpy()
+        lookback_steps = max(1, int(anchor.hypo_lookback / dt))
+        recent_min = bg.rolling(window=lookback_steps, min_periods=1).min()
+        hypo_recent = (recent_min <= anchor.hypo_threshold).to_numpy()
+        mask = mask & ~(hypo_now | hypo_recent)
+
+    if anchor.require_bolus:
+        if anchor.insulin_col in df.columns:
+            doses = df[anchor.insulin_col].fillna(0.0)
+            bolus_steps = max(1, int(anchor.bolus_window / dt))
+            nearby = doses.rolling(
+                window=2 * bolus_steps + 1, center=True, min_periods=1
+            ).sum()
+            mask = mask & (nearby.to_numpy() >= anchor.min_bolus)
+        else:
+            log.warning(
+                "MealRelativeAnchor.require_bolus set but column %r is absent; "
+                "skipping the bolus filter",
+                anchor.insulin_col,
+            )
+
+    return mask
+
+
 def _meal_relative_anchors(
     df: pd.DataFrame,
     anchor: MealRelativeAnchor,
@@ -257,26 +334,42 @@ def _meal_relative_anchors(
     dt: pd.Timedelta,
     freq: str,
     forecast_length: int,
+    target_col: str,
 ) -> pd.DatetimeIndex:
-    """One anchor per day, placed a fixed lead before that day's first meal.
+    """One anchor per day, placed ``lead`` before that day's first qualifying meal.
 
-    ``anchor = first_meal - forecast_length * dt - lead``, snapped to the grid so
-    the episode window aligns with the regular sampling index. Days with no meal
-    or whose anchor falls outside the valid range are skipped.
+    ``anchor = first_meal - forecast_length * dt - lead``, snapped to the grid.
+    The first meal must fall inside the breakfast ``window`` and follow at least
+    ``min_fast`` without another meal; days without such a meal are skipped. See
+    :class:`MealRelativeAnchor` for the rescue-vs-meal detection.
     """
     if anchor.carb_col not in df.columns:
         return pd.DatetimeIndex([])
-    carbs = df[anchor.carb_col].fillna(0.0)
-    meal_times = df.index[carbs > 0.0]
+
+    meal_mask = _meal_mask(df, anchor, dt, target_col)
+    all_meal_times = df.index[meal_mask]
+    if len(all_meal_times) == 0:
+        return pd.DatetimeIndex([])
+
+    in_window = np.zeros(len(df), dtype=bool)
+    in_window[df.index.indexer_between_time(anchor.window[0], anchor.window[1])] = True
+    window_meal_times = df.index[meal_mask & in_window]
 
     anchors: list[pd.Timestamp] = []
     seen_days: set[Any] = set()
     horizon = forecast_length * dt
-    for meal_ts in meal_times:  # df.index is sorted, so the first per day wins
+    for meal_ts in window_meal_times:  # sorted, so the first per day is considered
         day = meal_ts.normalize()
         if day in seen_days:
             continue
         seen_days.add(day)
+        # Require an overnight fast: no other meal in (meal - min_fast, meal).
+        fast_start = meal_ts - anchor.min_fast
+        prior = all_meal_times[
+            (all_meal_times > fast_start) & (all_meal_times < meal_ts)
+        ]
+        if len(prior) > 0:
+            continue
         anchor_ts = (meal_ts - horizon - anchor.lead).floor(freq)
         if earliest <= anchor_ts <= latest:
             anchors.append(anchor_ts)
