@@ -13,6 +13,13 @@
 # Any extra arguments are forwarded unchanged to the evaluation CLI.
 set -euo pipefail
 
+# Resolve the repo root from this script's location and run from there, so the
+# entrypoint path and the `from experiments...` imports work regardless of the
+# invocation working directory (script is under experiments/nocturnal/scripts/evaluation/).
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../../../.." && pwd)"
+cd "${REPO_ROOT}"
+
 ANCHORS=("22:00" "22:30" "23:00" "23:30" "00:00" "00:30" "01:00" "meal")
 EVAL="experiments/nocturnal/scripts/evaluation/nocturnal_hypo_eval.py"
 
