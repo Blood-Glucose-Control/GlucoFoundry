@@ -59,7 +59,8 @@ class MealRelativeAnchor:
         min_meal_carbs: Grams below which a carb event is treated as a rescue,
             not a meal.
         exclude_hypo_bg: Drop carb events eaten at/just after a low BG (rescues).
-        bg_col: BG column used for the hypo check.
+        bg_col: BG column for the hypo check; defaults to the builder's
+            ``target_col`` when ``None``, and overrides it when set.
         hypo_threshold: BG (mmol/L) at/below which a carb event is a likely rescue.
         hypo_lookback: Also exclude if BG was below ``hypo_threshold`` this recently
             before the carb.
@@ -76,7 +77,7 @@ class MealRelativeAnchor:
     min_fast: timedelta = timedelta(hours=5)
     min_meal_carbs: float = 20.0
     exclude_hypo_bg: bool = True
-    bg_col: str = "bg_mM"
+    bg_col: Optional[str] = None
     hypo_threshold: float = 4.5
     hypo_lookback: timedelta = timedelta(minutes=30)
     require_bolus: bool = False
@@ -301,10 +302,13 @@ def _meal_mask(
     carbs = df[anchor.carb_col].fillna(0.0).to_numpy()
     mask = carbs >= anchor.min_meal_carbs
 
-    if anchor.exclude_hypo_bg and anchor.bg_col in df.columns:
-        bg = df[anchor.bg_col]
+    bg_col = anchor.bg_col or target_col
+    if anchor.exclude_hypo_bg and bg_col in df.columns:
+        bg = df[bg_col]
         hypo_now = (bg <= anchor.hypo_threshold).to_numpy()
-        lookback_steps = max(1, int(anchor.hypo_lookback / dt))
+        # +1 so the rolling window spans the full lookback (a window of N steps
+        # covers N-1 steps of history before the current point).
+        lookback_steps = int(anchor.hypo_lookback / dt) + 1
         recent_min = bg.rolling(window=lookback_steps, min_periods=1).min()
         hypo_recent = (recent_min <= anchor.hypo_threshold).to_numpy()
         mask = mask & ~(hypo_now | hypo_recent)

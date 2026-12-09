@@ -580,6 +580,33 @@ class TestMealRelativeRescueHandling:
         )
         assert len(ok) >= 3
 
+    def test_hypo_lookback_covers_full_window(self):
+        # A hypo exactly 30 min before the carb (the default lookback) is excluded.
+        df = _df_with_carb_events(
+            [{"day": d, "time": "06:00", "carbs": 40.0} for d in range(4)], n_days=4
+        )
+        for d in range(4):
+            dip = pd.Timestamp("2024-01-01") + pd.Timedelta(days=d, hours=5, minutes=30)
+            if dip in df.index:
+                df.loc[dip, "bg_mM"] = 3.5
+        episodes, _ = build_overnight_episodes(df, 72, 72, anchor=MealRelativeAnchor())
+        assert episodes == []
+
+    def test_hypo_check_follows_target_col(self):
+        # bg_col is unset, so the hypo check must follow the builder's target_col.
+        df = _df_with_carb_events(
+            [{"day": d, "time": "08:00", "carbs": 40.0} for d in range(4)], n_days=4
+        )
+        df = df.rename(columns={"bg_mM": "glucose"})
+        for d in range(4):
+            ts = pd.Timestamp("2024-01-01") + pd.Timedelta(days=d, hours=8)
+            if ts in df.index:
+                df.loc[ts, "glucose"] = 3.5
+        episodes, _ = build_overnight_episodes(
+            df, 72, 72, target_col="glucose", anchor=MealRelativeAnchor()
+        )
+        assert episodes == []
+
     def test_skips_meal_outside_breakfast_window(self):
         # Only meal is at 13:00, outside the 04:00-11:00 window.
         df = _df_with_carb_events(
