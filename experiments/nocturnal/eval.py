@@ -330,8 +330,12 @@ def evaluate_nocturnal_forecasting(
             ep_result["brier"] = ep_brier
             ep_result.update(ep_prob)
 
-        if meta.get("quiet_night") is not None:
-            ep_result["quiet_night"] = bool(meta["quiet_night"])
+        if sleep_evidence is not None:
+            # Always emit the column when the signal is requested (None when the
+            # night couldn't be classified, e.g. no insulin data) so episodes.parquet
+            # keeps a stable schema for Phase B stratification.
+            qn = meta.get("quiet_night")
+            ep_result["quiet_night"] = None if qn is None else bool(qn)
 
         all_episode_results.append(ep_result)
 
