@@ -1,0 +1,204 @@
+# Copyright (c) 2025 Blood-Glucose-Control
+# SPDX-License-Identifier: Apache-2.0
+
+"""Cross-anchor robustness analysis for the nocturnal recipe.
+
+Phase 2 of the episode-anchor sensitivity work: given per-anchor evaluation runs
+(produced by ``run_evaluation.py --anchor ...`` / ``run_anchor_sweep.sh``), assess
+whether model scores and **rankings** are stable across the overnight wall-clock
+anchors and the meal-relative anchor, or whether conclusions are anchor-dependent.
+
+Policy layer over :mod:`src.evaluation.stats` and
+:mod:`experiments.nocturnal.significance`. Functions return tidy DataFrames;
+persistence is the caller's job.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from pathlib import Path
+from typing import Any, Sequence
+
+import numpy as np
+
+from src.evaluation.stats import spearman_rank_corr
+
+from .significance import clustered_metric_cis
+
+log = logging.getLogger(__name__)
+
+_SUMMARY_FILENAME = "results_summary.json"
+_EPISODES_FILENAME = "episodes.parquet"
+
+_RANK_STABILITY_COLUMNS = ("dataset", "anchor", "n_models", "spearman")
+
+
+def load_anchor_metrics(run_dirs: Sequence[str | Path], *, metric: str = "rmse") -> Any:
+    """Load a tidy per-episode table across per-anchor runs.
+
+    Each run directory must hold ``results_summary.json`` (providing ``model``,
+    ``dataset`` and the sweep ``anchor`` label, e.g. ``"2230"``/``"meal"``) and
+    ``episodes.parquet`` (``patient_id`` + the metric). Runs missing files/labels,
+    the metric, or with unreadable artifacts are skipped with a warning.
+
+    Returns:
+        A pandas DataFrame with columns ``model``, ``dataset``, ``anchor``,
+        ``patient_id`` and the metric column.
+    """
+    import pandas as pd
+
+    frames: list[Any] = []
+    for run_dir in run_dirs:
+        run_dir = Path(run_dir)
+        summary_path = run_dir / _SUMMARY_FILENAME
+        episodes_path = run_dir / _EPISODES_FILENAME
+        if not summary_path.is_file() or not episodes_path.is_file():
+            log.warning(
+                "skipping %s: missing %s or %s",
+                run_dir,
+                _SUMMARY_FILENAME,
+                _EPISODES_FILENAME,
+            )
+            continue
+        try:
+            summary = json.loads(summary_path.read_text(encoding="utf-8"))
+            episodes = pd.read_parquet(episodes_path)
+        except (OSError, ValueError) as exc:
+            log.warning("skipping %s: could not read artifacts (%s)", run_dir, exc)
+            continue
+        if not isinstance(summary, dict):
+            log.warning(
+                "skipping %s: results_summary.json is not a JSON object", run_dir
+            )
+            continue
+        model, dataset, anchor = (
+            summary.get("model"),
+            summary.get("dataset"),
+            summary.get("anchor"),
+        )
+        if model is None or dataset is None or anchor is None:
+            log.warning(
+                "skipping %s: results_summary.json lacks model/dataset/anchor", run_dir
+            )
+            continue
+        if "patient_id" not in episodes.columns or metric not in episodes.columns:
+            log.warning(
+                "skipping %s: episodes.parquet missing patient_id/%r", run_dir, metric
+            )
+            continue
+        frame = episodes[["patient_id", metric]].copy()
+        frame.insert(0, "anchor", str(anchor))
+        frame.insert(0, "dataset", str(dataset))
+        frame.insert(0, "model", str(model))
+        frames.append(frame)
+
+    if not frames:
+        return pd.DataFrame(
+            columns=pd.Index(["model", "dataset", "anchor", "patient_id", metric])
+        )
+    return pd.concat(frames, ignore_index=True)
+
+
+def metric_by_anchor(
+    episodes: Any,
+    *,
+    metric: str = "rmse",
+    n_boot: int = 10000,
+    confidence_level: float = 0.95,
+    random_state: int | np.random.Generator | None = None,
+) -> Any:
+    """Per-(anchor, model, dataset) estimate + clustered CI (cluster = patient).
+
+    Shows how each model's metric moves across anchors. Returns a DataFrame with
+    an ``anchor`` column plus the columns of
+    :func:`~experiments.nocturnal.significance.clustered_metric_cis`.
+    """
+    import pandas as pd
+
+    frames: list[Any] = []
+    for anchor, sub in episodes.groupby("anchor", sort=True):
+        res = clustered_metric_cis(
+            sub,
+            metric=metric,
+            n_boot=n_boot,
+            confidence_level=confidence_level,
+            random_state=random_state,
+        )
+        res.insert(0, "anchor", anchor)
+        frames.append(res)
+    if not frames:
+        return pd.DataFrame(
+            columns=pd.Index(
+                [
+                    "anchor",
+                    "model",
+                    "dataset",
+                    "n",
+                    "n_patients",
+                    "estimate",
+                    "ci_low",
+                    "ci_high",
+                ]
+            )
+        )
+    return pd.concat(frames, ignore_index=True)
+
+
+def ranking_stability(
+    episodes: Any,
+    *,
+    metric: str = "rmse",
+    baseline_anchor: str = "0000",
+) -> Any:
+    """Spearman rank-correlation of per-anchor model rankings vs a baseline anchor.
+
+    For each dataset, models are scored by their mean ``metric`` at each anchor;
+    the Spearman correlation of an anchor's scores against the baseline anchor's
+    scores (over the models present in both) measures whether the **ranking** is
+    stable. ``1.0`` means identical ordering; lower values flag anchor-dependent
+    rankings. The baseline vs itself is ``1.0``.
+
+    Returns a DataFrame with ``dataset``, ``anchor``, ``n_models`` and
+    ``spearman`` (NaN when fewer than two shared models or a constant score
+    vector makes the correlation undefined).
+    """
+    import pandas as pd
+
+    means = (
+        episodes.groupby(["dataset", "anchor", "model"], sort=True)[metric]
+        .mean()
+        .reset_index()
+    )
+    rows: list[dict[str, Any]] = []
+    for dataset, dsub in means.groupby("dataset", sort=True):
+        base = dsub[dsub["anchor"] == baseline_anchor]
+        if base.empty:
+            log.warning(
+                "dataset %r has no baseline anchor %r; skipping",
+                dataset,
+                baseline_anchor,
+            )
+            continue
+        base_scores = base.set_index("model")[metric]
+        for anchor, asub in dsub.groupby("anchor", sort=True):
+            a_scores = asub.set_index("model")[metric]
+            shared = [m for m in base_scores.index if m in a_scores.index]
+            spearman = float("nan")
+            if len(shared) >= 2:
+                try:
+                    spearman = spearman_rank_corr(
+                        base_scores[shared].to_numpy(),
+                        a_scores[shared].to_numpy(),
+                    )
+                except ValueError:
+                    spearman = float("nan")  # constant scores -> undefined ordering
+            rows.append(
+                {
+                    "dataset": dataset,
+                    "anchor": anchor,
+                    "n_models": len(shared),
+                    "spearman": spearman,
+                }
+            )
+    return pd.DataFrame(rows, columns=pd.Index(_RANK_STABILITY_COLUMNS))
