@@ -36,7 +36,7 @@ def _make_patient_df(
     return pd.DataFrame(data, index=index)
 
 
-class TestBuildMidnightEpisodes:
+class TestBuildOvernightEpisodes:
     """Test build_overnight_episodes function."""
 
     def test_episodes_anchored_at_midnight_with_correct_lengths(self):
@@ -438,6 +438,18 @@ class TestConfigurableAnchors:
         assert len(episodes) >= 4
         for ep in episodes:
             assert ep["anchor"].hour == 0 and ep["anchor"].minute == 30
+
+    def test_wall_clock_anchor_snapped_to_grid(self):
+        # 00:02 is not aligned to 5-min sampling; it must snap to the grid (00:00)
+        # and still produce episodes rather than silently yielding none.
+        df = _make_patient_df(n_days=5, bg_value=8.0, interval_mins=5)
+        episodes, _ = build_overnight_episodes(
+            df, context_length=144, forecast_length=72, anchor=time(0, 2)
+        )
+        assert len(episodes) == 4
+        for ep in episodes:
+            assert ep["anchor"].minute % 5 == 0  # on the sampling grid
+            assert ep["anchor"].hour == 0 and ep["anchor"].minute == 0
 
     def test_meal_relative_anchor_before_first_meal(self):
         # Meal at 08:00; forecast 6h (72 steps) + 30 min lead -> anchor at 01:30.

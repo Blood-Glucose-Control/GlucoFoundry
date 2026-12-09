@@ -273,14 +273,16 @@ def _anchor_timestamps(
             target_col=target_col,
         )
 
-    # Wall-clock time-of-day, repeated daily within the valid range.
+    # Wall-clock time-of-day, repeated daily within the valid range. The anchor is
+    # snapped to the sampling grid so an un-aligned time (e.g. 00:02 with 5-min
+    # sampling) can't land the window off-grid and silently yield empty episodes.
     offset = pd.Timedelta(
         hours=anchor.hour, minutes=anchor.minute, seconds=anchor.second
     )
-    first = earliest.normalize() + offset
+    first = (earliest.normalize() + offset).floor(freq)
     if first < earliest:
         first += pd.Timedelta(days=1)
-    last = latest.normalize() + offset
+    last = (latest.normalize() + offset).floor(freq)
     if last > latest:
         last -= pd.Timedelta(days=1)
     if last < first:
