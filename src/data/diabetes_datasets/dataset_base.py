@@ -337,40 +337,47 @@ class DatasetBase(ABC):
             self._patient_demographics_cache = self._build_patient_demographics()
         return self._patient_demographics_cache
 
-    def _canonical_static_demographic_columns(self) -> dict[str, str]:
-        """Map present per-row columns -> canonical **static** demographic fields.
+    def _canonical_static_demographic_sources(self) -> dict[str, list[str]]:
+        """Canonical **static** field -> ordered candidate raw columns to read from.
 
-        Combines :attr:`DEMOGRAPHIC_COLUMN_MAP` (raw -> canonical) with identity
-        entries for any column already named as a canonical static field.
+        For each canonical static field, mapped raw columns (from
+        :attr:`DEMOGRAPHIC_COLUMN_MAP`) take precedence, then the canonical name
+        itself as a fallback. Resolving per canonical target (rather than a flat
+        raw -> canonical map) means a canonically-named column is still found even
+        when another raw column is mapped onto the same field.
         """
-        mapping: dict[str, str] = {}
+        sources: dict[str, list[str]] = {}
         for raw, canonical in self.DEMOGRAPHIC_COLUMN_MAP.items():
             field = CANONICAL_DEMOGRAPHICS.get(canonical)
             if field is not None and field.temporality is Temporality.STATIC:
-                mapping[raw] = canonical
+                sources.setdefault(canonical, []).append(raw)
         for name, field in CANONICAL_DEMOGRAPHICS.items():
-            if field.temporality is Temporality.STATIC and name not in mapping.values():
-                mapping.setdefault(name, name)
-        return mapping
+            if field.temporality is Temporality.STATIC:
+                candidates = sources.setdefault(name, [])
+                if name not in candidates:
+                    candidates.append(name)
+        return sources
 
     def _build_patient_demographics(self) -> pd.DataFrame:
         if not isinstance(self.processed_data, dict) or not self.processed_data:
             return pd.DataFrame(index=pd.Index([], name="patient_id"))
-        col_map = self._canonical_static_demographic_columns()
+        sources = self._canonical_static_demographic_sources()
         rows: dict[str, dict[str, Any]] = {}
         for patient_id, patient_df in self.processed_data.items():
             record: dict[str, Any] = {}
             if isinstance(patient_df, pd.DataFrame):
-                for raw_col, canonical in col_map.items():
-                    if raw_col not in patient_df.columns:
-                        continue
-                    values = patient_df[raw_col].dropna()
-                    if values.empty:
-                        continue
-                    modes = values.mode()
-                    record[canonical] = (
-                        modes.iloc[0] if not modes.empty else values.iloc[0]
-                    )
+                for canonical, raw_candidates in sources.items():
+                    for raw_col in raw_candidates:
+                        if raw_col not in patient_df.columns:
+                            continue
+                        values = patient_df[raw_col].dropna()
+                        if values.empty:
+                            continue
+                        modes = values.mode()
+                        record[canonical] = (
+                            modes.iloc[0] if not modes.empty else values.iloc[0]
+                        )
+                        break  # first present source wins (map before identity)
             rows[str(patient_id)] = record
         pids = pd.Index(list(rows.keys()), name="patient_id")
         frame = pd.DataFrame(list(rows.values()), index=pids)

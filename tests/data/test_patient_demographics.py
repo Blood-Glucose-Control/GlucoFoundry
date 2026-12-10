@@ -112,6 +112,20 @@ def test_all_nan_field_is_dropped() -> None:
     assert "sex" in demo.columns
 
 
+def test_mapped_raw_absent_falls_back_to_canonical_column() -> None:
+    # Map a differently-named raw column, but the data uses the canonical name:
+    # the canonical column must still be picked up (not suppressed by the map).
+    pd_in = {"p1": _patient_frame(sex="F")}
+    demo = _loader(pd_in, demographic_map={"Sex": "sex"}).patient_demographics
+    assert demo.loc["p1", "sex"] == "F"
+
+
+def test_mapped_raw_takes_precedence_over_canonical() -> None:
+    pd_in = {"p1": _patient_frame(Sex="M", sex="F")}  # both present
+    demo = _loader(pd_in, demographic_map={"Sex": "sex"}).patient_demographics
+    assert demo.loc["p1", "sex"] == "M"  # the mapped raw column wins
+
+
 def test_lynch_mapping_declares_diabetes_type() -> None:
     # The lynch loader maps its raw 'type' column onto the canonical field. The
     # mapping *behaviour* is covered by test_raw_column_mapped_to_canonical; here we
