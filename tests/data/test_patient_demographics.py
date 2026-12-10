@@ -64,8 +64,29 @@ def test_raw_column_mapped_to_canonical() -> None:
         pd_in, demographic_map={"type": "diabetes_type"}
     ).patient_demographics
     assert "diabetes_type" in demo.columns
-    assert demo.loc["p1", "diabetes_type"] == 1
+    assert demo.loc["p1", "diabetes_type"] == "1"  # categorical -> canonical string
     assert "type" not in demo.columns
+
+
+def test_categorical_values_normalized_to_string() -> None:
+    # Integer and whole-float categoricals both normalize to a clean string.
+    demo_int = _loader(
+        {"p1": _patient_frame(type=1)}, demographic_map={"type": "diabetes_type"}
+    ).patient_demographics
+    demo_float = _loader(
+        {"p1": _patient_frame(type=1.0)}, demographic_map={"type": "diabetes_type"}
+    ).patient_demographics
+    assert demo_int.loc["p1", "diabetes_type"] == "1"
+    assert demo_float.loc["p1", "diabetes_type"] == "1"  # not "1.0"
+
+
+def test_not_cached_until_processed_data_present() -> None:
+    loader = _loader(None)
+    assert loader.patient_demographics.empty
+    # Data arrives after the first access -> a fresh read must reflect it.
+    loader.processed_data = {"p1": _patient_frame(sex="F")}
+    demo = loader.patient_demographics
+    assert "sex" in demo.columns and demo.loc["p1", "sex"] == "F"
 
 
 def test_time_varying_fields_excluded() -> None:

@@ -50,7 +50,7 @@ from typing import Any, TypeGuard
 import pandas as pd
 
 from ..cache_manager import CacheManager
-from ..demographics import CANONICAL_DEMOGRAPHICS, Temporality
+from ..demographics import CANONICAL_DEMOGRAPHICS, FieldKind, Temporality
 
 PatientID = str
 PatientDataFrame = pd.DataFrame
@@ -59,6 +59,25 @@ ProcessedPatientDataFrames = dict[PatientID, PatientDataFrame]
 logger = logging.getLogger(__name__)
 
 REQUIRED_KEEP_COLUMNS = ["datetime", "patient_id", "bg_mM"]
+
+
+def _normalize_demographic_value(canonical: str, value: Any) -> Any:
+    """Normalize a demographic value to its canonical representation.
+
+    Canonical categorical fields use string category labels, so categorical values
+    are coerced to ``str`` (whole-number floats like ``1.0`` become ``"1"``, not
+    ``"1.0"``) for consistent cross-dataset representation. Continuous values are
+    left as-is. Per-dataset value remapping (e.g. encoding ``1``/``2`` -> ``"F"``/
+    ``"M"``) is a dataset responsibility handled when the field is produced.
+    """
+    field = CANONICAL_DEMOGRAPHICS.get(canonical)
+    if field is None or field.kind is not FieldKind.CATEGORICAL:
+        return value
+    if pd.isna(value):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value)
 
 
 class DatasetBase(ABC):
@@ -330,12 +349,18 @@ class DatasetBase(ABC):
         mid-study and are resolved per-episode by the time-aware attribute model.
 
         A dataset exposes demographics either by naming its per-row columns with a
-        canonical field or by declaring :attr:`DEMOGRAPHIC_COLUMN_MAP`. The result
-        is computed once per loaded dataset and cached in memory.
+        canonical field or by declaring :attr:`DEMOGRAPHIC_COLUMN_MAP`. The table is
+        computed once the dataset is loaded and cached in memory; it is **not**
+        cached while ``processed_data`` is absent, so accessing it before
+        ``load_data()`` returns an empty frame and a later access after loading
+        recomputes rather than returning a stale empty result.
         """
-        if self._patient_demographics_cache is None:
-            self._patient_demographics_cache = self._build_patient_demographics()
-        return self._patient_demographics_cache
+        if self._patient_demographics_cache is not None:
+            return self._patient_demographics_cache
+        table = self._build_patient_demographics()
+        if isinstance(self.processed_data, dict) and self.processed_data:
+            self._patient_demographics_cache = table
+        return table
 
     def _canonical_static_demographic_sources(self) -> dict[str, list[str]]:
         """Canonical **static** field -> ordered candidate raw columns to read from.
@@ -374,8 +399,9 @@ class DatasetBase(ABC):
                         if values.empty:
                             continue
                         modes = values.mode()
-                        record[canonical] = (
-                            modes.iloc[0] if not modes.empty else values.iloc[0]
+                        value = modes.iloc[0] if not modes.empty else values.iloc[0]
+                        record[canonical] = _normalize_demographic_value(
+                            canonical, value
                         )
                         break  # first present source wins (map before identity)
             rows[str(patient_id)] = record
