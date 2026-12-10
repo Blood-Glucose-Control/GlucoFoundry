@@ -50,6 +50,7 @@ from typing import Any, TypeGuard
 import pandas as pd
 
 from ..cache_manager import CacheManager
+from ..demographics import CANONICAL_DEMOGRAPHICS, FieldKind, Temporality
 
 PatientID = str
 PatientDataFrame = pd.DataFrame
@@ -58,6 +59,25 @@ ProcessedPatientDataFrames = dict[PatientID, PatientDataFrame]
 logger = logging.getLogger(__name__)
 
 REQUIRED_KEEP_COLUMNS = ["datetime", "patient_id", "bg_mM"]
+
+
+def _normalize_demographic_value(canonical: str, value: Any) -> Any:
+    """Normalize a demographic value to its canonical representation.
+
+    Canonical categorical fields use string category labels, so categorical values
+    are coerced to ``str`` (whole-number floats like ``1.0`` become ``"1"``, not
+    ``"1.0"``) for consistent cross-dataset representation. Continuous values are
+    left as-is. Per-dataset value remapping (e.g. encoding ``1``/``2`` -> ``"F"``/
+    ``"M"``) is a dataset responsibility handled when the field is produced.
+    """
+    field = CANONICAL_DEMOGRAPHICS.get(canonical)
+    if field is None or field.kind is not FieldKind.CATEGORICAL:
+        return value
+    if pd.isna(value):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value)
 
 
 class DatasetBase(ABC):
@@ -80,6 +100,14 @@ class DatasetBase(ABC):
     def __init__(self):
         self.processed_data: ProcessedPatientDataFrames | None = None
         self.raw_data: Any = None
+        self._patient_demographics_cache: pd.DataFrame | None = None
+
+    #: Per-dataset mapping of a raw per-row column name -> canonical demographic
+    #: field name (see :data:`src.data.demographics.CANONICAL_DEMOGRAPHICS`).
+    #: Columns already named with a canonical field are picked up automatically;
+    #: override this only to rename a dataset's raw demographic columns onto the
+    #: canonical vocabulary.
+    DEMOGRAPHIC_COLUMN_MAP: dict[str, str] = {}
 
     # ==================== Properties ====================
     @property
@@ -307,6 +335,81 @@ class DatasetBase(ABC):
             keys=self.processed_data.keys(),
             names=["patient_id", "datetime"],
         )
+
+    @property
+    def patient_demographics(self) -> pd.DataFrame:
+        """One row per patient of **static** demographic fields (cached).
+
+        Columns are canonical static demographic fields (see
+        :data:`src.data.demographics.CANONICAL_DEMOGRAPHICS`) that this dataset
+        provides, indexed by ``patient_id``; each value is the patient's constant
+        (modal) value for that field. Datasets without demographics return an empty
+        frame (``patient_id`` index only). Time-varying fields (CGM device, insulin
+        modality, HbA1c, ...) are intentionally excluded here — they can change
+        mid-study and are resolved per-episode by the time-aware attribute model.
+
+        A dataset exposes demographics either by naming its per-row columns with a
+        canonical field or by declaring :attr:`DEMOGRAPHIC_COLUMN_MAP`. The table is
+        computed once the dataset is loaded and cached in memory; it is **not**
+        cached while ``processed_data`` is absent, so accessing it before
+        ``load_data()`` returns an empty frame and a later access after loading
+        recomputes rather than returning a stale empty result.
+        """
+        if self._patient_demographics_cache is not None:
+            return self._patient_demographics_cache
+        table = self._build_patient_demographics()
+        if isinstance(self.processed_data, dict) and self.processed_data:
+            self._patient_demographics_cache = table
+        return table
+
+    def _canonical_static_demographic_sources(self) -> dict[str, list[str]]:
+        """Canonical **static** field -> ordered candidate raw columns to read from.
+
+        For each canonical static field, mapped raw columns (from
+        :attr:`DEMOGRAPHIC_COLUMN_MAP`) take precedence, then the canonical name
+        itself as a fallback. Resolving per canonical target (rather than a flat
+        raw -> canonical map) means a canonically-named column is still found even
+        when another raw column is mapped onto the same field.
+        """
+        sources: dict[str, list[str]] = {}
+        for raw, canonical in self.DEMOGRAPHIC_COLUMN_MAP.items():
+            field = CANONICAL_DEMOGRAPHICS.get(canonical)
+            if field is not None and field.temporality is Temporality.STATIC:
+                sources.setdefault(canonical, []).append(raw)
+        for name, field in CANONICAL_DEMOGRAPHICS.items():
+            if field.temporality is Temporality.STATIC:
+                candidates = sources.setdefault(name, [])
+                if name not in candidates:
+                    candidates.append(name)
+        return sources
+
+    def _build_patient_demographics(self) -> pd.DataFrame:
+        if not isinstance(self.processed_data, dict) or not self.processed_data:
+            return pd.DataFrame(index=pd.Index([], name="patient_id"))
+        sources = self._canonical_static_demographic_sources()
+        rows: dict[str, dict[str, Any]] = {}
+        for patient_id, patient_df in self.processed_data.items():
+            record: dict[str, Any] = {}
+            if isinstance(patient_df, pd.DataFrame):
+                for canonical, raw_candidates in sources.items():
+                    for raw_col in raw_candidates:
+                        if raw_col not in patient_df.columns:
+                            continue
+                        values = patient_df[raw_col].dropna()
+                        if values.empty:
+                            continue
+                        modes = values.mode()
+                        value = modes.iloc[0] if not modes.empty else values.iloc[0]
+                        record[canonical] = _normalize_demographic_value(
+                            canonical, value
+                        )
+                        break  # first present source wins (map before identity)
+            rows[str(patient_id)] = record
+        pids = pd.Index(list(rows.keys()), name="patient_id")
+        frame = pd.DataFrame(list(rows.values()), index=pids)
+        # Drop fields no patient actually had; stable column order.
+        frame = frame.dropna(axis=1, how="all")
+        return frame.reindex(sorted(frame.columns), axis=1)
 
     def create_validation_table(self) -> pd.DataFrame:
         """Create a validation table for the dataset.
