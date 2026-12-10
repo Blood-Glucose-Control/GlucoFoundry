@@ -8,8 +8,10 @@ from .probabilistic import (
     compute_sharpness,
     compute_sharpness_by_step,
     compute_wql,
+    hypo_probabilities,
 )
 from .regression import compute_regression_metrics
+from .risk import AGGREGATIONS, aggregate_step_risk, episode_risk
 from .shape import (
     DILATE_COLUMNS,
     compute_dilate_metrics,
@@ -25,6 +27,10 @@ __all__ = [
     "compute_coverage_by_step",
     "compute_sharpness_by_step",
     "compute_mace",
+    "hypo_probabilities",
+    "AGGREGATIONS",
+    "aggregate_step_risk",
+    "episode_risk",
     "compute_dilate_metrics",
     "compute_dilate_metrics_batch",
     "DILATE_COLUMNS",

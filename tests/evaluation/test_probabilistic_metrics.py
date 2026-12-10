@@ -14,7 +14,9 @@ from src.evaluation.metrics.probabilistic import (
     compute_sharpness,
     compute_sharpness_by_step,
     compute_wql,
+    hypo_probabilities,
 )
+from src.evaluation.metrics.risk import aggregate_step_risk, episode_risk
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -160,6 +162,68 @@ class TestComputeBrierScore:
         expected_brier = expected_p**2  # (P_hat - 0)^2
         brier = compute_brier_score(q_crossed, actuals, levels)
         assert brier == pytest.approx(expected_brier, rel=1e-9)
+
+
+class TestHypoProbabilities:
+    def test_matches_brier_internal(self):
+        # The Brier score is mean((p_hat - indicator)^2); recomputing it from
+        # hypo_probabilities must reproduce compute_brier_score exactly.
+        rng = np.random.default_rng(0)
+        actuals = rng.uniform(2.0, 12.0, size=12)
+        q_vals = np.sort(
+            rng.uniform(2.0, 12.0, size=(len(QUANTILE_LEVELS), 12)), axis=0
+        )
+        p_hat = hypo_probabilities(q_vals, QUANTILE_LEVELS)
+        indicator = (actuals < 3.9).astype(float)
+        assert p_hat.shape == (12,)
+        assert np.all((p_hat >= 0.1 - 1e-12) & (p_hat <= 0.9 + 1e-12))
+        expected = float(np.mean((p_hat - indicator) ** 2))
+        assert compute_brier_score(q_vals, actuals, QUANTILE_LEVELS) == pytest.approx(
+            expected, rel=1e-12
+        )
+
+    def test_threshold_shifts_probability(self):
+        levels = [0.1, 0.5, 0.9]
+        q = np.array([[3.0], [4.0], [5.0]])  # one step
+        low = hypo_probabilities(q, levels, threshold=3.0)[0]
+        high = hypo_probabilities(q, levels, threshold=5.0)[0]
+        assert low < high  # a higher threshold => more mass below it
+
+
+class TestAggregateStepRisk:
+    def test_max_mean_topk(self):
+        p = np.array([0.1, 0.9, 0.2, 0.4])
+        assert aggregate_step_risk(p, "max") == pytest.approx(0.9)
+        assert aggregate_step_risk(p, "mean") == pytest.approx(0.4)
+        # top-2 mean = mean(0.9, 0.4) = 0.65
+        assert aggregate_step_risk(p, "topk_mean", k=2) == pytest.approx(0.65)
+
+    def test_noisy_or(self):
+        p = np.array([0.5, 0.5])
+        # 1 - (1-0.5)(1-0.5) = 0.75
+        assert aggregate_step_risk(p, "noisy_or") == pytest.approx(0.75)
+
+    def test_topk_clamped_to_horizon(self):
+        p = np.array([0.2, 0.8])
+        # k larger than the horizon -> mean of all steps
+        assert aggregate_step_risk(p, "topk_mean", k=10) == pytest.approx(0.5)
+
+    def test_empty_is_nan(self):
+        assert np.isnan(aggregate_step_risk(np.array([]), "max"))
+
+    def test_invalid_method_and_k(self):
+        with pytest.raises(ValueError, match="unknown aggregation"):
+            aggregate_step_risk(np.array([0.5]), "median")
+        with pytest.raises(ValueError, match="k must be"):
+            aggregate_step_risk(np.array([0.5]), "topk_mean", k=0)
+
+    def test_episode_risk_wraps_primitives(self):
+        levels = [0.1, 0.5, 0.9]
+        q = np.array([[2.0, 3.0], [3.0, 4.0], [4.0, 5.0]])  # 2 steps
+        p_step = hypo_probabilities(q, levels, threshold=3.9)
+        assert episode_risk(q, levels, method="max", threshold=3.9) == pytest.approx(
+            float(np.max(p_step))
+        )
 
 
 # ---------------------------------------------------------------------------
