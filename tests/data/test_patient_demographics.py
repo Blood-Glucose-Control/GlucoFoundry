@@ -1,0 +1,119 @@
+# Copyright (c) 2025 Blood-Glucose-Control
+# SPDX-License-Identifier: Apache-2.0
+
+"""Tests for DatasetBase.patient_demographics (static demographics table)."""
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+from src.data.diabetes_datasets.dataset_base import DatasetBase
+from src.data.diabetes_datasets.lynch_2022.lynch_2022 import Lynch2022DataLoader
+
+
+def _loader(processed_data, demographic_map=None):
+    class _DummyLoader(DatasetBase):
+        DEMOGRAPHIC_COLUMN_MAP = demographic_map or {}
+
+        @property
+        def dataset_name(self):
+            return "dummy"
+
+        @property
+        def description(self):
+            return "dummy"
+
+        def load_raw(self):
+            return None
+
+        def _process_and_cache_data(self):
+            raise AssertionError("should not process in these tests")
+
+    loader = _DummyLoader()
+    loader.processed_data = processed_data
+    return loader
+
+
+def _patient_frame(**const_cols) -> pd.DataFrame:
+    n = 4
+    data = {"bg_mM": [6.1, 6.0, 5.9, 6.2]}
+    for col, val in const_cols.items():
+        data[col] = [val] * n
+    df = pd.DataFrame(data, index=pd.date_range("2024-01-01", periods=n, freq="5min"))
+    df.index.name = "datetime"
+    return df
+
+
+def test_extracts_canonical_static_fields() -> None:
+    pd_in = {
+        "p1": _patient_frame(sex="F", age_at_diagnosis=12.0),
+        "p2": _patient_frame(sex="M", age_at_diagnosis=30.0),
+    }
+    demo = _loader(pd_in).patient_demographics
+    assert list(demo.index) == ["p1", "p2"]
+    assert demo.index.name == "patient_id"
+    assert set(demo.columns) == {"sex", "age_at_diagnosis"}
+    assert demo.loc["p1", "sex"] == "F"
+    assert demo.loc["p2", "age_at_diagnosis"] == 30.0
+
+
+def test_raw_column_mapped_to_canonical() -> None:
+    pd_in = {"p1": _patient_frame(type=1, sex="F")}
+    demo = _loader(
+        pd_in, demographic_map={"type": "diabetes_type"}
+    ).patient_demographics
+    assert "diabetes_type" in demo.columns
+    assert demo.loc["p1", "diabetes_type"] == 1
+    assert "type" not in demo.columns
+
+
+def test_time_varying_fields_excluded() -> None:
+    # device / insulin_modality are time-varying -> not in the static table.
+    pd_in = {"p1": _patient_frame(sex="F", device="iLet CGM")}
+    demo = _loader(pd_in).patient_demographics
+    assert "sex" in demo.columns
+    assert "device" not in demo.columns
+
+
+def test_uses_modal_value_per_patient() -> None:
+    df = _patient_frame(sex="F")
+    df.loc[df.index[0], "sex"] = "M"  # a single stray value
+    demo = _loader({"p1": df}).patient_demographics
+    assert demo.loc["p1", "sex"] == "F"  # mode, not the outlier
+
+
+def test_no_demographics_returns_empty_columns() -> None:
+    demo = _loader(
+        {"p1": _patient_frame(), "p2": _patient_frame()}
+    ).patient_demographics
+    assert demo.empty
+    assert list(demo.columns) == []
+    assert list(demo.index) == ["p1", "p2"]
+
+
+def test_no_processed_data_returns_empty_frame() -> None:
+    demo = _loader(None).patient_demographics
+    assert demo.empty
+    assert demo.index.name == "patient_id"
+
+
+def test_result_is_cached() -> None:
+    loader = _loader({"p1": _patient_frame(sex="F")})
+    first = loader.patient_demographics
+    assert loader.patient_demographics is first  # same object, not recomputed
+
+
+def test_all_nan_field_is_dropped() -> None:
+    df = _patient_frame(sex="F")
+    df["age_at_diagnosis"] = np.nan  # present but entirely missing
+    demo = _loader({"p1": df}).patient_demographics
+    assert "age_at_diagnosis" not in demo.columns
+    assert "sex" in demo.columns
+
+
+def test_lynch_mapping_declares_diabetes_type() -> None:
+    # The lynch loader maps its raw 'type' column onto the canonical field. The
+    # mapping *behaviour* is covered by test_raw_column_mapped_to_canonical; here we
+    # just assert lynch declares it (instantiating the loader would load raw data).
+    assert Lynch2022DataLoader.DEMOGRAPHIC_COLUMN_MAP == {"type": "diabetes_type"}
