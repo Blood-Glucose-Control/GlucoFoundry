@@ -93,6 +93,67 @@ def compute_wql(
     return float(np.mean(pinball))
 
 
+def hypo_probabilities(
+    quantile_forecasts: np.ndarray,
+    quantile_levels: List[float],
+    threshold: float = 3.9,
+) -> np.ndarray:
+    """Per-step ``P(BG_t < threshold)`` for one episode's quantile forecast.
+
+    Treats each timestep's quantile forecast as a discrete CDF and linearly
+    interpolates the exceedance probability at ``threshold``. Quantile values are
+    sorted per-timestep before interpolation, so mild crossings (e.g. from
+    TimesFM) are handled. Interpolation is clamped to ``[levels[0], levels[-1]]``
+    so a finite quantile set never implies ``P=0`` or ``P=1``.
+
+    Args:
+        quantile_forecasts: Shape ``(n_quantiles, forecast_length)``.
+        quantile_levels: Quantile levels in strictly ascending order.
+        threshold: BG threshold for the event (mmol/L). Defaults to 3.9.
+
+    Returns:
+        ``np.ndarray`` of shape ``(forecast_length,)`` with the per-step hypo
+        probability.
+
+    Raises:
+        ValueError: If array shapes are inconsistent or quantile_levels unsorted.
+    """
+    quantile_forecasts = np.asarray(quantile_forecasts, dtype=np.float64)
+    quantile_levels = list(quantile_levels)
+    if quantile_forecasts.ndim != 2:
+        raise ValueError(
+            f"quantile_forecasts must be 2D (n_quantiles, forecast_length), "
+            f"got shape {quantile_forecasts.shape}"
+        )
+    if len(quantile_levels) != quantile_forecasts.shape[0]:
+        raise ValueError(
+            f"len(quantile_levels)={len(quantile_levels)} does not match "
+            f"quantile_forecasts.shape[0]={quantile_forecasts.shape[0]}"
+        )
+    q_arr = np.array(quantile_levels, dtype=np.float64)
+    if not np.all(np.diff(q_arr) > 0):
+        raise ValueError("quantile_levels must be strictly increasing.")
+
+    forecast_length = quantile_forecasts.shape[1]
+    # For each timestep, interpolate P(BG < threshold) from the quantile CDF.
+    # quantile_forecasts[:, t] are the BG values (x-axis of CDF); q_arr are the
+    # corresponding probabilities (y-axis, always increasing). np.interp requires
+    # xp non-decreasing: sort the BG axis while keeping q_arr in increasing order,
+    # which yields a valid CDF even when quantile values cross. Clamp to
+    # [q_arr[0], q_arr[-1]] to avoid extrapolation.
+    p_hat = np.empty(forecast_length, dtype=np.float64)
+    for t in range(forecast_length):
+        x_vals = quantile_forecasts[:, t]
+        p_hat[t] = np.interp(
+            threshold,
+            np.sort(x_vals),
+            q_arr,
+            left=q_arr[0],
+            right=q_arr[-1],
+        )
+    return p_hat
+
+
 def compute_brier_score(
     quantile_forecasts: np.ndarray,
     actuals: np.ndarray,
@@ -147,31 +208,8 @@ def compute_brier_score(
             f"actuals length {actuals.shape[0]} does not match "
             f"forecast_length {quantile_forecasts.shape[1]}"
         )
-    q_arr = np.array(quantile_levels, dtype=np.float64)
-    if not np.all(np.diff(q_arr) > 0):
-        raise ValueError("quantile_levels must be strictly increasing.")
 
-    forecast_length = quantile_forecasts.shape[1]
-
-    # For each timestep, interpolate P(BG < threshold) from the quantile CDF.
-    # quantile_forecasts[:, t] are the BG values (x-axis of CDF);
-    # q_arr are the corresponding probabilities (y-axis, always increasing).
-    # np.interp requires xp to be non-decreasing: sort x_vals (BG axis) while
-    # keeping q_arr in its original increasing order. This yields a valid CDF
-    # even when quantile values cross (e.g. TimesFM); q_arr[sort_idx] would be
-    # wrong because reindexing probabilities by BG-sort order can make the CDF
-    # non-monotone. We clamp to [q_arr[0], q_arr[-1]] to avoid extrapolation.
-    p_hat = np.empty(forecast_length, dtype=np.float64)
-    for t in range(forecast_length):
-        x_vals = quantile_forecasts[:, t]
-        p_hat[t] = np.interp(
-            threshold,
-            np.sort(x_vals),
-            q_arr,
-            left=q_arr[0],  # clamp: threshold below all quantiles → P = q_min
-            right=q_arr[-1],  # clamp: threshold above all quantiles → P = q_max
-        )
-
+    p_hat = hypo_probabilities(quantile_forecasts, quantile_levels, threshold)
     indicator = (actuals < threshold).astype(np.float64)
     return float(np.mean((p_hat - indicator) ** 2))
 
