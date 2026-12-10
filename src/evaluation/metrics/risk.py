@@ -11,8 +11,10 @@ horizon of per-step risks into a single episode-level score is a modelling choic
 - ``mean`` — the average risk over the horizon. Smooths spikes, dilutes a short
   but genuine event.
 - ``noisy_or`` — ``1 - prod(1 - p_t)``, the probability that *at least one* step is
-  an event if steps were independent. A principled "any event" score, though real
-  steps are correlated so it tends to over-count.
+  an event if steps were independent. A principled "any event" score, but beware:
+  over a long horizon it **saturates toward 1** (e.g. 72 steps at p=0.1 gives
+  ~0.9995) and real steps are correlated, so it over-counts and can discriminate
+  poorly on long horizons — part of what the sensitivity analysis is meant to show.
 - ``topk_mean`` — the mean of the ``k`` highest-risk steps. A middle ground: robust
   to a single spike but still focused on the riskiest part of the horizon.
 

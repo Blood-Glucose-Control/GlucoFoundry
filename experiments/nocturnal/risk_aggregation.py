@@ -134,7 +134,16 @@ def load_episode_risk(
             continue
         try:
             summary = json.loads(summary_path.read_text(encoding="utf-8"))
-            npz = np.load(forecasts_path, allow_pickle=False)
+            with np.load(forecasts_path, allow_pickle=False) as npz:
+                # Materialize while the archive is open, then let it close so we
+                # don't leak a file handle per run across a large sweep.
+                names = set(npz.files)
+                qf = (
+                    npz["quantile_forecasts"] if "quantile_forecasts" in names else None
+                )
+                actuals = npz["actuals"] if "actuals" in names else None
+                episode_ids = npz["episode_ids"] if "episode_ids" in names else None
+                levels = npz["quantile_levels"] if "quantile_levels" in names else None
         except (OSError, ValueError) as exc:
             log.warning("skipping %s: could not read artifacts (%s)", run_dir, exc)
             continue
@@ -149,14 +158,17 @@ def load_episode_risk(
                 "skipping %s: results_summary.json lacks model/dataset", run_dir
             )
             continue
-        qf = npz.get("quantile_forecasts")
-        actuals = npz.get("actuals")
-        episode_ids = npz.get("episode_ids")
-        levels = npz.get("quantile_levels")
-        if qf is None or qf.size == 0 or levels is None or levels.size == 0:
+        if (
+            qf is None
+            or qf.size == 0
+            or levels is None
+            or levels.size == 0
+            or actuals is None
+            or episode_ids is None
+        ):
             log.warning(
                 "skipping %s: no probabilistic quantile forecasts (run was "
-                "non-probabilistic)",
+                "non-probabilistic or missing arrays)",
                 run_dir,
             )
             continue
