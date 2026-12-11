@@ -101,25 +101,46 @@ def _datetime_index(patient_df: pd.DataFrame) -> "pd.DatetimeIndex | None":
     return None
 
 
-def _value_intervals(series: pd.Series) -> list[tuple[Any, pd.Timestamp, Any]]:
-    """Collapse a time-indexed series into ``(value, valid_from, valid_to)`` runs.
+def _value_intervals(
+    values: np.ndarray, times: pd.DatetimeIndex
+) -> list[tuple[Any, pd.Timestamp, Any]]:
+    """Collapse a value array over ``times`` into ``(value, valid_from, valid_to)`` runs.
 
     Consecutive equal values form one interval; ``valid_from`` is the first
     timestamp of the run and ``valid_to`` is the first timestamp of the next run
-    (exclusive), or ``NaT`` for the final (open-ended) run. ``NaN`` values are
-    dropped first, so a sparsely-measured field (e.g. HbA1c) yields one interval
-    per recorded value that holds until the next measurement.
+    (exclusive), or ``NaT`` for the final (open-ended) run. Missing values and
+    missing timestamps are dropped first, so a sparsely-measured field (e.g.
+    HbA1c) yields one interval per recorded value that holds until the next
+    measurement. Operates on NumPy arrays to keep per-patient overhead low.
     """
-    clean = series.dropna()
-    clean = clean.loc[pd.notna(clean.index)]
-    if clean.empty:
+    keep = ~(pd.isna(values) | times.isna())
+    if not keep.any():
         return []
-    clean = clean.sort_index()
-    run_starts = np.flatnonzero(clean.ne(clean.shift()).to_numpy())
-    values = clean.to_numpy()[run_starts]
-    starts = list(pd.DatetimeIndex(clean.index[run_starts]))
+    if not keep.all():
+        values = values[keep]
+        times = pd.DatetimeIndex(times[keep])
+    if not times.is_monotonic_increasing:
+        order = times.argsort(kind="stable")
+        values = values[order]
+        times = pd.DatetimeIndex(times[order])
+    change = np.empty(len(values), dtype=bool)
+    change[0] = True
+    change[1:] = values[1:] != values[:-1]
+    run_starts = np.flatnonzero(change)
+    starts = list(times[run_starts])
     ends: list[Any] = [*starts[1:], pd.NaT]
-    return list(zip(values.tolist(), starts, ends))
+    return list(zip(values[run_starts].tolist(), starts, ends))
+
+
+def _modal_value(values: np.ndarray) -> Any:
+    """Most frequent non-missing value (smallest on ties), or ``None`` if none."""
+    present = values[~pd.isna(values)]
+    if len(present) == 0:
+        return None
+    first = present[0]
+    if bool(np.all(present == first)):
+        return first  # fast path: constant per patient (the common case)
+    return pd.Series(present).mode().iloc[0]
 
 
 class DatasetBase(ABC):
@@ -466,11 +487,9 @@ class DatasetBase(ABC):
                     for raw_col in raw_candidates:
                         if raw_col not in patient_df.columns:
                             continue
-                        values = patient_df[raw_col].dropna()
-                        if values.empty:
+                        value = _modal_value(patient_df[raw_col].to_numpy())
+                        if value is None:
                             continue
-                        modes = values.mode()
-                        value = modes.iloc[0] if not modes.empty else values.iloc[0]
                         record[canonical] = _normalize_demographic_value(
                             canonical, value
                         )
@@ -521,8 +540,7 @@ class DatasetBase(ABC):
                 for raw_col in raw_candidates:
                     if raw_col not in patient_df.columns:
                         continue
-                    series = pd.Series(patient_df[raw_col].to_numpy(), index=index)
-                    intervals = _value_intervals(series)
+                    intervals = _value_intervals(patient_df[raw_col].to_numpy(), index)
                     if not intervals:
                         continue  # no usable values: try the next candidate
                     for value, valid_from, valid_to in intervals:
