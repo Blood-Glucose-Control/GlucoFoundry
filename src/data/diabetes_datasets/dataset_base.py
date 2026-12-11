@@ -47,6 +47,7 @@ import logging
 from abc import ABC, abstractmethod
 from typing import Any, TypeGuard
 
+import numpy as np
 import pandas as pd
 
 from ..cache_manager import CacheManager
@@ -80,6 +81,47 @@ def _normalize_demographic_value(canonical: str, value: Any) -> Any:
     return str(value)
 
 
+#: Column schema of the time-varying attribute interval table.
+ATTRIBUTE_INTERVAL_COLUMNS = ["patient_id", "field", "value", "valid_from", "valid_to"]
+
+
+def _empty_attributes_table() -> pd.DataFrame:
+    frame = pd.DataFrame({column: [] for column in ATTRIBUTE_INTERVAL_COLUMNS})
+    frame["valid_from"] = pd.to_datetime(frame["valid_from"])
+    frame["valid_to"] = pd.to_datetime(frame["valid_to"])
+    return frame
+
+
+def _datetime_index(patient_df: pd.DataFrame) -> "pd.DatetimeIndex | None":
+    """The patient frame's DatetimeIndex (or one derived from a ``datetime`` column)."""
+    if isinstance(patient_df.index, pd.DatetimeIndex):
+        return patient_df.index
+    if "datetime" in patient_df.columns:
+        return pd.DatetimeIndex(pd.to_datetime(patient_df["datetime"], errors="coerce"))
+    return None
+
+
+def _value_intervals(series: pd.Series) -> list[tuple[Any, pd.Timestamp, Any]]:
+    """Collapse a time-indexed series into ``(value, valid_from, valid_to)`` runs.
+
+    Consecutive equal values form one interval; ``valid_from`` is the first
+    timestamp of the run and ``valid_to`` is the first timestamp of the next run
+    (exclusive), or ``NaT`` for the final (open-ended) run. ``NaN`` values are
+    dropped first, so a sparsely-measured field (e.g. HbA1c) yields one interval
+    per recorded value that holds until the next measurement.
+    """
+    clean = series.dropna()
+    clean = clean.loc[pd.notna(clean.index)]
+    if clean.empty:
+        return []
+    clean = clean.sort_index()
+    run_starts = np.flatnonzero(clean.ne(clean.shift()).to_numpy())
+    values = clean.to_numpy()[run_starts]
+    starts = list(pd.DatetimeIndex(clean.index[run_starts]))
+    ends: list[Any] = [*starts[1:], pd.NaT]
+    return list(zip(values.tolist(), starts, ends))
+
+
 class DatasetBase(ABC):
     """Base class for dataset loading and processing.
 
@@ -101,6 +143,7 @@ class DatasetBase(ABC):
         self.processed_data: ProcessedPatientDataFrames | None = None
         self.raw_data: Any = None
         self._patient_demographics_cache: pd.DataFrame | None = None
+        self._patient_attributes_cache: pd.DataFrame | None = None
 
     #: Per-dataset mapping of a raw per-row column name -> canonical demographic
     #: field name (see :data:`src.data.demographics.CANONICAL_DEMOGRAPHICS`).
@@ -191,6 +234,7 @@ class DatasetBase(ABC):
                 "max": None,
                 "count": 0,
             },
+            "demographics_coverage": {},
         }
 
         if not self.processed_data:
@@ -267,7 +311,32 @@ class DatasetBase(ABC):
         if data_metrics:
             info["metrics"] = data_metrics
 
+        info["demographics_coverage"] = self._demographics_coverage()
+
         return info
+
+    def _demographics_coverage(self) -> dict[str, dict[str, object]]:
+        """Per canonical field present: temporality, patient count and fraction."""
+        num_patients = self.num_patients
+        coverage: dict[str, dict[str, object]] = {}
+        static = self.patient_demographics
+        for field_name in static.columns:
+            n = int(static[field_name].notna().sum())
+            coverage[str(field_name)] = {
+                "temporality": Temporality.STATIC.value,
+                "n_patients": n,
+                "fraction": n / num_patients if num_patients else 0.0,
+            }
+        attributes = self.patient_attributes
+        if not attributes.empty:
+            counts = attributes.groupby("field")["patient_id"].nunique()
+            for field_name, n in counts.items():
+                coverage[str(field_name)] = {
+                    "temporality": Temporality.TIME_VARYING.value,
+                    "n_patients": int(n),
+                    "fraction": int(n) / num_patients if num_patients else 0.0,
+                }
+        return dict(sorted(coverage.items()))
 
     # ==================== Public Abstract Methods ====================
     @abstractmethod
@@ -362,22 +431,24 @@ class DatasetBase(ABC):
             self._patient_demographics_cache = table
         return table
 
-    def _canonical_static_demographic_sources(self) -> dict[str, list[str]]:
-        """Canonical **static** field -> ordered candidate raw columns to read from.
+    def _canonical_demographic_sources(
+        self, temporality: Temporality
+    ) -> dict[str, list[str]]:
+        """Canonical field (of ``temporality``) -> ordered candidate raw columns.
 
-        For each canonical static field, mapped raw columns (from
-        :attr:`DEMOGRAPHIC_COLUMN_MAP`) take precedence, then the canonical name
-        itself as a fallback. Resolving per canonical target (rather than a flat
-        raw -> canonical map) means a canonically-named column is still found even
-        when another raw column is mapped onto the same field.
+        For each canonical field of the requested temporality, mapped raw columns
+        (from :attr:`DEMOGRAPHIC_COLUMN_MAP`) take precedence, then the canonical
+        name itself as a fallback. Resolving per canonical target (rather than a
+        flat raw -> canonical map) means a canonically-named column is still found
+        even when another raw column is mapped onto the same field.
         """
         sources: dict[str, list[str]] = {}
         for raw, canonical in self.DEMOGRAPHIC_COLUMN_MAP.items():
             field = CANONICAL_DEMOGRAPHICS.get(canonical)
-            if field is not None and field.temporality is Temporality.STATIC:
+            if field is not None and field.temporality is temporality:
                 sources.setdefault(canonical, []).append(raw)
         for name, field in CANONICAL_DEMOGRAPHICS.items():
-            if field.temporality is Temporality.STATIC:
+            if field.temporality is temporality:
                 candidates = sources.setdefault(name, [])
                 if name not in candidates:
                     candidates.append(name)
@@ -386,7 +457,7 @@ class DatasetBase(ABC):
     def _build_patient_demographics(self) -> pd.DataFrame:
         if not isinstance(self.processed_data, dict) or not self.processed_data:
             return pd.DataFrame(index=pd.Index([], name="patient_id"))
-        sources = self._canonical_static_demographic_sources()
+        sources = self._canonical_demographic_sources(Temporality.STATIC)
         rows: dict[str, dict[str, Any]] = {}
         for patient_id, patient_df in self.processed_data.items():
             record: dict[str, Any] = {}
@@ -410,6 +481,64 @@ class DatasetBase(ABC):
         # Drop fields no patient actually had; stable column order.
         frame = frame.dropna(axis=1, how="all")
         return frame.reindex(sorted(frame.columns), axis=1)
+
+    @property
+    def patient_attributes(self) -> pd.DataFrame:
+        """Long interval table of **time-varying** demographic attributes (cached).
+
+        One row per ``(patient_id, field, value)`` validity interval, with columns
+        ``patient_id``, ``field`` (canonical name), ``value``, ``valid_from`` and
+        ``valid_to`` (``valid_from`` inclusive, ``valid_to`` exclusive; ``NaT``
+        means "until the end of record"). Intervals are derived from per-row
+        time-varying columns (CGM ``device``, ``insulin_modality``, ``hba1c_pct``,
+        ...) by detecting value change-points over each patient's DatetimeIndex, so
+        a mid-study device/pump switch becomes two intervals.
+
+        Datasets without time-varying columns return an empty (correctly-typed)
+        frame. Resolve the value in effect at an episode's timestamp with
+        :func:`src.data.demographic_resolution.resolve_episode_demographics`.
+        Like :attr:`patient_demographics`, it is cached once data is loaded.
+        """
+        if self._patient_attributes_cache is not None:
+            return self._patient_attributes_cache
+        table = self._build_patient_attributes()
+        if isinstance(self.processed_data, dict) and self.processed_data:
+            self._patient_attributes_cache = table
+        return table
+
+    def _build_patient_attributes(self) -> pd.DataFrame:
+        if not isinstance(self.processed_data, dict) or not self.processed_data:
+            return _empty_attributes_table()
+        sources = self._canonical_demographic_sources(Temporality.TIME_VARYING)
+        records: list[dict[str, Any]] = []
+        for patient_id, patient_df in self.processed_data.items():
+            if not isinstance(patient_df, pd.DataFrame):
+                continue
+            index = _datetime_index(patient_df)
+            if index is None:
+                continue
+            for canonical, raw_candidates in sources.items():
+                for raw_col in raw_candidates:
+                    if raw_col not in patient_df.columns:
+                        continue
+                    series = pd.Series(patient_df[raw_col].to_numpy(), index=index)
+                    for value, valid_from, valid_to in _value_intervals(series):
+                        records.append(
+                            {
+                                "patient_id": str(patient_id),
+                                "field": canonical,
+                                "value": _normalize_demographic_value(canonical, value),
+                                "valid_from": valid_from,
+                                "valid_to": valid_to,
+                            }
+                        )
+                    break  # first present source wins (map before identity)
+        if not records:
+            return _empty_attributes_table()
+        frame = pd.DataFrame.from_records(records)
+        return frame.sort_values(["patient_id", "field", "valid_from"]).reset_index(
+            drop=True
+        )
 
     def create_validation_table(self) -> pd.DataFrame:
         """Create a validation table for the dataset.

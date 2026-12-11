@@ -35,6 +35,8 @@ class DatasetRegistry:
         self._loaded_configs: Dict[str, HoldoutConfig] = {}
         self._split_metadata: Dict[str, Dict] = {}  # dataset_name -> split metadata
         self._dataset_runtime_info: Dict[str, Dict[str, object]] = {}
+        # dataset_name -> (static per-patient table, time-varying interval table)
+        self._demographics: Dict[str, Tuple[pd.DataFrame, pd.DataFrame]] = {}
 
     def get_split_metadata(self, dataset_name: Optional[str] = None) -> Dict:
         """Get split metadata (skipped/adjusted patients, NaN fills).
@@ -93,12 +95,30 @@ class DatasetRegistry:
         """
         loader = get_loader(dataset_name, use_cached=True)  # type: ignore[arg-type]
         self._dataset_runtime_info[dataset_name] = loader.dataset_info
+        self._demographics[dataset_name] = (
+            loader.patient_demographics,
+            loader.patient_attributes,
+        )
         full_data = loader.processed_data
 
         if full_data is None:
             raise ValueError(f"No processed data available for dataset {dataset_name}")
 
         return full_data
+
+    def get_patient_demographics(
+        self, dataset_name: str
+    ) -> Tuple[pd.DataFrame, pd.DataFrame]:
+        """Static and time-varying demographics for a dataset (all patients).
+
+        Returns the loader's :attr:`~DatasetBase.patient_demographics` (one row per
+        patient) and :attr:`~DatasetBase.patient_attributes` (interval table),
+        retained from the last :meth:`load_dataset` call so callers do not need
+        to reload the dataset. Loads the dataset if it has not been loaded yet.
+        """
+        if dataset_name not in self._demographics:
+            self.load_dataset(dataset_name)
+        return self._demographics[dataset_name]
 
     def get_dataset_runtime_info(self, dataset_name: str) -> Dict[str, object]:
         """Get runtime summary info from the dataset loader.

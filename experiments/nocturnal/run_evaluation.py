@@ -54,7 +54,10 @@ from experiments.nocturnal.eval import (
     evaluate_nocturnal_forecasting,
     plot_best_worst_episodes,
 )
-from experiments.nocturnal.storage import write_nocturnal_results
+from experiments.nocturnal.storage import (
+    write_episode_demographics,
+    write_nocturnal_results,
+)
 from src.data.utils import get_patient_column
 from src.data.versioning.dataset_registry import DatasetRegistry
 from src.experiments.registry import get_experiment_paths
@@ -541,6 +544,17 @@ def main() -> int:
         written_results = write_nocturnal_results(results, output_path, tier_metadata)
         for tier_name, tier_path in written_results.items():
             logger.info(f"  {tier_name}: {tier_path}")
+
+        # Best-effort sidecar: a demographics failure must not fail the run.
+        try:
+            static_demo, demo_intervals = registry.get_patient_demographics(
+                args.dataset
+            )
+            write_episode_demographics(
+                results["per_episode"], static_demo, demo_intervals, output_path
+            )
+        except Exception:
+            logger.warning("Skipping demographics.parquet", exc_info=True)
 
         # Generate best/worst episode plots
         logger.info("\n--- Generating Plots ---")
