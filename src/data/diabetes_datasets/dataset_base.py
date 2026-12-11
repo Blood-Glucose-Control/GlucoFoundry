@@ -522,7 +522,10 @@ class DatasetBase(ABC):
                     if raw_col not in patient_df.columns:
                         continue
                     series = pd.Series(patient_df[raw_col].to_numpy(), index=index)
-                    for value, valid_from, valid_to in _value_intervals(series):
+                    intervals = _value_intervals(series)
+                    if not intervals:
+                        continue  # no usable values: try the next candidate
+                    for value, valid_from, valid_to in intervals:
                         records.append(
                             {
                                 "patient_id": str(patient_id),
@@ -532,10 +535,15 @@ class DatasetBase(ABC):
                                 "valid_to": valid_to,
                             }
                         )
-                    break  # first present source wins (map before identity)
+                    break  # first source with values wins (map before identity)
         if not records:
             return _empty_attributes_table()
         frame = pd.DataFrame.from_records(records)
+        # An all-NaT valid_to would otherwise infer a tz-naive dtype.
+        if bool(frame["valid_to"].isna().to_numpy().all()):
+            frame["valid_to"] = pd.Series(
+                pd.NaT, index=frame.index, dtype=frame["valid_from"].dtype
+            )
         return frame.sort_values(["patient_id", "field", "valid_from"]).reset_index(
             drop=True
         )

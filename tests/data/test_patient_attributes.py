@@ -177,3 +177,40 @@ def test_dataset_info_reports_demographics_coverage() -> None:
         "device": {"temporality": "time_varying", "n_patients": 1, "fraction": 0.5},
         "sex": {"temporality": "static", "n_patients": 2, "fraction": 1.0},
     }
+
+
+def test_resolve_preserves_colliding_caller_columns() -> None:
+    idx = pd.date_range("2024-01-01", periods=6, freq="D")
+    df = _frame(idx, bg_mM=[6.0] * 6, device=["A", "A", "A", "B", "B", "B"])
+    loader = _loader({"p1": df})
+    episodes = pd.DataFrame(
+        {"patient_id": ["p1", "p1"], "_ts": [idx[1], idx[4]], "_row": [7, 8]}
+    )
+    out = resolve_episode_demographics(
+        loader.patient_demographics,
+        loader.patient_attributes,
+        episodes,
+        timestamp_col="_ts",
+    )
+    assert list(out["_ts"]) == [idx[1], idx[4]]
+    assert list(out["_row"]) == [7, 8]
+    assert list(out["device"]) == ["A", "B"]
+
+
+def test_all_null_mapped_source_falls_back_to_canonical() -> None:
+    idx = pd.date_range("2024-01-01", periods=3, freq="D")
+    df = _frame(idx, bg_mM=[6.0] * 3, Sensor=[np.nan] * 3, device=["A"] * 3)
+    attrs = _loader({"p1": df}, {"Sensor": "device"}).patient_attributes
+    assert list(attrs.loc[attrs["field"] == "device", "value"]) == ["A"]
+
+
+def test_tz_aware_constant_attributes_resolve() -> None:
+    idx = pd.date_range("2024-01-01", periods=3, freq="D", tz="UTC")
+    attrs = _loader(
+        {"p1": _frame(idx, bg_mM=[6.0] * 3, device=["A"] * 3)}
+    ).patient_attributes
+    assert attrs["valid_to"].dtype == attrs["valid_from"].dtype
+    assert resolve_attribute_at(attrs, "p1", "device", idx[1]) == "A"
+    episodes = pd.DataFrame({"patient_id": ["p1"], "anchor": [idx[1].isoformat()]})
+    out = resolve_episode_demographics(pd.DataFrame(), attrs, episodes)
+    assert out.loc[0, "device"] == "A"

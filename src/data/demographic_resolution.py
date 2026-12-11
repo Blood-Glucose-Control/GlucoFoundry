@@ -71,8 +71,14 @@ def resolve_episode_demographics(
         the static demographic columns joined by patient id.
     """
     out = episodes.reset_index(drop=True).copy()
-    out["_row"] = range(len(out))
-    out["_ts"] = pd.to_datetime(out[timestamp_col])
+    # Working keys live in their own frame so caller columns are never touched.
+    keys = pd.DataFrame(
+        {
+            "row": range(len(out)),
+            "patient_id": out[patient_col],
+            "ts": pd.to_datetime(out[timestamp_col]),
+        }
+    ).sort_values("ts")
 
     if not intervals.empty:
         for field in sorted(intervals["field"].unique().tolist()):
@@ -81,26 +87,22 @@ def resolve_episode_demographics(
                     intervals["field"] == field,
                     ["patient_id", "valid_from", "valid_to", "value"],
                 ]
-                .rename(columns={"patient_id": patient_col})
                 .sort_values("valid_from")
                 .reset_index(drop=True)
             )
-            left = out.loc[:, ["_row", patient_col, "_ts"]].sort_values("_ts")
             merged = pd.merge_asof(
-                left,
+                keys,
                 fsub,
-                left_on="_ts",
+                left_on="ts",
                 right_on="valid_from",
-                by=patient_col,
+                by="patient_id",
                 direction="backward",
             )
             # Drop matches that fall outside the interval's (exclusive) end.
-            expired = merged["valid_to"].notna() & (merged["_ts"] >= merged["valid_to"])
+            expired = merged["valid_to"].notna() & (merged["ts"] >= merged["valid_to"])
             merged.loc[expired, "value"] = None
-            resolved = merged.set_index("_row")["value"].rename(field)
-            out = out.join(resolved, on="_row")
+            out[field] = merged.set_index("row")["value"].reindex(out.index)
 
-    out = out.drop(columns=["_row", "_ts"])
     if not static.empty:
         static_reset = static.reset_index()
         if patient_col not in static_reset.columns and static.index.name:
