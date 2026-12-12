@@ -19,6 +19,27 @@ from typing import Any
 import pandas as pd
 
 
+def _comparable_timestamps(values: Any) -> pd.Series:
+    """Parse to datetimes on a common basis: tz-aware -> UTC, nanosecond unit.
+
+    ISO strings from a named timezone parse as fixed offsets (mixed across a DST
+    change), so aware values are converted to UTC to make anchors and interval
+    bounds directly comparable for ``merge_asof``.
+    """
+    try:
+        parsed = pd.to_datetime(values)
+    except ValueError:  # mixed UTC offsets (e.g. anchors spanning a DST change)
+        parsed = pd.to_datetime(values, utc=True)
+    ts = pd.Series(parsed, index=values.index)
+    if _is_tz_aware(ts):
+        ts = ts.dt.tz_convert("UTC")
+    return ts.dt.as_unit("ns")
+
+
+def _is_tz_aware(ts: pd.Series) -> bool:
+    return isinstance(ts.dtype, pd.DatetimeTZDtype)
+
+
 def resolve_attribute_at(
     intervals: pd.DataFrame,
     patient_id: str,
@@ -69,22 +90,57 @@ def resolve_episode_demographics(
         ``episodes`` (columns unchanged) with one resolved column per time-varying
         field (value in effect at the anchor, ``None`` outside any interval) plus
         the static demographic columns joined by patient id.
+
+    Raises:
+        ValueError: If ``episodes`` already has a column named like a demographic
+            field (it would otherwise be overwritten or suffixed), or if anchors
+            and interval bounds mix timezone-aware and timezone-naive values.
     """
+    fields = sorted(intervals["field"].unique().tolist()) if not intervals.empty else []
+    static_fields = [] if static.empty else [str(c) for c in static.columns]
+    overlap = sorted(
+        (set(fields) | set(static_fields)) & (set(episodes.columns) - {patient_col})
+    )
+    if overlap:
+        raise ValueError(
+            f"episodes already has demographic column(s) {overlap}; "
+            "rename or drop them before resolving"
+        )
+
     out = episodes.reset_index(drop=True).copy()
+    anchor_ts = _comparable_timestamps(out[timestamp_col])
     # Working keys live in their own frame so caller columns are never touched.
     keys = pd.DataFrame(
         {
             "row": range(len(out)),
             "patient_id": out[patient_col],
-            "ts": pd.to_datetime(out[timestamp_col]),
+            "ts": anchor_ts,
         }
     ).sort_values("ts")
 
-    if not intervals.empty:
-        for field in sorted(intervals["field"].unique().tolist()):
+    if fields:
+        valid_from = _comparable_timestamps(intervals["valid_from"])
+        valid_to = _comparable_timestamps(intervals["valid_to"])
+        if bool(valid_to.isna().to_numpy().all()):
+            valid_to = pd.Series(pd.NaT, index=valid_to.index, dtype=valid_from.dtype)
+        if _is_tz_aware(anchor_ts) != _is_tz_aware(valid_from):
+            raise ValueError(
+                "episode anchors and demographic intervals mix timezone-aware and "
+                "timezone-naive timestamps"
+            )
+        bounds = pd.DataFrame(
+            {
+                "patient_id": intervals["patient_id"],
+                "field": intervals["field"],
+                "value": intervals["value"],
+                "valid_from": valid_from,
+                "valid_to": valid_to,
+            }
+        )
+        for field in fields:
             fsub = (
-                intervals.loc[
-                    intervals["field"] == field,
+                bounds.loc[
+                    bounds["field"] == field,
                     ["patient_id", "valid_from", "valid_to", "value"],
                 ]
                 .sort_values("valid_from")

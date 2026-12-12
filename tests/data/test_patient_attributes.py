@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from src.data.demographic_resolution import (
     resolve_attribute_at,
@@ -214,3 +215,41 @@ def test_tz_aware_constant_attributes_resolve() -> None:
     episodes = pd.DataFrame({"patient_id": ["p1"], "anchor": [idx[1].isoformat()]})
     out = resolve_episode_demographics(pd.DataFrame(), attrs, episodes)
     assert out.loc[0, "device"] == "A"
+
+
+def test_resolve_named_tz_anchors_across_dst() -> None:
+    # Daily data spanning the 2024-03-10 DST change; ISO anchors carry -05:00/-04:00.
+    idx = pd.date_range("2024-03-07", periods=6, freq="D", tz="America/Toronto")
+    df = _frame(idx, bg_mM=[6.0] * 6, device=["A", "A", "A", "B", "B", "B"])
+    loader = _loader({"p1": df})
+    anchors = [idx[1].isoformat(), idx[4].isoformat()]
+    episodes = pd.DataFrame({"patient_id": ["p1", "p1"], "anchor": anchors})
+    out = resolve_episode_demographics(
+        loader.patient_demographics, loader.patient_attributes, episodes
+    )
+    assert list(out["device"]) == ["A", "B"]
+    assert list(out["anchor"]) == anchors
+
+
+def test_resolve_rejects_overlapping_episode_columns() -> None:
+    idx = pd.date_range("2024-01-01", periods=3, freq="D")
+    loader = _loader(
+        {"p1": _frame(idx, bg_mM=[6.0] * 3, device=["A"] * 3, sex=["F"] * 3)}
+    )
+    episodes = pd.DataFrame(
+        {"patient_id": ["p1"], "anchor": [idx[0]], "device": ["X"], "sex": ["M"]}
+    )
+    with pytest.raises(ValueError, match=r"\['device', 'sex'\]"):
+        resolve_episode_demographics(
+            loader.patient_demographics, loader.patient_attributes, episodes
+        )
+
+
+def test_resolve_rejects_mixed_tz_awareness() -> None:
+    idx = pd.date_range("2024-01-01", periods=3, freq="D", tz="UTC")
+    attrs = _loader(
+        {"p1": _frame(idx, bg_mM=[6.0] * 3, device=["A"] * 3)}
+    ).patient_attributes
+    episodes = pd.DataFrame({"patient_id": ["p1"], "anchor": ["2024-01-02T00:00:00"]})
+    with pytest.raises(ValueError, match="timezone-aware and timezone-naive"):
+        resolve_episode_demographics(pd.DataFrame(), attrs, episodes)
