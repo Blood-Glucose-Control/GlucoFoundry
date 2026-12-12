@@ -17,6 +17,13 @@ Splits the monolithic nocturnal_results.json into three purpose-built tiers:
       reliability diagrams, and re-calibration without re-running the model.
       ~6 MB per run.
 
+  Sidecar — ``demographics.parquet``: One row per episode (keyed by
+      ``patient_id`` + ``anchor``, joinable 1:1 with ``episodes.parquet``) with
+      the patient's demographic snapshot: static fields plus time-varying fields
+      resolved as of the episode anchor. Written by
+      :func:`write_episode_demographics` only when the dataset provides
+      demographics.
+
 Usage::
 
     from experiments.nocturnal.storage import write_nocturnal_results
@@ -36,6 +43,7 @@ from typing import Any, Dict, List
 import numpy as np
 import pandas as pd
 
+from src.data.demographic_resolution import resolve_episode_demographics
 from src.evaluation.metrics.shape import DILATE_COLUMNS
 
 logger = logging.getLogger(__name__)
@@ -69,6 +77,47 @@ def write_nocturnal_results(
     written["tier3"] = _write_tier3(results, output_path)
 
     return written
+
+
+def write_episode_demographics(
+    per_episode: List[Dict[str, Any]],
+    static: pd.DataFrame,
+    intervals: pd.DataFrame,
+    output_path: Path,
+) -> Path | None:
+    """Write ``demographics.parquet`` - per-episode demographic snapshot.
+
+    Args:
+        per_episode: ``results["per_episode"]`` (needs ``patient_id``/``anchor``).
+        static: Static per-patient demographics (``patient_id``-indexed).
+        intervals: Time-varying attribute interval table.
+        output_path: Run directory (must already exist).
+
+    Returns:
+        The written path, or ``None`` when there are no episodes or the dataset
+        provides no demographic fields (no file is written).
+    """
+    if not per_episode or (static.empty and intervals.empty):
+        return None
+    episodes = pd.DataFrame(
+        {
+            "patient_id": [str(ep["patient_id"]) for ep in per_episode],
+            "anchor": [ep["anchor"] for ep in per_episode],
+        }
+    )
+    snapshot = resolve_episode_demographics(static, intervals, episodes)
+    if len(snapshot.columns) <= len(episodes.columns):
+        return None
+
+    path = output_path / "demographics.parquet"
+    snapshot.to_parquet(path, index=False, engine="pyarrow")
+    logger.info(
+        "Demographics: %s  (%d rows, fields: %s)",
+        path,
+        len(snapshot),
+        ", ".join(c for c in snapshot.columns if c not in episodes.columns),
+    )
+    return path
 
 
 def _write_tier1(
