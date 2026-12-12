@@ -91,6 +91,36 @@ These columns are available but not typically used in statistical models:
 
 #### Aleppo Dataset
 
+### Patient Demographics
+
+Demographic fields use a shared, canonical vocabulary defined in
+`src/data/demographics.py` (for example `age_years`, `sex`, `diabetes_type`,
+`device`, `insulin_modality`, `hba1c_pct`). Each field declares a `kind`
+(categorical or continuous) and a `temporality`:
+
+- **Static** fields (one value per patient) are summarized by
+  `DatasetBase.patient_demographics`: a `patient_id`-indexed table with one
+  column per field the dataset provides.
+- **Time-varying** fields (for example a mid-study pump or CGM switch, or
+  repeated HbA1c measurements) are summarized by `DatasetBase.patient_attributes`:
+  a long table with columns `patient_id`, `field`, `value`, `valid_from`
+  (inclusive) and `valid_to` (exclusive; `NaT` means until the end of record).
+
+Both tables are derived from per-row columns after `load_data()` and cached on
+the loader. A loader exposes demographics by naming per-row columns with the
+canonical field names, or by setting `DEMOGRAPHIC_COLUMN_MAP` to map raw column
+names onto canonical ones. Datasets without demographics return empty tables.
+`dataset_info["demographics_coverage"]` reports, per field present, its
+temporality and how many patients have a value.
+
+To get each episode's demographics, use
+`src.data.demographic_resolution.resolve_episode_demographics`. It joins static
+fields by patient and resolves each time-varying field as of the episode's
+anchor timestamp. Nocturnal evaluation runs write this per-episode snapshot to
+`demographics.parquet` next to `episodes.parquet`. Join the two files on
+`patient_id` and `anchor`. The file is only written when the dataset provides
+demographic fields.
+
 ## Dataset Standardization Process
 
 To add a new dataset to the pipeline, follow these steps:
