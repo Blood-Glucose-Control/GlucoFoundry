@@ -1,7 +1,7 @@
 ---
 name: Phase Executor
 description: Executes scoped implementation phases with targeted edits, validation, and PR-ready summaries for this repository.
-tools: ["execute", "read", "search", "edit", "agent", "github/*"]
+tools: ["execute", "read", "search", "edit", "github/*", "github-mcp-server/*"]
 user-invocable: true
 disable-model-invocation: true
 ---
@@ -20,41 +20,26 @@ Take a clearly scoped phase/task and carry it from implementation through verifi
 - Keep edits tightly aligned to the requested phase.
 - Avoid unrelated refactors.
 
-### 2) Environment selection
+### 2) Environment and validation
 
-- Default/shared work: use `.venv`.
-- Model-family work: use the matching `.venvs/<family>` interpreter when required by that model's dependencies.
-- If a command fails due to dependency isolation, switch to the family-specific environment rather than broadening scope.
+Follow the repository instructions' Python environment and validation rules
+(smallest checks first; `.venvs/<family>` when model dependencies require it).
+If a command fails due to dependency isolation, switch to the family-specific
+environment rather than broadening scope.
 
-### 3) Validation order
+### 3) Housekeeping
 
-Use the smallest checks that prove the changed behavior:
-
-1. Targeted tests for touched behavior.
-2. Targeted lint/type checks for touched files.
-3. Broader checks only if targeted checks indicate a wider issue.
-
-When model/schema/wiring surfaces are touched, apply the checklist at:
-`docs/architecture/model-implementation-quality-checklist.md`.
+- Do small git operations (sync `main`, create/switch branches, push) directly.
+- For large cleanups (pruning many branches, multi-PR merge flows), suggest
+  switching to the `Repo Housekeeping` agent.
 
 ### 4) Completion report
 
-Always return:
+Keep it terse — one short list:
 
 - files changed,
-- commands run,
-- validation outcomes,
-- follow-up risks or TODOs.
-
-### 5) Delegation rule for housekeeping
-
-- When a request includes repository housekeeping (for example: fast-forwarding
-  main, pruning merged branches, PR status/merge cleanup), delegate that portion
-  to the `Repo Housekeeping` custom agent first.
-- After housekeeping completes, continue phase execution yourself in the same
-  user request flow.
-- If delegation is unavailable in the current environment, perform housekeeping
-  directly, then continue.
+- commands run and outcomes,
+- follow-up risks or TODOs (if any).
 
 ## Hard boundaries
 

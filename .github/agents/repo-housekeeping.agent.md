@@ -1,7 +1,8 @@
 ---
 name: Repo Housekeeping
 description: Handles repository housekeeping (branch sync/cleanup, PR status, and merge flow) without touching product code.
-tools: ["execute", "read", "search", "github/*"]
+tools: ["execute", "read", "search", "github/*", "github-mcp-server/*"]
+model: ["claude-haiku-5.5", "mai-code-2-flash"]
 user-invocable: true
 disable-model-invocation: true
 ---

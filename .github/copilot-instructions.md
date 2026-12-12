@@ -2,83 +2,63 @@
 
 These instructions apply to Copilot work in this repository.
 
-## Project workflow expectations
-
-- Keep changes phase-scoped and avoid unrelated refactors.
-- Prefer targeted commands and tests over full-repo sweeps.
-- Provide concise progress updates for major transitions.
-- Preserve external behavior contracts by default; within approved cleanup scope, remove legacy internal behavior and compatibility shims. If a contract change is intended, state it explicitly and update tests/docs accordingly.
-- When working with a developer always confirm the branch state and sync with `origin/main` before starting new work. If asked for housekeeping, complete git cleanup before implementation.
-- At the end of each task, always follow up with the developer by prompting them with questions on how to proceed with a few options. This prevents unnecessary premium request usage for very minor clarification questions. The question should be short, keep the summary of what you did in the chat output, not the question.
-
-## Branch and PR hygiene
+## Workflow
 
 - Before substantial new work, confirm branch state and sync with `origin/main`.
-- If asked for housekeeping, complete git cleanup before implementation.
-- When opening PRs, include:
-  - what changed,
-  - validation commands and results,
-  - any intentionally deferred follow-ups.
-- Creating the PR: the VS Code `create_pull_request` tool binds to the active
-  workspace repository, so it can fail in resumed sessions or when the target
-  clone is not the active workspace (symptom: GraphQL `Head sha can't be blank`
-  / `No commits between ...` even though the branch is pushed). Fallback: create
-  the PR via the GitHub REST API using the already-stored git credential —
-  `POST https://api.github.com/repos/<owner>/<repo>/pulls` with header
-  `Authorization: token <t>`, where `<t>` is read from `git credential fill`
-  (host `github.com`). Never print, log, or commit the token.
+  If asked for housekeeping, complete git cleanup before implementation.
+- Keep changes scoped to the request; avoid unrelated refactors.
+- Preserve external behavior contracts by default; within approved cleanup scope,
+  remove legacy internal behavior and compatibility shims. If a contract change
+  is intended, state it explicitly and update tests/docs accordingly.
+- Give concise progress updates at major transitions.
+- End each task with a short summary and 1–2 suggested next steps. Only ask the
+  developer a question when a decision blocks progress.
 
-## Python environment policy
+## Cost-aware working
+
+- One issue/PR per session; start a fresh session after merge. Hand off with a
+  short note in `agent_notes/` instead of relying on long chat history.
+- Search (grep) before viewing; read files with line ranges; don't re-read files
+  already in context.
+- Cap command output (for example `pytest -q --tb=short`, `| tail -n 50`).
+- Delegate to subagents only for work that needs substantial separate context.
+
+## Pull requests
+
+- PR descriptions include: what changed, validation commands and results, and
+  intentionally deferred follow-ups.
+- Request Copilot review once, when the PR is ready; batch review fixes before
+  requesting a re-review.
+- If editor PR/review tools fail, use the `github-api-fallback` skill.
+
+## Python environment
 
 - Use Python 3.12 for shared checks and CI-aligned validation.
-- Default/shared work should use `.venv`.
-- Model-family work may require `.venvs/<family>` due to dependency conflicts.
-- If imports fail in one environment, switch to the appropriate model-family interpreter before concluding code is broken.
+- Default/shared work uses `.venv`; model-family work may require
+  `.venvs/<family>` due to dependency conflicts.
+- If imports fail in one environment, switch to the appropriate model-family
+  interpreter before concluding code is broken.
 
-## Validation policy
+## Validation
 
-Run the smallest checks that validate the requested change:
+Run the smallest checks that validate the change: targeted tests, then targeted
+lint/type checks for touched files; go broader only when targeted checks point
+to a cross-cutting issue.
 
-1. Targeted tests for touched behavior.
-2. Targeted lint/type checks for touched files.
-3. Broader checks only when targeted checks fail due to cross-cutting issues.
-
-Common commands:
-
-- `pytest -v --color=yes --ignore=tests/models`
-- `SKIP=pyright pre-commit run --all-files`
+- `pytest -q --tb=short --ignore=tests/models` (or a narrower path/`-k`)
+- `SKIP=pyright pre-commit run --files <changed files>`
 - `pre-commit run pyright --from-ref origin/<base> --to-ref HEAD`
+- Model integration: per-family `make test-<family>` targets in `Makefile`
+  (for example `make test-ttm`, `make test-autogluon`), not all families.
 
-Current notebook lint policy: Ruff hooks are scoped to
-`types_or: [python, pyi]` (notebooks excluded).
+Ruff hooks are scoped to `types_or: [python, pyi]` (notebooks excluded).
+Python edits follow the `glucofoundry-python-quality-gates` skill.
 
-For model integration coverage, use the model-specific make targets in `Makefile` (for example `make test-ttm`, `make test-sundial`, `make test-timesfm`, `make test-autogluon`) rather than running all model-family tests by default.
+## Repository governance (hard rules)
 
-## Model/schema change gate
-
-When touching model-family code, schema adapters, or workflow model wiring, follow:
-
-- `.github/skills/glucofoundry-python-quality-gates/SKILL.md`
-- `docs/architecture/model-implementation-quality-checklist.md`
-
-## Documentation placement
-
-- Public docs in `docs/` should describe stable contracts and usage. No internal project management metadata (phase IDs, wave names, task IDs, tracking-file row references, private branch names, or temporary implementation narration) should be included.
-- Phase/task tracking detail belongs in planning/tracking artifacts (for example `agent_notes/` and tracking CSV), not in canonical public docs unless explicitly requested.
-- Before editing public docs, verify statements against source-of-truth config
-  files (`pyproject.toml`, `.pre-commit-config.yaml`, `.github/workflows/*`).
-
-## Repository governance encoding (hard rules)
-
-- Treat `docs/` as public-facing and durable. Do not include internal project
-  management metadata there (phase IDs, wave names, task IDs, tracking-file
-  row references, private branch names, or temporary implementation narration).
-- If a temporary behavior must be documented in `docs/`, describe only the
-  current observable behavior and user impact. Keep rationale concise and avoid
-  references to internal planning artifacts.
-- Keep policy text location-specific:
-  - stable usage/contract guidance -> `docs/`
-  - execution sequencing/status/temporary rollout notes -> `agent_notes/`
-- When touching `docs/contributing.md`, also fix any adjacent obvious
-  inaccuracies discovered in the same section (for example version minimums or
-  commands that no longer match CI).
+- `docs/` is public-facing and durable: stable usage and contract guidance only.
+  No internal project-management metadata (phase IDs, wave names, task IDs,
+  tracking-file row references, private branch names, or temporary
+  implementation narration).
+- Execution sequencing, status, and temporary rollout notes belong in
+  `agent_notes/`.
