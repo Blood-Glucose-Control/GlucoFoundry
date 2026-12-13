@@ -397,10 +397,12 @@ class DatasetBase(ABC):
                 return
 
         self._invalidate_persisted_patient_tables()
-        processed_data = self._process_and_cache_data()
-        # Again once the new files are written: a concurrent loader may have read
-        # them part-way and captured the generation started above.
-        self._invalidate_persisted_patient_tables()
+        try:
+            processed_data = self._process_and_cache_data()
+        finally:
+            # Again once the new files are written (or processing failed part-way),
+            # so tables built from a part-written cache are never current.
+            self._invalidate_persisted_patient_tables()
         if not self._is_processed_patient_data(processed_data):
             raise TypeError(
                 "Processed data must be a dict[str, DataFrame]. "

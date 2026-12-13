@@ -336,12 +336,14 @@ class CacheManager:
         processed_path.mkdir(parents=True, exist_ok=True)
         # Persisted patient tables are derived from the processed data, so they go stale with it.
         self.invalidate_patient_tables(dataset_name)
-
-        for patient_id, patient_df in data.items():
-            csv_path = processed_path / f"{patient_id}_full.csv"
-            patient_df.to_csv(csv_path, index=True)
-        # Again once written: a concurrent reader may have seen a mix of old and new files.
-        self.invalidate_patient_tables(dataset_name)
+        try:
+            for patient_id, patient_df in data.items():
+                csv_path = processed_path / f"{patient_id}_full.csv"
+                patient_df.to_csv(csv_path, index=True)
+        finally:
+            # Again once written (or interrupted), so tables built from a part-written
+            # cache are never current.
+            self.invalidate_patient_tables(dataset_name)
 
         logger.info(
             f"Saved full processed data for {dataset_name} - {len(data)} patients"
@@ -653,6 +655,10 @@ class CacheManager:
         Loaders capture it when they read the processed cache and key their tables by
         it, so a loader holding superseded data cannot publish tables that a loader
         of the reprocessed data would then reuse.
+
+        This makes the tables safe across sequential reprocessing, but it does not
+        make the processed cache itself safe to rewrite while another process reads
+        it: such a reader can load a mix of old and new patient files.
         """
         generation_file = (
             self._patient_tables_dir(dataset_name) / PATIENT_TABLES_GENERATION_FILE

@@ -387,3 +387,44 @@ def test_reprocessing_during_cache_read_does_not_reuse_stale_tables(tmp_path) ->
     reader.load_data()
     assert reader._cache_generation is None
     assert reader.patient_demographics.loc["p1", "sex"] == "M"
+
+
+def test_interrupted_processed_writes_still_advance_generation(
+    tmp_path, monkeypatch
+) -> None:
+    import pytest
+
+    from src.data.cache_manager import CacheManager
+
+    cache_manager = CacheManager(cache_root=str(tmp_path))
+    seen_while_writing: list[str] = []
+
+    def _fail_write(self, *args, **kwargs):
+        seen_while_writing.append(
+            cache_manager.patient_tables_generation("aleppo_2017")
+        )
+        raise OSError("disk full")
+
+    monkeypatch.setattr(pd.DataFrame, "to_csv", _fail_write)
+    with pytest.raises(OSError):
+        cache_manager.save_full_processed_data("aleppo_2017", {"p1": _patient_frame()})
+    assert (
+        cache_manager.patient_tables_generation("aleppo_2017") not in seen_while_writing
+    )
+
+    # A loader whose own processing (e.g. direct CSV writes) fails part-way.
+    loader = _loader(None, cache_manager=cache_manager, dataset_name="aleppo_2017")
+
+    def _fail_processing():
+        seen_while_writing.append(
+            cache_manager.patient_tables_generation("aleppo_2017")
+        )
+        raise RuntimeError("processing failed")
+
+    loader._process_and_cache_data = _fail_processing
+    loader.use_cached = False
+    with pytest.raises(RuntimeError):
+        loader.load_data()
+    assert (
+        cache_manager.patient_tables_generation("aleppo_2017") not in seen_while_writing
+    )

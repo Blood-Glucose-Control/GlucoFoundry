@@ -30,6 +30,17 @@ one registry. The registry instead captures the tables at load. On repeat loads
 that is a Parquet read (about 0.1 s at 100k patients). The build cost is paid
 only on the first cached load after (re)processing.
 
+### Design note: concurrency boundary
+
+The key also includes a processed-cache generation (`patient_tables/GENERATION`).
+Each invalidation advances it: before fresh processing, and again in a
+`finally` after writing. Loaders capture it before reading the cache and recheck
+it after reading. This keeps tables consistent across sequential reprocessing.
+It does not make in-place cache rewrites safe for concurrent readers, because
+the CSVs themselves can be read in a mixed state; the docs state this.
+Review comments that only close further windows of that race should point to
+#199 (immutable snapshots, together with #196) rather than add more checks.
+
 ## Benchmark
 
 Command: `python scripts/data_processing/bench_loader_scaling.py --patients 10000 100000`
