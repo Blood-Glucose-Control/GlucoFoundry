@@ -55,8 +55,9 @@ static-only synthetic data.
 ## Remaining bottlenecks (follow-up issues)
 
 - Processed cache is one CSV per patient: about 190 s to load and 115 s to save
-  at 100k patients. This is issue item 4 (columnar layout).
+  at 100k patients. This is issue item 4 (columnar layout). Tracked in #196.
 - Hybrid holdout split: about 2.2 ms per patient. A 5k-patient profile is
   dominated by per-patient `reset_index`/`insert`/`copy` in
   `_apply_temporal_split` and `_apply_patient_split`, plus a large concat. A
-  stacked, grouped split should remove the per-patient overhead.
+  stacked, grouped split should remove the per-patient overhead. Tracked in
+  #197.
