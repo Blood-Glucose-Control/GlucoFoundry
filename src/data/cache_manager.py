@@ -32,6 +32,9 @@ from .dataset_configs import (
 
 logger = logging.getLogger(__name__)
 
+#: Subdirectory of a dataset's processed cache holding persisted patient tables.
+PATIENT_TABLES_DIRNAME = "patient_tables"
+
 
 class CacheManager:
     """
@@ -314,6 +317,8 @@ class CacheManager:
         """
         processed_path = self.get_absolute_path_by_type(dataset_name, "processed")
         processed_path.mkdir(parents=True, exist_ok=True)
+        # Persisted patient tables are derived from the processed data, so they go stale with it.
+        self.invalidate_patient_tables(dataset_name)
 
         for patient_id, patient_df in data.items():
             csv_path = processed_path / f"{patient_id}_full.csv"
@@ -608,6 +613,49 @@ class CacheManager:
         processed_path = self.get_absolute_path_by_type(dataset_name, "processed")
         nested_data_file = processed_path / "nested_test_data.pkl.gz"
         return nested_data_file.exists()
+
+    def _patient_tables_dir(self, dataset_name: str) -> Path:
+        processed_path = self.get_absolute_path_by_type(dataset_name, "processed")
+        return processed_path / PATIENT_TABLES_DIRNAME
+
+    def save_patient_tables(
+        self,
+        dataset_name: str,
+        key: str,
+        demographics: pd.DataFrame,
+        attributes: pd.DataFrame,
+    ) -> None:
+        """Persist per-patient demographics tables as Parquet under a configuration key."""
+        table_dir = self._patient_tables_dir(dataset_name) / key
+        table_dir.mkdir(parents=True, exist_ok=True)
+        demographics.to_parquet(table_dir / "demographics.parquet")
+        attributes.to_parquet(table_dir / "attributes.parquet", index=False)
+
+    def load_patient_tables(
+        self, dataset_name: str, key: str
+    ) -> tuple[pd.DataFrame, pd.DataFrame] | None:
+        """Load persisted (demographics, attributes) tables, or None if absent or unreadable."""
+        table_dir = self._patient_tables_dir(dataset_name) / key
+        demographics_file = table_dir / "demographics.parquet"
+        attributes_file = table_dir / "attributes.parquet"
+        if not (demographics_file.exists() and attributes_file.exists()):
+            return None
+        try:
+            return (
+                pd.read_parquet(demographics_file),
+                pd.read_parquet(attributes_file),
+            )
+        except (OSError, ValueError) as exc:
+            logger.warning(
+                f"Ignoring unreadable patient tables for {dataset_name}: {exc}"
+            )
+            return None
+
+    def invalidate_patient_tables(self, dataset_name: str) -> None:
+        """Remove all persisted patient tables for a dataset."""
+        table_dir = self._patient_tables_dir(dataset_name)
+        if table_dir.exists():
+            shutil.rmtree(table_dir)
 
     def clear_cache(self, dataset_name: Optional[str] = None):
         """

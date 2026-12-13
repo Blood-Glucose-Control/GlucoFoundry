@@ -16,6 +16,7 @@ import pandas as pd
 
 from ...config.schemas.data_configs import load_holdout_runtime_config_from_yaml
 from ..diabetes_datasets.data_loader import get_loader
+from ..diabetes_datasets.dataset_base import DatasetBase
 from .holdout_config import HoldoutConfig
 from .holdout_manager import HoldoutManager
 
@@ -35,8 +36,8 @@ class DatasetRegistry:
         self._loaded_configs: Dict[str, HoldoutConfig] = {}
         self._split_metadata: Dict[str, Dict] = {}  # dataset_name -> split metadata
         self._dataset_runtime_info: Dict[str, Dict[str, object]] = {}
-        # dataset_name -> (static per-patient table, time-varying interval table)
-        self._demographics: Dict[str, Tuple[pd.DataFrame, pd.DataFrame]] = {}
+        # dataset_name -> loader from the last load; its patient tables are built lazily
+        self._loaders: Dict[str, DatasetBase] = {}
 
     def get_split_metadata(self, dataset_name: Optional[str] = None) -> Dict:
         """Get split metadata (skipped/adjusted patients, NaN fills).
@@ -94,11 +95,7 @@ class DatasetRegistry:
             Full processed dataset
         """
         loader = get_loader(dataset_name, use_cached=True)  # type: ignore[arg-type]
-        self._dataset_runtime_info[dataset_name] = loader.dataset_info
-        self._demographics[dataset_name] = (
-            loader.patient_demographics,
-            loader.patient_attributes,
-        )
+        self._loaders[dataset_name] = loader
         full_data = loader.processed_data
 
         if full_data is None:
@@ -112,13 +109,15 @@ class DatasetRegistry:
         """Static and time-varying demographics for a dataset (all patients).
 
         Returns the loader's :attr:`~DatasetBase.patient_demographics` (one row per
-        patient) and :attr:`~DatasetBase.patient_attributes` (interval table),
-        retained from the last :meth:`load_dataset` call so callers do not need
-        to reload the dataset. Loads the dataset if it has not been loaded yet.
+        patient) and :attr:`~DatasetBase.patient_attributes` (interval table).
+        The tables are built on first access, not during :meth:`load_dataset`, and
+        reuse the persisted cache when available. Loads the dataset if it has not
+        been loaded yet.
         """
-        if dataset_name not in self._demographics:
+        if dataset_name not in self._loaders:
             self.load_dataset(dataset_name)
-        return self._demographics[dataset_name]
+        loader = self._loaders[dataset_name]
+        return loader.patient_demographics, loader.patient_attributes
 
     def get_dataset_runtime_info(self, dataset_name: str) -> Dict[str, object]:
         """Get runtime summary info from the dataset loader.
@@ -133,7 +132,9 @@ class DatasetRegistry:
         if cached_info is not None:
             return cached_info
 
-        loader = get_loader(dataset_name, use_cached=True)  # type: ignore[arg-type]
+        loader = self._loaders.get(dataset_name)
+        if loader is None:
+            loader = get_loader(dataset_name, use_cached=True)  # type: ignore[arg-type]
         dataset_info = loader.dataset_info
         self._dataset_runtime_info[dataset_name] = dataset_info
         return dataset_info
