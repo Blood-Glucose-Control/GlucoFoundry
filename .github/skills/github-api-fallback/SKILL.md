@@ -31,11 +31,21 @@ curl -sS -X POST "https://api.github.com/repos/<owner>/<repo>/pulls" \
 
 ## List unresolved review threads (GraphQL)
 
+Paginates until `hasNextPage` is false so unresolved threads on later pages
+aren't missed; stops and prints `errors` if the query fails.
+
 ```bash
-curl -sS https://api.github.com/graphql -H "Authorization: bearer $TOKEN" \
-  -d "$(jq -n --arg q 'query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100){nodes{id isResolved path line comments(first:1){nodes{body}}}}}}}' \
-        --arg o "<owner>" --arg r "<repo>" --argjson n <number> '{query:$q, variables:{o:$o,r:$r,n:$n}}')" \
-  | jq '.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved|not) | {id, path, line, body: .comments.nodes[0].body}'
+Q='query($o:String!,$r:String!,$n:Int!,$c:String){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100,after:$c){pageInfo{hasNextPage endCursor} nodes{id isResolved path line comments(first:1){nodes{body}}}}}}}'
+CURSOR=null
+while :; do
+  RESP=$(jq -n --arg q "$Q" --arg o "<owner>" --arg r "<repo>" --argjson n <number> --argjson c "$CURSOR" \
+           '{query:$q, variables:{o:$o,r:$r,n:$n,c:$c}}' \
+         | curl -sS https://api.github.com/graphql -H "Authorization: bearer $TOKEN" -d @-)
+  if jq -e '.errors' <<<"$RESP" >/dev/null; then jq '.errors' <<<"$RESP"; break; fi
+  jq '.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved|not) | {id, path, line, body: .comments.nodes[0].body}' <<<"$RESP"
+  jq -e '.data.repository.pullRequest.reviewThreads.pageInfo.hasNextPage' <<<"$RESP" >/dev/null || break
+  CURSOR=$(jq '.data.repository.pullRequest.reviewThreads.pageInfo.endCursor' <<<"$RESP")
+done
 ```
 
 ## Reply to and resolve a thread (GraphQL)
@@ -44,10 +54,10 @@ curl -sS https://api.github.com/graphql -H "Authorization: bearer $TOKEN" \
 # reply
 jq -n --arg id "<threadId>" --arg b "<reply>" \
   '{query:"mutation($id:ID!,$b:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$id,body:$b}){comment{url}}}", variables:{id:$id,b:$b}}' \
-  | curl -sS https://api.github.com/graphql -H "Authorization: bearer $TOKEN" -d @- | jq -r '.data // .errors'
+  | curl -sS https://api.github.com/graphql -H "Authorization: bearer $TOKEN" -d @- | jq 'if .errors then .errors else .data end'
 
 # resolve
 jq -n --arg id "<threadId>" \
   '{query:"mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}", variables:{id:$id}}' \
-  | curl -sS https://api.github.com/graphql -H "Authorization: bearer $TOKEN" -d @- | jq -r '.data // .errors'
+  | curl -sS https://api.github.com/graphql -H "Authorization: bearer $TOKEN" -d @- | jq 'if .errors then .errors else .data end'
 ```
