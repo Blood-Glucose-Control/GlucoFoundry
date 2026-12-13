@@ -280,7 +280,9 @@ class DatasetBase(ABC):
             "total": int(patient_lengths.sum()),
         }
 
-        all_datetime_indexes: list[pd.DatetimeIndex] = []
+        # Per-patient bounds keep this linear; appending every patient's index is quadratic.
+        span_starts: list[pd.Timestamp] = []
+        span_ends: list[pd.Timestamp] = []
         glucose_series_list: list[pd.Series] = []
         for patient_df in self.processed_data.values():
             if isinstance(patient_df.index, pd.DatetimeIndex):
@@ -294,7 +296,8 @@ class DatasetBase(ABC):
 
             patient_datetime = patient_datetime[~pd.isna(patient_datetime)]
             if len(patient_datetime) > 0:
-                all_datetime_indexes.append(patient_datetime)
+                span_starts.append(pd.Timestamp(patient_datetime.min()))
+                span_ends.append(pd.Timestamp(patient_datetime.max()))
 
             if "bg_mM" in patient_df.columns:
                 patient_bg = pd.to_numeric(
@@ -311,13 +314,9 @@ class DatasetBase(ABC):
             if not patient_bg.empty:
                 glucose_series_list.append(patient_bg)
 
-        if all_datetime_indexes:
-            all_datetimes = all_datetime_indexes[0]
-            for patient_datetime in all_datetime_indexes[1:]:
-                all_datetimes = all_datetimes.append(patient_datetime)
-
-            span_start = all_datetimes.min()
-            span_end = all_datetimes.max()
+        if span_starts:
+            span_start = min(span_starts)
+            span_end = max(span_ends)
             span_days = int((span_end.normalize() - span_start.normalize()).days + 1)
             info["date_span"] = {
                 "start": span_start,
@@ -396,6 +395,7 @@ class DatasetBase(ABC):
                 self._reset_patient_tables()
                 return
 
+        self._invalidate_persisted_patient_tables()
         processed_data = self._process_and_cache_data()
         if not self._is_processed_patient_data(processed_data):
             raise TypeError(
@@ -453,8 +453,10 @@ class DatasetBase(ABC):
         canonical field or by declaring :attr:`DEMOGRAPHIC_COLUMN_MAP`. The table is
         computed on first access after the dataset is loaded and cached in memory;
         when the processed data came from the processed cache it is also persisted
-        there, keyed by ``keep_columns`` and :attr:`DEMOGRAPHIC_COLUMN_MAP`. It is
-        **not** cached while ``processed_data`` is absent, so accessing it before
+        there as Parquet, keyed by the settings it depends on (``keep_columns``,
+        :attr:`DEMOGRAPHIC_COLUMN_MAP` and the canonical field definitions), and
+        dropped whenever the dataset is reprocessed. It is **not** cached while
+        ``processed_data`` is absent, so accessing it before
         ``load_data()`` returns an empty frame and a later access after loading
         recomputes rather than returning a stale empty result.
         """
@@ -467,12 +469,26 @@ class DatasetBase(ABC):
         self._patient_demographics_cache = None
         self._patient_attributes_cache = None
 
+    def _invalidate_persisted_patient_tables(self) -> None:
+        """Drop persisted patient tables before reprocessing.
+
+        Loaders may write processed files without ``save_full_processed_data``, so
+        fresh processing invalidates the derived tables here as well.
+        """
+        cache_manager: CacheManager | None = getattr(self, "cache_manager", None)
+        if cache_manager is not None:
+            cache_manager.invalidate_patient_tables(self.dataset_name)
+
     def _patient_tables_key(self) -> str:
         """Identify the persisted patient tables by the settings they depend on."""
         payload = {
             "format": PATIENT_TABLES_FORMAT_VERSION,
             "keep_columns": self._get_effective_keep_columns(),
             "column_map": sorted(self.DEMOGRAPHIC_COLUMN_MAP.items()),
+            "canonical_fields": sorted(
+                (f.name, f.kind.value, f.temporality.value)
+                for f in CANONICAL_DEMOGRAPHICS.values()
+            ),
         }
         encoded = json.dumps(payload, sort_keys=True).encode()
         return hashlib.md5(encoded).hexdigest()[:12]

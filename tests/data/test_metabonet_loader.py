@@ -142,6 +142,28 @@ def test_metabonet_loader_load_all_materializes_processed_data(
     assert "cgm_device" not in loader.processed_data[patient_101_id].columns
 
 
+def test_metabonet_persists_patient_tables_on_cache_hit_and_drops_on_reprocess(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    cache_manager = CacheManager(cache_root=str(tmp_path))
+    _write_metabonet_split_files(
+        cache_manager.get_absolute_path_by_type("metabonet", "raw")
+    )
+    monkeypatch.setattr(metabonet_module, "get_cache_manager", lambda: cache_manager)
+    kwargs = {"load_all": True, "eager_load_test_data": False}
+
+    MetabonetDataLoader(use_cached=False, **kwargs)
+    cached = MetabonetDataLoader(use_cached=True, **kwargs)
+    assert cached._processed_from_cache is True
+    _ = cached.patient_demographics
+    key = cached._patient_tables_key()
+    assert cache_manager.load_patient_tables("metabonet", key) is not None
+
+    fresh = MetabonetDataLoader(use_cached=False, **kwargs)
+    assert fresh._processed_from_cache is False
+    assert cache_manager.load_patient_tables("metabonet", key) is None
+
+
 def test_metabonet_loader_load_test_data_returns_nested_segments(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):

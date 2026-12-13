@@ -17,7 +17,9 @@ Root_dir/cache/data/{DatasetName}/processed
 """
 
 import logging
+import os
 import shutil
+import uuid
 from pathlib import Path
 from typing import Dict, List, Literal, Optional
 
@@ -625,11 +627,30 @@ class CacheManager:
         demographics: pd.DataFrame,
         attributes: pd.DataFrame,
     ) -> None:
-        """Persist per-patient demographics tables as Parquet under a configuration key."""
+        """Persist per-patient demographics tables as Parquet under a configuration key.
+
+        Best-effort: the tables can always be rebuilt, so write failures are logged
+        rather than raised. Each file is written to a temporary name and renamed so
+        concurrent readers never observe a partially written table.
+        """
         table_dir = self._patient_tables_dir(dataset_name) / key
-        table_dir.mkdir(parents=True, exist_ok=True)
-        demographics.to_parquet(table_dir / "demographics.parquet")
-        attributes.to_parquet(table_dir / "attributes.parquet", index=False)
+        files = (
+            ("demographics.parquet", demographics, None),
+            ("attributes.parquet", attributes, False),
+        )
+        try:
+            table_dir.mkdir(parents=True, exist_ok=True)
+            for file_name, frame, index in files:
+                tmp_path = table_dir / f".{file_name}.{uuid.uuid4().hex}.tmp"
+                try:
+                    frame.to_parquet(tmp_path, index=index)
+                    os.replace(tmp_path, table_dir / file_name)
+                finally:
+                    tmp_path.unlink(missing_ok=True)
+        except OSError as exc:
+            logger.warning(
+                f"Could not persist patient tables for {dataset_name}: {exc}"
+            )
 
     def load_patient_tables(
         self, dataset_name: str, key: str
@@ -653,9 +674,10 @@ class CacheManager:
 
     def invalidate_patient_tables(self, dataset_name: str) -> None:
         """Remove all persisted patient tables for a dataset."""
-        table_dir = self._patient_tables_dir(dataset_name)
-        if table_dir.exists():
-            shutil.rmtree(table_dir)
+        try:
+            shutil.rmtree(self._patient_tables_dir(dataset_name))
+        except FileNotFoundError:
+            pass
 
     def clear_cache(self, dataset_name: Optional[str] = None):
         """

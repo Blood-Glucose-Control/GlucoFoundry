@@ -1,47 +1,62 @@
 # Issue #193: patient demographics persistence and loader scaling
 
-Status notes for the work on #193. Not user-facing docs.
+Status notes for #193. Not user-facing docs.
 
 ## Change
 
-- Demographics and attributes tables persist as Parquet under
-  `processed/patient_tables/`, keyed by format version, effective keep_columns,
-  and the demographic column map. They are invalidated by
-  `save_full_processed_data`.
-- `DatasetRegistry.load_dataset` no longer calls `dataset_info` or builds the
-  tables. They are built lazily on first access.
-- Persistence applies only on processed-cache hits. MetaboNet overrides
-  `load_data` and does not persist.
+- `patient_demographics` / `patient_attributes` are built on first access.
+  When the processed data came from the processed cache, they are persisted as
+  Parquet under `processed/patient_tables/<key>/`. The key hashes the format
+  version, effective keep_columns, `DEMOGRAPHIC_COLUMN_MAP` and the canonical
+  field definitions. Writes go to a temp file and are renamed into place, and a
+  failed write only logs a warning.
+- Invalidation happens on `save_full_processed_data`, in `DatasetBase.load_data`
+  before fresh processing (this covers Aleppo, which writes CSVs directly), and
+  in MetaboNet's `_process_and_cache_data`. MetaboNet's cache-hit path now
+  persists too.
+- `DatasetRegistry.load_dataset` keeps only the small tables (a Parquet read
+  on repeat loads). It no longer keeps the loader or its processed data, and it
+  no longer computes `dataset_info`. `include_runtime_info=True` opts in to
+  `dataset_info`; the holdout validator uses it when verbose.
+- `dataset_info` date span is now linear. It previously appended every
+  patient's DatetimeIndex in a loop, which is quadratic.
+
+### Design note: registry is not lazy
+
+The first version kept each loader in the registry so the tables could be
+built lazily. That pinned every dataset's processed data for the registry's
+lifetime; the holdout validator and HPO `build_data` load every dataset through
+one registry. The registry instead captures the tables at load. On repeat loads
+that is a Parquet read (about 0.1 s at 100k patients). The build cost is paid
+only on the first cached load after (re)processing.
 
 ## Benchmark
 
 Command: `python scripts/data_processing/bench_loader_scaling.py --patients 10000 100000`
-Synthetic data: 288 rows per patient (1 day at 5-minute resolution), 2 static
-demographic columns plus `bg_mM`. Times in seconds, single run.
 
-| Step | 10k | 100k |
+Synthetic data: 288 rows per patient (one day at 5 minutes); static
+`sex`/`age_at_diagnosis`; a time-varying `device` that switches mid-day for a
+third of patients. Times are in seconds, single run.
+
+| Stage | 10k | 100k |
 | --- | ---: | ---: |
-| Save processed CSVs | 8.9 | 104.4 |
-| Load processed CSVs (cold) | 13.8 | 149.5 |
-| First demographics/attributes access (build + Parquet save) | 1.3 | 7.8 |
-| In-memory build baseline (old eager path) | 0.7 | 6.7 |
-| Load processed CSVs (warm) | 14.9 | 158.4 |
-| Demographics/attributes access, warm (Parquet read) | 0.02 | 0.07 |
-| `dataset_info` on warm loader | 23.6 | 1397.9 |
+| Save processed CSVs | 12.3 | 115.5 |
+| Load processed CSVs (`load_data` cache hit) | 20.2 | 190.3 |
+| Tables, first access (build + persist) | 3.0 | 17.4 |
+| Tables, in-memory build (old cost on every load) | 1.8 | 18.8 |
+| Tables, later load (Parquet read) | 0.06 | 0.10 |
+| `dataset_info` | 2.6 | 25.4 |
+| `dataset_info` before the date-span fix | 23.6 | 1397.9 |
+| Hybrid holdout split + validate | 19.9 | 224.9 |
 
-## Findings
+The pre-fix `dataset_info` numbers come from the earlier run, which used
+static-only synthetic data.
 
-- Persisted demographics reads are about 40–100x faster than rebuilding them.
-  At this data shape, the rebuild itself is not the bottleneck.
-- `dataset_info` dominates at scale. It is roughly 60x slower for 10x more
-  patients, so it is superlinear. It is still per-patient work and is not
-  covered by this change.
-- Processed CSV loading is the second cost (about 150 s at 100k). It is the
-  motivation for the deferred columnar layout.
+## Remaining bottlenecks (follow-up issues)
 
-## Deferred follow-ups
-
-- Profile and vectorize `dataset_info` (per-patient loops) before any 100k
-  workflows depend on it.
-- Columnar processed layout (issue item 4).
-- Persistence for MetaboNet's custom `load_data` path.
+- Processed cache is one CSV per patient: about 190 s to load and 115 s to save
+  at 100k patients. This is issue item 4 (columnar layout).
+- Hybrid holdout split: about 2.2 ms per patient. A 5k-patient profile is
+  dominated by per-patient `reset_index`/`insert`/`copy` in
+  `_apply_temporal_split` and `_apply_patient_split`, plus a large concat. A
+  stacked, grouped split should remove the per-patient overhead.

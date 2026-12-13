@@ -206,7 +206,7 @@ def test_resaving_processed_data_invalidates_persisted_patient_tables(tmp_path) 
     cache_manager = CacheManager(cache_root=str(tmp_path))
     pd_in = {"p1": _patient_frame(sex="F")}
     cache_manager.save_full_processed_data("aleppo_2017", pd_in)
-    _persisted_loader(cache_manager, pd_in).patient_demographics
+    _ = _persisted_loader(cache_manager, pd_in).patient_demographics
     key = _persisted_loader(cache_manager, pd_in)._patient_tables_key()
     assert cache_manager.load_patient_tables("aleppo_2017", key) is not None
 
@@ -225,3 +225,47 @@ def test_persisted_empty_attributes_keep_built_schema(tmp_path) -> None:
 
     reloaded = _persisted_loader(cache_manager, pd_in).patient_attributes
     pd.testing.assert_frame_equal(reloaded, built)
+
+
+def test_fresh_processing_invalidates_tables_written_outside_cache_manager(
+    tmp_path,
+) -> None:
+    from src.data.cache_manager import CacheManager
+
+    cache_manager = CacheManager(cache_root=str(tmp_path))
+    pd_in = {"p1": _patient_frame(sex="F")}
+    cache_manager.save_full_processed_data("aleppo_2017", pd_in)
+    persisted = _persisted_loader(cache_manager, pd_in)
+    _ = persisted.patient_demographics
+    key = persisted._patient_tables_key()
+    assert cache_manager.load_patient_tables("aleppo_2017", key) is not None
+
+    # Like Aleppo, this loader writes its processed files without save_full_processed_data.
+    class _DirectWriter(type(persisted)):
+        def _process_and_cache_data(self):
+            return {"p1": _patient_frame(sex="M")}
+
+    loader = _DirectWriter()
+    loader.cache_manager = cache_manager
+    loader.use_cached = False
+    loader.load_data()
+    assert cache_manager.load_patient_tables("aleppo_2017", key) is None
+    assert loader.patient_demographics.loc["p1", "sex"] == "M"
+
+
+def test_failed_patient_table_write_is_not_fatal(tmp_path, monkeypatch) -> None:
+    from src.data.cache_manager import CacheManager
+
+    cache_manager = CacheManager(cache_root=str(tmp_path))
+    pd_in = {"p1": _patient_frame(sex="F")}
+    cache_manager.save_full_processed_data("aleppo_2017", pd_in)
+
+    def _disk_full(self, path, **kwargs):
+        open(path, "wb").close()
+        raise OSError("disk full")
+
+    monkeypatch.setattr(pd.DataFrame, "to_parquet", _disk_full)
+    loader = _persisted_loader(cache_manager, pd_in)
+    assert loader.patient_demographics.loc["p1", "sex"] == "F"
+    tables_dir = cache_manager._patient_tables_dir("aleppo_2017")
+    assert not [p for p in tables_dir.rglob("*") if p.is_file()]

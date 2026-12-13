@@ -103,6 +103,8 @@ class MetabonetDataLoader(DatasetBase):
         )
 
     def load_data(self) -> None:
+        self._processed_from_cache = False
+        self._reset_patient_tables()
         if self.use_cached:
             if self.load_all:
                 if self._processed_cache_exists():
@@ -112,6 +114,7 @@ class MetabonetDataLoader(DatasetBase):
                             "Metabonet cache marker exists but cached processed data could not be loaded."
                         )
                     self.processed_data = cached_data
+                    self._processed_from_cache = True
                     self.static_covariates = self._load_static_covariates_from_cache()
                     self.piecewise_static_covariates = (
                         self._load_piecewise_static_covariates_from_cache()
@@ -261,6 +264,7 @@ class MetabonetDataLoader(DatasetBase):
         return cached_data if cached_data else None
 
     def _process_and_cache_data(self) -> ProcessedPatientDataFrames:
+        self._invalidate_persisted_patient_tables()
         raw_path = self.cache_manager.get_absolute_path_by_type(
             self.dataset_name, "raw"
         )
