@@ -33,7 +33,7 @@ When changes touch model-family code or model wiring (for example `src/models/*`
 ### CI/workflow or Copilot configuration changes
 
 When changes touch `.github/workflows/**`, `.github/agents/**`,
-`.github/skills/**`, or `.github/copilot-instructions.md`:
+`.github/skills/**`, `.github/instructions/**`, or `.github/copilot-instructions.md`:
 
 1. Verify workflow trigger paths include the files they are intended to validate.
 2. Check for duplicate job execution from overlapping `push` + `pull_request` triggers.
@@ -44,3 +44,8 @@ When changes touch `.github/workflows/**`, `.github/agents/**`,
 - Provide concrete, actionable comments tied to specific files/lines.
 - Explain the impact if the issue is not fixed.
 - If uncertain, ask a clarifying question instead of asserting a defect.
+
+## Addressing review feedback
+
+- Batch all fixes for a review round into one push, then request a single
+  re-review. Don't request review after every individual fix.

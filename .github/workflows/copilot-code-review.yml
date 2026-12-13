@@ -6,6 +6,7 @@ on:
     paths:
       - .github/copilot-instructions.md
       - .github/agents/**
+      - .github/instructions/**
       - .github/skills/**
       - .github/workflows/copilot-setup-steps.yml
       - .github/workflows/copilot-code-review.yml

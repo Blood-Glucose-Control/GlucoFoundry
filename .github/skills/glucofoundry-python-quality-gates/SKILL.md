@@ -27,31 +27,28 @@ If changes touch model-family code or model wiring (for example `src/models/*`,
 2. Use its PR acceptance items as a merge gate.
 3. Include checklist-driven validation in the final report.
 
-## 3) Mandatory Pylance final gate
-
-Before completing Python work:
-
-1. Run Pylance diagnostics on every touched Python file.
-2. Apply fixes for all error-severity diagnostics (red squiggles).
-3. If formatters or pre-commit modify files, rerun Pylance diagnostics on the
-   modified files.
-4. Do not mark work complete until the final Pylance pass is clean, or explicitly
-   document any approved exception.
-
-## 4) Validation order
-
-Use this order for changed Python files:
+## 3) Validation order
 
 1. Implement code changes.
 2. Run targeted lint/tests for touched behavior.
-3. Run pre-commit/format hooks used by the repo.
-4. Run the Pylance final gate last.
-5. Report: tests/lint status + final Pylance status.
+3. Run pre-commit/format hooks on the changed files.
+4. Run the type-check final gate (below) once, at the end.
+5. Report: tests/lint status + final type-check status.
 
-## 5) Workspace-path guardrail for diagnostics
+## 4) Type-check final gate
 
-- Before running/reading Pylance diagnostics, ensure workspace roots use the
-  canonical repo path — the real checkout root, which you can derive with
-  `git rev-parse --show-toplevel` (for example `<your-repo-root>/GlucoFoundry`).
-- Do not rely on symlink-root or otherwise aliased sessions for final diagnostic
-  sign-off, because path/remount drift has previously caused misleading results.
+Run once at the end, on touched Python files only:
+
+1. Run Pylance diagnostics on the touched files and fix all error-severity
+   diagnostics. If formatters/pre-commit modified files afterwards, rerun on
+   those files only.
+2. If Pylance is unavailable, the accepted fallback is
+   `.venv/bin/pyright <files>`, compared against the `origin/main` baseline
+   (only new errors block).
+3. The pre-commit pyright hook covers only `(src|tests)/(models|workflows|configs)`;
+   files outside those paths still need the gate above.
+4. Don't mark work complete until the gate is clean, or explicitly document any
+   approved exception.
+
+- Use the canonical checkout root (`git rev-parse --show-toplevel`) as the
+  workspace root for diagnostics, not a symlinked/aliased path.
