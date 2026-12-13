@@ -344,3 +344,46 @@ def test_reordered_column_map_does_not_reuse_tables(tmp_path) -> None:
     assert sex_first.patient_demographics.loc["p1", "sex"] == "F"
     gender_first = _mapped_loader({"gender": "sex", "Sex": "sex"})
     assert gender_first.patient_demographics.loc["p1", "sex"] == "M"
+
+
+def test_saving_processed_data_advances_generation_after_writing(
+    tmp_path, monkeypatch
+) -> None:
+    from src.data.cache_manager import CacheManager
+
+    cache_manager = CacheManager(cache_root=str(tmp_path))
+    seen_while_writing: list[str] = []
+    write_csv = pd.DataFrame.to_csv
+
+    def _record_generation(self, *args, **kwargs):
+        seen_while_writing.append(
+            cache_manager.patient_tables_generation("aleppo_2017")
+        )
+        return write_csv(self, *args, **kwargs)
+
+    monkeypatch.setattr(pd.DataFrame, "to_csv", _record_generation)
+    cache_manager.save_full_processed_data("aleppo_2017", {"p1": _patient_frame()})
+    current = cache_manager.patient_tables_generation("aleppo_2017")
+    assert seen_while_writing and current not in seen_while_writing
+
+
+def test_reprocessing_during_cache_read_does_not_reuse_stale_tables(tmp_path) -> None:
+    from src.data.cache_manager import CacheManager
+
+    cache_manager = CacheManager(cache_root=str(tmp_path))
+    old_data = {"p1": _patient_frame(sex="F")}
+    new_data = {"p1": _patient_frame(sex="M")}
+    cache_manager.save_full_processed_data("aleppo_2017", old_data)
+    superseded = _persisted_loader(cache_manager, old_data)
+    reader = _loader(None, cache_manager=cache_manager, dataset_name="aleppo_2017")
+
+    def _read_while_reprocessed():
+        cache_manager.save_full_processed_data("aleppo_2017", new_data)
+        _ = superseded.patient_demographics  # publishes under the old generation
+        return new_data
+
+    reader._load_cached_processed_data = _read_while_reprocessed
+    reader.use_cached = True
+    reader.load_data()
+    assert reader._cache_generation is None
+    assert reader.patient_demographics.loc["p1", "sex"] == "M"

@@ -115,7 +115,9 @@ class MetabonetDataLoader(DatasetBase):
                             "Metabonet cache marker exists but cached processed data could not be loaded."
                         )
                     self.processed_data = cached_data
-                    self._cache_generation = generation
+                    self._cache_generation = self._generation_unchanged_since(
+                        generation
+                    )
                     self.static_covariates = self._load_static_covariates_from_cache()
                     self.piecewise_static_covariates = (
                         self._load_piecewise_static_covariates_from_cache()

@@ -392,7 +392,7 @@ class DatasetBase(ABC):
             cached_data = self._load_cached_processed_data()
             if cached_data is not None:
                 self.processed_data = cached_data
-                self._cache_generation = generation
+                self._cache_generation = self._generation_unchanged_since(generation)
                 self._reset_patient_tables()
                 return
 
@@ -490,6 +490,14 @@ class DatasetBase(ABC):
         if cache_manager is None:
             return None
         return cache_manager.patient_tables_generation(self.dataset_name)
+
+    def _generation_unchanged_since(self, captured: str | None) -> str | None:
+        """``captured`` if no reprocessing began during the cache read, else None.
+
+        Data read while the cache was being rewritten builds its tables in memory
+        only, rather than reusing or publishing tables under the captured key.
+        """
+        return captured if self._current_cache_generation() == captured else None
 
     def _patient_tables_key(self) -> str:
         """Identify the persisted patient tables by their inputs.

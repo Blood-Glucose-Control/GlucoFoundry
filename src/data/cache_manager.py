@@ -340,6 +340,8 @@ class CacheManager:
         for patient_id, patient_df in data.items():
             csv_path = processed_path / f"{patient_id}_full.csv"
             patient_df.to_csv(csv_path, index=True)
+        # Again once written: a concurrent reader may have seen a mix of old and new files.
+        self.invalidate_patient_tables(dataset_name)
 
         logger.info(
             f"Saved full processed data for {dataset_name} - {len(data)} patients"
