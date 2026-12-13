@@ -154,13 +154,13 @@ def test_metabonet_persists_patient_tables_on_cache_hit_and_drops_on_reprocess(
 
     MetabonetDataLoader(use_cached=False, **kwargs)
     cached = MetabonetDataLoader(use_cached=True, **kwargs)
-    assert cached._processed_from_cache is True
+    assert cached._cache_generation is not None
     _ = cached.patient_demographics
     key = cached._patient_tables_key()
     assert cache_manager.load_patient_tables("metabonet", key) is not None
 
     fresh = MetabonetDataLoader(use_cached=False, **kwargs)
-    assert fresh._processed_from_cache is False
+    assert fresh._cache_generation is None
     assert cache_manager.load_patient_tables("metabonet", key) is None
 
 

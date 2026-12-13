@@ -103,18 +103,19 @@ class MetabonetDataLoader(DatasetBase):
         )
 
     def load_data(self) -> None:
-        self._processed_from_cache = False
+        self._cache_generation = None
         self._reset_patient_tables()
         if self.use_cached:
             if self.load_all:
                 if self._processed_cache_exists():
+                    generation = self._current_cache_generation()
                     cached_data = self._load_cached_processed_data()
                     if cached_data is None:
                         raise ValueError(
                             "Metabonet cache marker exists but cached processed data could not be loaded."
                         )
                     self.processed_data = cached_data
-                    self._processed_from_cache = True
+                    self._cache_generation = generation
                     self.static_covariates = self._load_static_covariates_from_cache()
                     self.piecewise_static_covariates = (
                         self._load_piecewise_static_covariates_from_cache()
@@ -580,6 +581,8 @@ class MetabonetDataLoader(DatasetBase):
         processed_path.mkdir(parents=True, exist_ok=True)
         marker_path = processed_path / PROCESSED_COMPLETE_MARKER
         marker_path.write_text(str(patient_count), encoding="utf-8")
+        # The cache is complete; supersede generations captured while it was written.
+        self._invalidate_persisted_patient_tables()
 
     def _reset_processed_patient_cache(self, processed_path: Path) -> None:
         marker_path = processed_path / PROCESSED_COMPLETE_MARKER

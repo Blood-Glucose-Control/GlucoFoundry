@@ -57,3 +57,13 @@ def test_load_dataset_can_capture_runtime_info(loaders) -> None:
 
     assert registry.get_dataset_runtime_info("demo") == {"num_patients": 1}
     assert len(loaders) == 1 and loaders[0].dataset_info_calls == 1
+
+
+def test_default_reload_drops_stale_runtime_info(loaders) -> None:
+    registry = DatasetRegistry()
+    registry.load_dataset("demo", include_runtime_info=True)
+    registry.load_dataset("demo")  # e.g. after the dataset was reprocessed
+
+    registry.get_dataset_runtime_info("demo")
+    assert len(loaders) == 3  # recomputed from a fresh load, not the old summary
+    assert loaders[-1].dataset_info_calls == 1

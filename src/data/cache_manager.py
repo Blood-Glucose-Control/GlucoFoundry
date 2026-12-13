@@ -16,14 +16,17 @@ Root_dir/cache/data/{DatasetName}/raw
 Root_dir/cache/data/{DatasetName}/processed
 """
 
+import json
 import logging
 import os
 import shutil
 import uuid
 from pathlib import Path
-from typing import Dict, List, Literal, Optional
+from typing import Any, Callable, Dict, List, Literal, Optional
 
+import numpy as np
 import pandas as pd
+import pyarrow as pa
 
 from ..utils.os_helper import get_project_root
 from .dataset_configs import (
@@ -36,6 +39,18 @@ logger = logging.getLogger(__name__)
 
 #: Subdirectory of a dataset's processed cache holding persisted patient tables.
 PATIENT_TABLES_DIRNAME = "patient_tables"
+#: File in :data:`PATIENT_TABLES_DIRNAME` naming the current processed-cache generation.
+PATIENT_TABLES_GENERATION_FILE = "GENERATION"
+#: Generation reported before a dataset's patient tables were ever invalidated.
+INITIAL_PATIENT_TABLES_GENERATION = "initial"
+#: Exceptions treated as a failed (non-fatal) patient-table write or read.
+_PATIENT_TABLE_IO_ERRORS = (OSError, ValueError, TypeError, pa.ArrowException)
+
+
+def _encode_attribute_value(value: Any) -> str:
+    if isinstance(value, np.generic):
+        value = value.item()
+    return json.dumps(value)
 
 
 class CacheManager:
@@ -620,6 +635,31 @@ class CacheManager:
         processed_path = self.get_absolute_path_by_type(dataset_name, "processed")
         return processed_path / PATIENT_TABLES_DIRNAME
 
+    @staticmethod
+    def _replace_atomically(path: Path, write: Callable[[Path], object]) -> None:
+        """Write via ``write(tmp_path)`` then rename, so readers never see partial files."""
+        tmp_path = path.parent / f".{path.name}.{uuid.uuid4().hex}.tmp"
+        try:
+            write(tmp_path)
+            os.replace(tmp_path, path)
+        finally:
+            tmp_path.unlink(missing_ok=True)
+
+    def patient_tables_generation(self, dataset_name: str) -> str:
+        """Current processed-cache generation; changes whenever the tables are invalidated.
+
+        Loaders capture it when they read the processed cache and key their tables by
+        it, so a loader holding superseded data cannot publish tables that a loader
+        of the reprocessed data would then reuse.
+        """
+        generation_file = (
+            self._patient_tables_dir(dataset_name) / PATIENT_TABLES_GENERATION_FILE
+        )
+        try:
+            return generation_file.read_text(encoding="utf-8").strip()
+        except FileNotFoundError:
+            return INITIAL_PATIENT_TABLES_GENERATION
+
     def save_patient_tables(
         self,
         dataset_name: str,
@@ -629,25 +669,28 @@ class CacheManager:
     ) -> None:
         """Persist per-patient demographics tables as Parquet under a configuration key.
 
-        Best-effort: the tables can always be rebuilt, so write failures are logged
-        rather than raised. Each file is written to a temporary name and renamed so
-        concurrent readers never observe a partially written table.
+        Best-effort: the tables can always be rebuilt, so write failures (including
+        values Parquet cannot represent) are logged rather than raised. The attribute
+        ``value`` column mixes numbers and strings across fields, so it is stored as
+        JSON text and decoded on load. Each file is written to a temporary name and
+        renamed so concurrent readers never observe a partially written table.
         """
         table_dir = self._patient_tables_dir(dataset_name) / key
-        files = (
-            ("demographics.parquet", demographics, None),
-            ("attributes.parquet", attributes, False),
-        )
         try:
+            if "value" in attributes.columns:
+                attributes = attributes.assign(
+                    value=attributes["value"].map(_encode_attribute_value)
+                )
             table_dir.mkdir(parents=True, exist_ok=True)
-            for file_name, frame, index in files:
-                tmp_path = table_dir / f".{file_name}.{uuid.uuid4().hex}.tmp"
-                try:
-                    frame.to_parquet(tmp_path, index=index)
-                    os.replace(tmp_path, table_dir / file_name)
-                finally:
-                    tmp_path.unlink(missing_ok=True)
-        except OSError as exc:
+            self._replace_atomically(
+                table_dir / "demographics.parquet",
+                lambda path: demographics.to_parquet(path),
+            )
+            self._replace_atomically(
+                table_dir / "attributes.parquet",
+                lambda path: attributes.to_parquet(path, index=False),
+            )
+        except _PATIENT_TABLE_IO_ERRORS as exc:
             logger.warning(
                 f"Could not persist patient tables for {dataset_name}: {exc}"
             )
@@ -662,22 +705,32 @@ class CacheManager:
         if not (demographics_file.exists() and attributes_file.exists()):
             return None
         try:
-            return (
-                pd.read_parquet(demographics_file),
-                pd.read_parquet(attributes_file),
-            )
-        except (OSError, ValueError) as exc:
+            demographics = pd.read_parquet(demographics_file)
+            attributes = pd.read_parquet(attributes_file)
+            if "value" in attributes.columns:
+                attributes["value"] = attributes["value"].map(json.loads)
+        except _PATIENT_TABLE_IO_ERRORS as exc:
             logger.warning(
                 f"Ignoring unreadable patient tables for {dataset_name}: {exc}"
             )
             return None
+        return demographics, attributes
 
     def invalidate_patient_tables(self, dataset_name: str) -> None:
-        """Remove all persisted patient tables for a dataset."""
-        try:
-            shutil.rmtree(self._patient_tables_dir(dataset_name))
-        except FileNotFoundError:
-            pass
+        """Start a new processed-cache generation and drop persisted patient tables.
+
+        The generation advances before any table is removed, so stale tables become
+        unreachable even if their removal fails or a concurrent writer recreates one.
+        """
+        table_dir = self._patient_tables_dir(dataset_name)
+        table_dir.mkdir(parents=True, exist_ok=True)
+        self._replace_atomically(
+            table_dir / PATIENT_TABLES_GENERATION_FILE,
+            lambda path: path.write_text(uuid.uuid4().hex, encoding="utf-8"),
+        )
+        for entry in table_dir.iterdir():
+            if entry.is_dir():
+                shutil.rmtree(entry, ignore_errors=True)
 
     def clear_cache(self, dataset_name: Optional[str] = None):
         """

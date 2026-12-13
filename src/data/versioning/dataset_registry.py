@@ -114,6 +114,9 @@ class DatasetRegistry:
         )
         if include_runtime_info:
             self._dataset_runtime_info[dataset_name] = loader.dataset_info
+        else:
+            # The data may have been reprocessed since the summary was computed.
+            self._dataset_runtime_info.pop(dataset_name, None)
         return full_data
 
     def get_patient_demographics(

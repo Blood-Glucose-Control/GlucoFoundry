@@ -63,7 +63,7 @@ logger = logging.getLogger(__name__)
 
 REQUIRED_KEEP_COLUMNS = ["datetime", "patient_id", "bg_mM"]
 #: Bump when the persisted patient-table layout or derivation changes.
-PATIENT_TABLES_FORMAT_VERSION = 1
+PATIENT_TABLES_FORMAT_VERSION = 2
 
 
 def _normalize_demographic_value(canonical: str, value: Any) -> Any:
@@ -169,9 +169,9 @@ class DatasetBase(ABC):
         self.raw_data: Any = None
         self._patient_demographics_cache: pd.DataFrame | None = None
         self._patient_attributes_cache: pd.DataFrame | None = None
-        # True when processed_data was read from the processed cache; only then are
-        # the patient tables persisted/reused (fresh processing may not match the cache).
-        self._processed_from_cache: bool = False
+        # Processed-cache generation processed_data was read under, or None when it was
+        # freshly processed; only cache-backed data persists/reuses the patient tables.
+        self._cache_generation: str | None = None
 
     #: Per-dataset mapping of a raw per-row column name -> canonical demographic
     #: field name (see :data:`src.data.demographics.CANONICAL_DEMOGRAPHICS`).
@@ -388,22 +388,26 @@ class DatasetBase(ABC):
             Sets self.processed_data
         """
         if getattr(self, "use_cached", False):
+            generation = self._current_cache_generation()
             cached_data = self._load_cached_processed_data()
             if cached_data is not None:
                 self.processed_data = cached_data
-                self._processed_from_cache = True
+                self._cache_generation = generation
                 self._reset_patient_tables()
                 return
 
         self._invalidate_persisted_patient_tables()
         processed_data = self._process_and_cache_data()
+        # Again once the new files are written: a concurrent loader may have read
+        # them part-way and captured the generation started above.
+        self._invalidate_persisted_patient_tables()
         if not self._is_processed_patient_data(processed_data):
             raise TypeError(
                 "Processed data must be a dict[str, DataFrame]. "
                 "Child loader returned an invalid processed data shape."
             )
         self.processed_data = self._apply_keep_columns_filter(processed_data)
-        self._processed_from_cache = False
+        self._cache_generation = None
         self._reset_patient_tables()
 
     def get_patient_dataframe(self, patient_id: str) -> pd.DataFrame | None:
@@ -454,8 +458,9 @@ class DatasetBase(ABC):
         computed on first access after the dataset is loaded and cached in memory;
         when the processed data came from the processed cache it is also persisted
         there as Parquet, keyed by the settings it depends on (``keep_columns``,
-        :attr:`DEMOGRAPHIC_COLUMN_MAP` and the canonical field definitions), and
-        dropped whenever the dataset is reprocessed. It is **not** cached while
+        :attr:`DEMOGRAPHIC_COLUMN_MAP` and the canonical field definitions) and by
+        the processed-cache generation it was read under, and dropped whenever the
+        dataset is reprocessed. It is **not** cached while
         ``processed_data`` is absent, so accessing it before
         ``load_data()`` returns an empty frame and a later access after loading
         recomputes rather than returning a stale empty result.
@@ -470,7 +475,7 @@ class DatasetBase(ABC):
         self._patient_attributes_cache = None
 
     def _invalidate_persisted_patient_tables(self) -> None:
-        """Drop persisted patient tables before reprocessing.
+        """Start a new processed-cache generation, dropping persisted patient tables.
 
         Loaders may write processed files without ``save_full_processed_data``, so
         fresh processing invalidates the derived tables here as well.
@@ -479,16 +484,28 @@ class DatasetBase(ABC):
         if cache_manager is not None:
             cache_manager.invalidate_patient_tables(self.dataset_name)
 
+    def _current_cache_generation(self) -> str | None:
+        """Generation to record before reading the processed cache (None without one)."""
+        cache_manager: CacheManager | None = getattr(self, "cache_manager", None)
+        if cache_manager is None:
+            return None
+        return cache_manager.patient_tables_generation(self.dataset_name)
+
     def _patient_tables_key(self) -> str:
-        """Identify the persisted patient tables by the settings they depend on."""
+        """Identify the persisted patient tables by their inputs.
+
+        Covers the processed-cache generation and the settings the tables depend on.
+        Map order is kept because earlier mapped columns take precedence.
+        """
         payload = {
             "format": PATIENT_TABLES_FORMAT_VERSION,
+            "generation": self._cache_generation,
             "keep_columns": self._get_effective_keep_columns(),
-            "column_map": sorted(self.DEMOGRAPHIC_COLUMN_MAP.items()),
-            "canonical_fields": sorted(
+            "column_map": list(self.DEMOGRAPHIC_COLUMN_MAP.items()),
+            "canonical_fields": [
                 (f.name, f.kind.value, f.temporality.value)
                 for f in CANONICAL_DEMOGRAPHICS.values()
-            ),
+            ],
         }
         encoded = json.dumps(payload, sort_keys=True).encode()
         return hashlib.md5(encoded).hexdigest()[:12]
@@ -505,7 +522,7 @@ class DatasetBase(ABC):
             return
 
         cache_manager: CacheManager | None = getattr(self, "cache_manager", None)
-        if cache_manager is None or not self._processed_from_cache:
+        if cache_manager is None or self._cache_generation is None:
             tables = (
                 self._build_patient_demographics(),
                 self._build_patient_attributes(),

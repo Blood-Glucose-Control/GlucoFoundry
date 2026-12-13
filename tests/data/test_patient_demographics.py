@@ -40,7 +40,9 @@ def _loader(
     loader.processed_data = processed_data
     if cache_manager is not None:
         loader.cache_manager = cache_manager
-    loader._processed_from_cache = from_cache
+    loader._cache_generation = (
+        loader._current_cache_generation() if from_cache else None
+    )
     return loader
 
 
@@ -268,4 +270,77 @@ def test_failed_patient_table_write_is_not_fatal(tmp_path, monkeypatch) -> None:
     loader = _persisted_loader(cache_manager, pd_in)
     assert loader.patient_demographics.loc["p1", "sex"] == "F"
     tables_dir = cache_manager._patient_tables_dir("aleppo_2017")
-    assert not [p for p in tables_dir.rglob("*") if p.is_file()]
+    assert not list(tables_dir.glob("*/*"))  # no partial table files left behind
+
+
+def test_mixed_type_attribute_values_round_trip(tmp_path, monkeypatch) -> None:
+    from src.data.cache_manager import CacheManager
+
+    cache_manager = CacheManager(cache_root=str(tmp_path))
+    pd_in = {"p1": _patient_frame(hba1c_pct=7, device="Dexcom", bmi=24.5)}
+    cache_manager.save_full_processed_data("aleppo_2017", pd_in)
+    built = _persisted_loader(cache_manager, pd_in).patient_attributes
+
+    def _fail_build(self):
+        raise AssertionError("persisted tables should be read, not rebuilt")
+
+    monkeypatch.setattr(DatasetBase, "_build_patient_attributes", _fail_build)
+    reloaded = _persisted_loader(cache_manager, pd_in).patient_attributes
+    pd.testing.assert_frame_equal(reloaded, built)
+    values = dict(zip(reloaded["field"], reloaded["value"]))
+    assert values == {"bmi": 24.5, "device": "Dexcom", "hba1c_pct": 7}
+    assert type(values["hba1c_pct"]) is int
+
+
+def test_unserializable_patient_tables_are_not_fatal(tmp_path) -> None:
+    from src.data.cache_manager import CacheManager
+
+    cache_manager = CacheManager(cache_root=str(tmp_path))
+    # A continuous column mixing numbers and strings cannot be written as Parquet.
+    pd_in = {
+        "p1": _patient_frame(age_at_diagnosis=12.0),
+        "p2": _patient_frame(age_at_diagnosis="unknown"),
+    }
+    cache_manager.save_full_processed_data("aleppo_2017", pd_in)
+    loader = _persisted_loader(cache_manager, pd_in)
+    assert loader.patient_demographics.loc["p2", "age_at_diagnosis"] == "unknown"
+    key = loader._patient_tables_key()
+    assert cache_manager.load_patient_tables("aleppo_2017", key) is None
+
+
+def test_superseded_loader_cannot_publish_stale_tables(tmp_path) -> None:
+    from src.data.cache_manager import CacheManager
+
+    cache_manager = CacheManager(cache_root=str(tmp_path))
+    old_data = {"p1": _patient_frame(sex="F")}
+    new_data = {"p1": _patient_frame(sex="M")}
+    cache_manager.save_full_processed_data("aleppo_2017", old_data)
+    superseded = _persisted_loader(cache_manager, old_data)
+
+    cache_manager.save_full_processed_data("aleppo_2017", new_data)  # reprocessed
+    assert superseded.patient_demographics.loc["p1", "sex"] == "F"  # persists late
+
+    current = _persisted_loader(cache_manager, new_data)
+    assert current.patient_demographics.loc["p1", "sex"] == "M"
+
+
+def test_reordered_column_map_does_not_reuse_tables(tmp_path) -> None:
+    from src.data.cache_manager import CacheManager
+
+    cache_manager = CacheManager(cache_root=str(tmp_path))
+    pd_in = {"p1": _patient_frame(Sex="F", gender="M")}
+    cache_manager.save_full_processed_data("aleppo_2017", pd_in)
+
+    def _mapped_loader(column_map):
+        return _loader(
+            pd_in,
+            demographic_map=column_map,
+            cache_manager=cache_manager,
+            from_cache=True,
+            dataset_name="aleppo_2017",
+        )
+
+    sex_first = _mapped_loader({"Sex": "sex", "gender": "sex"})
+    assert sex_first.patient_demographics.loc["p1", "sex"] == "F"
+    gender_first = _mapped_loader({"gender": "sex", "Sex": "sex"})
+    assert gender_first.patient_demographics.loc["p1", "sex"] == "M"
