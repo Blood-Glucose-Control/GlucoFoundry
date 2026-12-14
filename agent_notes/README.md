@@ -13,6 +13,8 @@ phase/task tracking detail.
   tracker (status + PR/issue refs); refreshed during work, not auto-synced.
 - `diagrams/` — general-audience GlucoFoundry workflow flowchart (Mermaid source,
   matplotlib render scripts, exported PNG/SVG) + explainer plots.
+- `issue-191-dataset-umbrella.md` — sequencing and findings for the non-T1D
+  dataset expansion (#191 and its sub-issues).
 
 ## Archived (previous nocturnal / metabonet reorg — kept for the record)
 

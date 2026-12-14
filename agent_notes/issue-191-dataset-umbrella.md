@@ -1,0 +1,42 @@
+# Issue #191: non-T1D dataset umbrella
+
+Handoff note for the T2D / prediabetes / normoglycemic dataset expansion.
+GitHub issues are the source of truth; this note records sequencing and
+findings that don't belong in public docs.
+
+## Issue map
+
+| Issue | Scope | Depends on |
+|---|---|---|
+| #200 | Dataset onboarding gate: checklist, Copilot instructions, contract suite, READMEs | — |
+| #201 | `diabetes_type` gains `prediabetes` / `none`; decide how HbA1c-derived labels are recorded (see the comment on #201) | — |
+| #202 | Direct-download (`URL`) source type with checksums | — |
+| #214 | CGMacros `bio.csv` demographics | #201 |
+| #206 | BIG IDEAs (`big_ideas`) | #200; #201 for labels |
+| #207 | BUT CGM (`but_cgm`) | #200; #201 for labels |
+| #208 | Colás 2019 (`colas_2019`) | #200; #201 for labels |
+| #209 | Hall 2018 (`hall_2018`) | #200; #201 for labels |
+| #210 | Sugimoto 2025 (`sugimoto_2025`; listed as "Kuroda") | #200 |
+| #213 | ShanghaiT2DM (`shanghai_t2dm`) | #200 (licence confirmation) |
+| #211 | Park 2025: scoping only (public cgmdb data is Wu 2025 meal windows) | decision |
+| #212 | Metwally 2024: scoping only (release is OGTT windows) | decision |
+
+Related, not sub-issues of #191:
+- #203: backfill synthetic loader tests for aleppo/brown/lynch, which removes the contract-suite exemptions.
+- #204: move patient-ID prefixes into `DatasetSpec`.
+- #205: Tamborlane loader ignores `DeviceDtTm`, so it assigns synthetic timestamps.
+
+## Recommended order
+
+1. Merge #200, so every loader PR has the checklist and contract suite.
+2. #201, then #214. CGMacros is already loaded, so this is the cheapest win for labelled non-T1D data.
+3. Loaders with clean licences and labels: #209 (Hall), #206 (BIG IDEAs), #207 (BUT CGM), #208 (Colás).
+4. #210, then #213 once its licence is confirmed. #202 is optional and can land at any point. Retrofitting the open-access loaders to it is a small follow-up.
+5. #211 and #212 only after a scoping decision.
+
+## Findings worth remembering
+
+- Fact-check sources: PhysioNet landing pages, the PLOS supporting-information files, the Zenodo and figshare APIs, and cgmdb.stanford.edu. The details are written into each sub-issue body.
+- Hall 2018 is reused by Sugimoto 2025 as its validation set, so don't treat them as independent cohorts.
+- Park 2025, Metwally 2024 and Wu 2025 come from the same Stanford trial (NCT03919877), so participants likely overlap.
+- Local raw copies of Colás and Hall exist on the lab machine under `cache/data/`. Earlier EDA notebooks for both are in git history (`f44be4d:docs-internal/notebooks/0.02-cjr-colas_eda.ipynb`, `0.03-cjr-hall_eda.ipynb`).
