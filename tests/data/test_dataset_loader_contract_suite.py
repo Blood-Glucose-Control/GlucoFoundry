@@ -15,6 +15,7 @@ import importlib
 import inspect
 import re
 from pathlib import Path
+from typing import Callable
 
 import pytest
 
@@ -122,14 +123,66 @@ def test_registered_spec_matches_package(name: str) -> None:
     assert spec.config.cache_path == name
 
 
+def _get_loader_call_error(factory: Callable[..., object]) -> str | None:
+    """Why ``get_loader()``'s keyword call to ``factory`` would fail, if it would."""
+    forwarded = {
+        param.name: param.default
+        for param in inspect.signature(get_loader).parameters.values()
+        if param.name != "data_source_name"
+    }
+    signature = inspect.signature(factory)
+    try:
+        signature.bind(**forwarded)
+    except TypeError as exc:
+        return str(exc)
+    # With **kwargs, a positional-only parameter of the same name binds fine but
+    # never receives the forwarded value.
+    shadowed = [
+        name
+        for name in forwarded
+        if name in signature.parameters
+        and signature.parameters[name].kind is inspect.Parameter.POSITIONAL_ONLY
+    ]
+    if shadowed:
+        return f"positional-only parameters cannot receive keywords: {shadowed}"
+    return None
+
+
 @pytest.mark.parametrize("name", BUILTIN_DATASETS)
 def test_loader_factory_accepts_get_loader_kwargs(name: str) -> None:
-    expected = set(inspect.signature(get_loader).parameters) - {"data_source_name"}
-    params = inspect.signature(get_dataset_spec(name).loader_factory).parameters
-    if any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()):
-        return
-    missing = sorted(expected - set(params))
-    assert not missing, f"{name} loader_factory is missing get_loader kwargs {missing}"
+    error = _get_loader_call_error(get_dataset_spec(name).loader_factory)
+    assert error is None, f"get_loader() cannot call the {name} loader_factory: {error}"
+
+
+def _positional_only_factory(
+    keep_columns=None,
+    /,
+    *,
+    use_cached=False,
+    parallel=True,
+    max_workers=14,
+    load_all=False,
+): ...
+
+
+def _shadowed_positional_only_factory(keep_columns=None, /, **kwargs): ...
+
+
+def _extra_required_factory(raw_path, **kwargs): ...
+
+
+@pytest.mark.parametrize(
+    "factory",
+    [
+        _positional_only_factory,
+        _shadowed_positional_only_factory,
+        _extra_required_factory,
+    ],
+)
+def test_loader_factory_check_rejects_incompatible_signatures(
+    factory: Callable[..., object],
+) -> None:
+    assert _get_loader_call_error(factory) is not None
 
 
 @pytest.mark.parametrize("name", BUILTIN_DATASETS)
