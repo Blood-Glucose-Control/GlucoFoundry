@@ -9,7 +9,7 @@ findings that don't belong in public docs.
 | Issue | Scope | Depends on |
 |---|---|---|
 | #200 | Dataset onboarding gate: checklist, Copilot instructions, contract suite, READMEs | — |
-| #201 | `diabetes_type` gains `prediabetes` / `none`; decide how HbA1c-derived labels are recorded (see the comment on #201) | — |
+| #201 | `diabetes_type` gains `prediabetes` / `none`; decide what `none` means for cohort-level "no prior diagnosis" labels (see the comment on #201) | — |
 | #202 | Direct-download (`URL`) source type with checksums | — |
 | #214 | CGMacros `bio.csv` demographics | #201 |
 | #206 | BIG IDEAs (`big_ideas`) | #200; #201 for labels |
@@ -37,6 +37,7 @@ Related, not sub-issues of #191:
 ## Findings worth remembering
 
 - Fact-check sources: PhysioNet landing pages, the PLOS supporting-information files, the Zenodo and figshare APIs, and cgmdb.stanford.edu. The details are written into each sub-issue body.
+- Diabetes status comes from the sources in three forms: a label column (Hall), a source-defined HbA1c rule with released HbA1c (CGMacros, BIG IDEAs), or a cohort-level inclusion criterion (ShanghaiT2DM, BUT CGM, Colás, Sugimoto). Apply each source's own rule; thresholds differ between sources.
 - Hall 2018 is reused by Sugimoto 2025 as its validation set, so don't treat them as independent cohorts.
 - Park 2025, Metwally 2024 and Wu 2025 come from the same Stanford trial (NCT03919877), so participants likely overlap.
 - Local raw copies of Colás and Hall exist on the lab machine under `cache/data/`. Earlier EDA notebooks for both are in git history (`f44be4d:docs-internal/notebooks/0.02-cjr-colas_eda.ipynb`, `0.03-cjr-hall_eda.ipynb`).
