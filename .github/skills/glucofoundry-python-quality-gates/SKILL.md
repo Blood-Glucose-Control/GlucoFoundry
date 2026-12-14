@@ -1,6 +1,6 @@
 ---
 name: glucofoundry-python-quality-gates
-description: Repository quality gate for Python edits. Use whenever changing Python files, especially src/models, schema adapters, or workflow model wiring.
+description: Repository quality gate for Python edits. Use whenever changing Python files, especially src/models, schema adapters, workflow model wiring, or dataset loaders under src/data.
 ---
 
 # GlucoFoundry Python Quality Gates
@@ -26,6 +26,18 @@ If changes touch model-family code or model wiring (for example `src/models/*`,
 1. Open and follow `docs/architecture/model-implementation-quality-checklist.md`.
 2. Use its PR acceptance items as a merge gate.
 3. Include checklist-driven validation in the final report.
+
+## 2b) Dataset-change checklist requirement
+
+If changes touch dataset loaders or their wiring (for example
+`src/data/diabetes_datasets/*`, `src/data/dataset_configs.py`,
+`src/data/loader_registry.py`, `src/data/utils/patient_id.py`, or
+`src/data/demographics.py`):
+
+1. Open and follow `docs/architecture/dataset-implementation-quality-checklist.md`.
+2. Use its PR acceptance items as a merge gate.
+3. Run `pytest -q tests/data/test_dataset_loader_contract_suite.py` and the
+   dataset's own synthetic-fixture tests; report both in the final report.
 
 ## 3) Validation order
 

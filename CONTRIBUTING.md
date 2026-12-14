@@ -94,6 +94,18 @@ When bumping a core dependency across a major version, validate
 - CI/CD, caching, logging, and developer-workflow improvements
 - Tutorials, guides, and architecture documentation
 
+## Adding a new dataset
+
+Dataset loaders are self-contained packages under
+`src/data/diabetes_datasets/<name>/`. Each one registers itself through a
+`register.py`, so no core module needs to import it. Before writing a loader,
+open an issue with the **New dataset** template. It records the licence, how
+the data is accessed and the cohort. Then follow the
+[Dataset Implementation Quality Checklist](docs/architecture/dataset-implementation-quality-checklist.md),
+whose PR acceptance items are the merge gate. Tests use synthetic fixtures
+only; never commit raw data. Private datasets belong in a downstream fork, not
+in this repository.
+
 ## Adding a new experiment
 
 Experiments are **droppable recipes** that import the pure `src/` core and

@@ -8,6 +8,7 @@ The DCLP3 study compared Closed-Loop Control (Control-IQ) vs Sensor-Augmented Pu
 - **Duration**: ~6 months per patient (Baseline + Post Randomization periods)
 - **CGM**: Dexcom G6, 5-minute intervals
 - **Pump**: Tandem t:slim X2 with Control-IQ
+- **License**: No named license; use is governed by the Jaeb public-dataset terms of use accepted at download (study-specific attribution required, data provided without warranty). See https://public.jaeb.org/dataset/573.
 
 ## Download Instructions
 

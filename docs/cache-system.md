@@ -57,13 +57,18 @@ cache.clear_cache()
 
 ## Adding a dataset
 
-1. Register the dataset in `src/data/dataset_configs.py` with its `source`
-   (`DatasetSourceType`), `required_files`, and — depending on the source — a
-   `hf_dataset_id` (HuggingFace) or `cache_path` (local).
-2. Add the loader under `src/data/diabetes_datasets/<name>/`.
+1. Add the loader package under `src/data/diabetes_datasets/<name>/`, with a
+   `register.py` that registers a `DatasetSpec` (name, `DatasetConfig`, loader
+   factory). The registry discovers it automatically.
+2. In its `DatasetConfig`, set the `source` (`DatasetSourceType`),
+   `required_files`, and, depending on the source, a `hf_dataset_id`
+   (HuggingFace) or `cache_path` (local). Built-in datasets define the config in
+   `src/data/dataset_configs.py`.
 
-See [Data Preparation](user-guide/datasets/data-preparation.md) for the full
-loader and standardization contract.
+See [Data Preparation](user-guide/datasets/data-preparation.md) for the data
+format, and the
+[Dataset Implementation Quality Checklist](architecture/dataset-implementation-quality-checklist.md)
+for the full loader contract.
 
 ## Troubleshooting
 
