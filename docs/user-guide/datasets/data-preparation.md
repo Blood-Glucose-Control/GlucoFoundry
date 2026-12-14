@@ -50,46 +50,45 @@ All datasets are transformed into a standardized format for our benchmark pipeli
 
 ### Optional Columns (Enhance Features but Don't Block Processing)
 
-| Column       | Type    | Description                                       | Source           | Notes                    |
-| ------------ | ------- | ------------------------------------------------- | ---------------- | ------------------------ |
-| `dose_units` | `float` | Insulin dose in units                             | Original dataset | Enables IOB calculation  |
-| `food_g`     | `float` | Carbohydrate intake in grams                      | Original dataset | Enables COB calculation  |
-| `msg_type`   | `str`   | Message type indicator ('ANNOUNCE_MEAL' or empty) | Derived          | -                        |
-| `rate`       | `float` | Basal insulin rate in U/hr                        | Original dataset | Enables basal rollover   |
+| Column                | Type    | Description                                       | Source           | Notes                    |
+| --------------------- | ------- | ------------------------------------------------- | ---------------- | ------------------------ |
+| `dose_units`          | `float` | Insulin dose in units                             | Original dataset | Enables IOB calculation  |
+| `carbohydrate_g`      | `float` | Carbohydrate intake in grams                      | Original dataset | Enables COB calculation  |
+| `msg_type`            | `str`   | Message type indicator ('ANNOUNCE_MEAL' or empty) | Derived          | -                        |
+| `rate`                | `float` | Basal insulin rate in U/hr                        | Original dataset | Enables basal rollover   |
+| `basal_duration_mins` | `float` | Duration of a basal rate in minutes               | Original dataset | Used with `rate`         |
+
+Use these canonical names. The preprocessing pipeline rejects legacy names
+such as `food_g`.
 
 ### Derived Physiological Features
 
 These columns are computed by the preprocessing pipeline. If the source column is missing or all NaN, these will be set to NaN.
 
-| Column                 | Type    | Description                              | Source                    |
-| ---------------------- | ------- | ---------------------------------------- | ------------------------- |
-| `cob`                  | `float` | Carbohydrates on board in grams          | Derived from `food_g`     |
-| `carb_availability`    | `float` | Estimated total carbohydrates in blood   | Derived from `food_g`     |
-| `iob`                  | `float` | Insulin on board in units                | Derived from `dose_units` |
-| `insulin_availability` | `float` | Insulin in plasma                        | Derived from `dose_units` |
+| Column                 | Type    | Description                              | Source                        |
+| ---------------------- | ------- | ---------------------------------------- | ----------------------------- |
+| `cob`                  | `float` | Carbohydrates on board in grams          | Derived from `carbohydrate_g` |
+| `carb_availability`    | `float` | Estimated total carbohydrates in blood   | Derived from `carbohydrate_g` |
+| `iob`                  | `float` | Insulin on board in units                | Derived from `dose_units`     |
+| `insulin_availability` | `float` | Insulin in plasma                        | Derived from `dose_units`     |
 
 !!! note "CGM-Only Datasets"
     CGM-only datasets (e.g., some Type 2 diabetes patients, pre-training scenarios) are supported. The pipeline will skip COB/IOB calculations and set those features to NaN if the source columns are missing.
 
 ### Optional Activity Metrics
-These columns are available but not typically used in statistical models:
+These columns are included when the source records them:
 
-| Column       | Type    | Description                            |
-| ------------ | ------- | -------------------------------------- |
-| `cals-0:00`  | `float` | Total calories burnt in last 5 minutes |
-| `steps-0:00` | `float` | Number of steps taken                  |
-| `hr-0:00`    | `float` | Heart rate                             |
+| Column       | Type    | Description                              |
+| ------------ | ------- | ---------------------------------------- |
+| `calories`   | `float` | Calories burned                          |
+| `step_count` | `float` | Number of steps taken                    |
+| `hr_bpm`     | `float` | Heart rate in beats per minute           |
+| `activity`   | `float` | Activity measure, as provided by source  |
 
 ### Dataset-Specific Features
 
-#### Kaggle Dataset
-| Column | Type           | Description                                                      |
-| ------ | -------------- | ---------------------------------------------------------------- |
-| `time` | `pd.Timestamp` | Time of day (HH:MM:SS) - Used to determine patient interval type |
-
-#### Lynch Dataset
-
-#### Aleppo Dataset
+Each dataset documents its additional columns in the "Output Columns" section
+of its README (`src/data/diabetes_datasets/<name>/README.md`).
 
 ### Patient Demographics
 
@@ -121,89 +120,38 @@ anchor timestamp. Nocturnal evaluation runs write this per-episode snapshot to
 `patient_id` and `anchor`. The file is only written when the dataset provides
 demographic fields.
 
-## Dataset Standardization Process
+## Adding a Dataset
 
-To add a new dataset to the pipeline, follow these steps:
+Each dataset is a self-contained package under
+`src/data/diabetes_datasets/<name>/` that registers itself with the loader
+registry, so no core module needs to import it:
 
-### 1. Directory Structure
 ```
-cache/data/{dataset_name}/
-│   ├── raw/                    # Original data files
-│   |   └── .gitkeep
-│   └── processed/              # Processed and cached data
-|   |   └── .gitkeep
-src/data/diabetes_datasets/
-├── ${dataset_name}/
-│   ├── __init__.py             # Data initialization
-│   ├── ${dataset_name}.py      # Data loader class
-│   ├── data_cleaner.py         # Data cleaning functions specific ONLY to this dataset
-│   └── README.md               # Instructions on how to access raw data, and where it should go.
+src/data/diabetes_datasets/<name>/
+├── __init__.py
+├── <name>.py          # DatasetBase subclass (the loader)
+├── data_cleaner.py    # dataset-specific raw -> standard transformations
+├── register.py        # register_dataset(DatasetSpec(...))
+└── README.md          # licence, download steps, output columns, citation
 ```
 
-### 2. Implementation Steps
-
-#### 2.1 Create Data Loader
-- Create a new file: `src/data/diabetes_datasets/${dataset_name}/${dataset_name}.py`
-- Inherit from `DatasetBase` class
-- Implement caching mechanism to avoid reprocessing
-- Raw data should be fetchd via API of the host if available (We are thinking of just hosting a private HF datasets now)
-```python
-class ${DatasetName}Loader(DatasetBase):
-    def __init__(self, cache=True):
-        super().__init__()
-        self.cache = cache
-        # Implementation details...
-```
-
-#### 2.2 Data Cleaning and Transformation
-Implement a data cleaner that performs the following steps in order:
-
-1. **Column Standardization**
-      - Map original column names to standardized format
-      - Ensure all required columns are present
-      - Ensure `datatime` column exists
-      - Convert data types as needed
-
-2. **Data Cleaning**
-      - Remove duplicate entries
-      - Handle missing values
-      - Validate data ranges
-
-3. **Time Series Processing**
-      - Call `data_transforms.ensure_regular_time_intervals(cleaned_df)`
-      - This creates missing rows to maintain consistent intervals
-      - Missing data will be imputed in the benchmark pipeline
-
-4. **Derived Features**
-      - Generate carbohydrate-related features:
-         ```python
-         data_transforms.create_cob_and_carb_availability_cols(df)
-         ```
-      - Generate insulin-related features:
-         ```python
-         data_transforms.create_iob_and_ins_availability_cols(df)
-         ```
-#### 2.3 Running the loader
-
-Invoke the loader to process and cache a dataset (run on whatever compute you
-have — local or a cluster; GlucoFoundry does not prescribe a scheduler):
+The loader reads raw files from `cache/data/<name>/raw/`, maps them onto the
+columns above, runs each patient through `preprocessing_pipeline`
+(`src/data/preprocessing/pipeline.py`), and caches the result under
+`cache/data/<name>/processed/`. Once registered, the dataset is available by
+name:
 
 ```python
 from src.data.diabetes_datasets.data_loader import get_loader
 
-loader = get_loader(
-    data_source_name="{dataset}",
-    use_cached=False,
-    parallel=True,
-    max_workers=30,
-)
+loader = get_loader("<name>", use_cached=False, parallel=True, max_workers=8)
 ```
 
-### 3. Documentation
-Document all the changes
-
-### 4. Reference Implementation
-See `src/data/diabetes_datasets/aleppo_2017/` for a working example of dataset implementation.
+Follow the
+[Dataset Implementation Quality Checklist](../../architecture/dataset-implementation-quality-checklist.md)
+for the full contract, the README and test requirements, and the PR acceptance
+items. `src/data/diabetes_datasets/cgmacros/` is a compact reference
+implementation.
 
 ## Future Improvements
    - Rename `bg-0:00` to `bg_mgdl-0:00` to explicitly include units
@@ -211,4 +159,3 @@ See `src/data/diabetes_datasets/aleppo_2017/` for a working example of dataset i
    - Standardize time interval handling across all datasets
    - Implement automated data validation checks
    - Add data quality metrics reporting
-   - Create dataset-specific documentation templates

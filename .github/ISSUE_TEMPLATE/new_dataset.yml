@@ -1,0 +1,74 @@
+name: New dataset
+description: Propose adding a CGM dataset loader.
+title: "Add dataset loader: <dataset name>"
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for proposing a dataset. Loaders must follow the
+        [Dataset Implementation Quality Checklist](https://github.com/Blood-Glucose-Control/GlucoFoundry/blob/main/docs/architecture/dataset-implementation-quality-checklist.md).
+        Fill in what you know and write "unknown" for anything you haven't verified yet.
+  - type: input
+    id: name
+    attributes:
+      label: Dataset and proposed loader name
+      description: Human-readable name and a lowercase snake_case loader name (for example `hall_2018`).
+    validations:
+      required: true
+  - type: textarea
+    id: source
+    attributes:
+      label: Source and citation
+      description: Landing page URL, paper citation or DOI, and the original host if a third party redistributes it.
+    validations:
+      required: true
+  - type: input
+    id: license
+    attributes:
+      label: Licence or data-use terms
+      description: As stated by the host, for example CC BY 4.0, CC BY-NC-SA 4.0, or the host's terms.
+    validations:
+      required: true
+  - type: dropdown
+    id: access
+    attributes:
+      label: Access
+      options:
+        - Open direct download
+        - Free registration required
+        - Credentialed access or data-use agreement
+        - Unknown
+    validations:
+      required: true
+  - type: textarea
+    id: cohort
+    attributes:
+      label: Cohort
+      description: Participant count and population (type 1 / type 2 / prediabetes / no diabetes), and study duration.
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: CGM device(s) and sampling interval
+      placeholder: "e.g. Dexcom G6, 5 min"
+  - type: textarea
+    id: modalities
+    attributes:
+      label: Other modalities and demographics
+      description: Meals, insulin, wearables, labs; demographic fields available (diabetes status, age, sex, HbA1c, BMI).
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: File format and layout, known data issues, de-identification or date shifting.
+  - type: checkboxes
+    id: ack
+    attributes:
+      label: Checklist
+      options:
+        - label: The data is de-identified and its licence or terms allow research use.
+          required: true
+        - label: The loader will use synthetic test fixtures; raw data will not be committed.
+          required: true
