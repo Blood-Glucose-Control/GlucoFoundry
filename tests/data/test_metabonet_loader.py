@@ -142,6 +142,53 @@ def test_metabonet_loader_load_all_materializes_processed_data(
     assert "cgm_device" not in loader.processed_data[patient_101_id].columns
 
 
+def test_metabonet_persists_patient_tables_on_cache_hit_and_drops_on_reprocess(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    cache_manager = CacheManager(cache_root=str(tmp_path))
+    _write_metabonet_split_files(
+        cache_manager.get_absolute_path_by_type("metabonet", "raw")
+    )
+    monkeypatch.setattr(metabonet_module, "get_cache_manager", lambda: cache_manager)
+    kwargs = {"load_all": True, "eager_load_test_data": False}
+
+    MetabonetDataLoader(use_cached=False, **kwargs)
+    cached = MetabonetDataLoader(use_cached=True, **kwargs)
+    assert cached._cache_generation is not None
+    _ = cached.patient_demographics
+    key = cached._patient_tables_key()
+    assert cache_manager.load_patient_tables("metabonet", key) is not None
+
+    fresh = MetabonetDataLoader(use_cached=False, **kwargs)
+    assert fresh._cache_generation is None
+    assert cache_manager.load_patient_tables("metabonet", key) is None
+
+
+def test_metabonet_skips_table_persistence_when_reprocessed_during_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    cache_manager = CacheManager(cache_root=str(tmp_path))
+    _write_metabonet_split_files(
+        cache_manager.get_absolute_path_by_type("metabonet", "raw")
+    )
+    monkeypatch.setattr(metabonet_module, "get_cache_manager", lambda: cache_manager)
+    kwargs = {"load_all": True, "eager_load_test_data": False}
+    MetabonetDataLoader(use_cached=False, **kwargs)
+
+    read_cache = MetabonetDataLoader._load_cached_processed_data
+
+    def _read_while_reprocessed(self):
+        cache_manager.invalidate_patient_tables("metabonet")
+        return read_cache(self)
+
+    monkeypatch.setattr(
+        MetabonetDataLoader, "_load_cached_processed_data", _read_while_reprocessed
+    )
+    loader = MetabonetDataLoader(use_cached=True, **kwargs)
+    assert loader.processed_data
+    assert loader._cache_generation is None
+
+
 def test_metabonet_loader_load_test_data_returns_nested_segments(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
