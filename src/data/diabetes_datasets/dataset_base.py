@@ -525,16 +525,18 @@ class DatasetBase(ABC):
     def _patient_tables_key(self) -> str:
         """Identify the persisted patient tables by their inputs.
 
-        Covers the processed-cache generation and the settings the tables depend on.
-        Map order is kept because earlier mapped columns take precedence.
+        Covers the processed-cache generation and the settings the tables depend on,
+        including value maps and vocabularies, so changing either rebuilds the tables.
+        Column-map order is kept because earlier mapped columns take precedence.
         """
         payload = {
             "format": PATIENT_TABLES_FORMAT_VERSION,
             "generation": self._cache_generation,
             "keep_columns": self._get_effective_keep_columns(),
             "column_map": list(self.DEMOGRAPHIC_COLUMN_MAP.items()),
+            "value_map": self.DEMOGRAPHIC_VALUE_MAP,
             "canonical_fields": [
-                (f.name, f.kind.value, f.temporality.value)
+                (f.name, f.kind.value, f.temporality.value, f.categories)
                 for f in CANONICAL_DEMOGRAPHICS.values()
             ],
         }

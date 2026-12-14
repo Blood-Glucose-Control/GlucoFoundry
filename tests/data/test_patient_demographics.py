@@ -184,10 +184,11 @@ def test_lynch_mapping_declares_diabetes_type() -> None:
     assert Lynch2022DataLoader.DEMOGRAPHIC_VALUE_MAP == T1D_VALUE_MAP
 
 
-def _persisted_loader(cache_manager, processed_data):
+def _persisted_loader(cache_manager, processed_data, **loader_kwargs):
     # aleppo_2017 is a registered dataset, so CacheManager can resolve its cache path.
     return _loader(
         processed_data,
+        **loader_kwargs,
         cache_manager=cache_manager,
         from_cache=True,
         dataset_name="aleppo_2017",
@@ -233,6 +234,39 @@ def test_resaving_processed_data_invalidates_persisted_patient_tables(tmp_path) 
 
     cache_manager.save_full_processed_data("aleppo_2017", pd_in)
     assert cache_manager.load_patient_tables("aleppo_2017", key) is None
+
+
+def test_changed_value_map_rebuilds_persisted_tables(tmp_path) -> None:
+    from src.data.cache_manager import CacheManager
+
+    cache_manager = CacheManager(cache_root=str(tmp_path))
+    pd_in = {"p1": _patient_frame(type=1)}
+    cache_manager.save_full_processed_data("aleppo_2017", pd_in)
+
+    def _diabetes_type(label: str) -> str:
+        loader = _persisted_loader(
+            cache_manager,
+            pd_in,
+            demographic_map={"type": "diabetes_type"},
+            value_map={"diabetes_type": {"1": label}},
+        )
+        return loader.patient_demographics.loc["p1", "diabetes_type"]
+
+    assert _diabetes_type("t2d") == "t2d"  # persisted under the first map
+    assert _diabetes_type("t1d") == "t1d"  # a corrected map is not served stale
+
+
+def test_vocabulary_change_changes_patient_tables_key(monkeypatch) -> None:
+    from dataclasses import replace
+
+    from src.data.diabetes_datasets import dataset_base
+
+    loader = _loader({"p1": _patient_frame(sex="F")})
+    before = loader._patient_tables_key()
+    fields = dict(dataset_base.CANONICAL_DEMOGRAPHICS)
+    fields["sex"] = replace(fields["sex"], categories=("F", "M"))
+    monkeypatch.setattr(dataset_base, "CANONICAL_DEMOGRAPHICS", fields)
+    assert loader._patient_tables_key() != before
 
 
 def test_persisted_empty_attributes_keep_built_schema(tmp_path) -> None:
