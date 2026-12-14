@@ -26,7 +26,7 @@ class _RegistryStub:
         return self._config
 
     def load_dataset_with_split(
-        self, dataset_name: str
+        self, dataset_name: str, *, include_runtime_info: bool = False
     ) -> tuple[pd.DataFrame, pd.DataFrame]:
         return self._train_data.copy(), self._holdout_data.copy()
 

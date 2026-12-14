@@ -35,7 +35,8 @@ class DatasetRegistry:
         self._loaded_configs: Dict[str, HoldoutConfig] = {}
         self._split_metadata: Dict[str, Dict] = {}  # dataset_name -> split metadata
         self._dataset_runtime_info: Dict[str, Dict[str, object]] = {}
-        # dataset_name -> (static per-patient table, time-varying interval table)
+        # dataset_name -> (static per-patient table, time-varying interval table).
+        # Only these small tables are kept; the loader and its processed data are not.
         self._demographics: Dict[str, Tuple[pd.DataFrame, pd.DataFrame]] = {}
 
     def get_split_metadata(self, dataset_name: Optional[str] = None) -> Dict:
@@ -84,26 +85,38 @@ class DatasetRegistry:
             logger.error(f"Error loading holdout config for {dataset_name}: {e}")
             return None
 
-    def load_dataset(self, dataset_name: str) -> dict[str, pd.DataFrame]:
+    def load_dataset(
+        self, dataset_name: str, *, include_runtime_info: bool = False
+    ) -> dict[str, pd.DataFrame]:
         """Load full dataset without applying holdout split.
+
+        The demographics tables are captured from the loader; on repeat loads they
+        are read from the persisted cache rather than rebuilt.
 
         Args:
             dataset_name: Name of dataset to load
+            include_runtime_info: Also compute the loader's ``dataset_info`` summary
+                for :meth:`get_dataset_runtime_info`. Off by default because it scans
+                every patient.
 
         Returns:
             Full processed dataset
         """
         loader = get_loader(dataset_name, use_cached=True)  # type: ignore[arg-type]
-        self._dataset_runtime_info[dataset_name] = loader.dataset_info
-        self._demographics[dataset_name] = (
-            loader.patient_demographics,
-            loader.patient_attributes,
-        )
         full_data = loader.processed_data
 
         if full_data is None:
             raise ValueError(f"No processed data available for dataset {dataset_name}")
 
+        self._demographics[dataset_name] = (
+            loader.patient_demographics,
+            loader.patient_attributes,
+        )
+        if include_runtime_info:
+            self._dataset_runtime_info[dataset_name] = loader.dataset_info
+        else:
+            # The data may have been reprocessed since the summary was computed.
+            self._dataset_runtime_info.pop(dataset_name, None)
         return full_data
 
     def get_patient_demographics(
@@ -122,6 +135,9 @@ class DatasetRegistry:
 
     def get_dataset_runtime_info(self, dataset_name: str) -> Dict[str, object]:
         """Get runtime summary info from the dataset loader.
+
+        Reuses the summary from ``load_dataset(..., include_runtime_info=True)`` when
+        available; otherwise reloads the dataset to compute it.
 
         Args:
             dataset_name: Name of dataset to load
@@ -143,6 +159,8 @@ class DatasetRegistry:
         dataset_name: str,
         patient_col: str = "patient_id",
         time_col: str = "datetime",
+        *,
+        include_runtime_info: bool = False,
     ) -> Tuple[pd.DataFrame, pd.DataFrame]:
         """Load dataset and apply holdout split.
 
@@ -150,6 +168,7 @@ class DatasetRegistry:
             dataset_name: Name of dataset to load
             patient_col: Column name for patient IDs
             time_col: Column name for timestamps
+            include_runtime_info: Passed to :meth:`load_dataset`.
 
         Returns:
             Tuple of (train_data, holdout_data)
@@ -158,7 +177,9 @@ class DatasetRegistry:
         logger.info(f"Loading `{dataset_name}` training and holdout datasets...")
 
         # Load full dataset
-        full_data = self.load_dataset(dataset_name)
+        full_data = self.load_dataset(
+            dataset_name, include_runtime_info=include_runtime_info
+        )
 
         # Load holdout configuration
         config = self.get_holdout_config(dataset_name)

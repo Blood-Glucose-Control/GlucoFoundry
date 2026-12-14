@@ -105,10 +105,17 @@ Demographic fields use a shared, canonical vocabulary defined in
   a long table with columns `patient_id`, `field`, `value`, `valid_from`
   (inclusive) and `valid_to` (exclusive; `NaT` means until the end of record).
 
-Both tables are derived from per-row columns after `load_data()` and cached on
-the loader. A loader exposes demographics by naming per-row columns with the
-canonical field names, or by setting `DEMOGRAPHIC_COLUMN_MAP` to map raw column
-names onto canonical ones. Datasets without demographics return empty tables.
+Both tables are derived from per-row columns after `load_data()`, built on
+first access, and cached on the loader. When the data was loaded from the
+processed cache, they are also saved as Parquet under the dataset's
+`processed/patient_tables/` directory and read back on later loads instead of
+being rebuilt. Reprocessing the dataset discards them. Reprocess a dataset
+only while no other process is loading it: the processed cache is rewritten in
+place, so a concurrent load can read a mix of old and new patient files. A
+loader exposes demographics by naming per-row columns with the canonical field
+names, or by setting `DEMOGRAPHIC_COLUMN_MAP` to map raw column names onto
+canonical ones.
+Datasets without demographics return empty tables.
 `dataset_info["demographics_coverage"]` reports, per field present, its
 temporality and how many patients have a value.
 

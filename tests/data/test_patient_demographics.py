@@ -12,13 +12,19 @@ from src.data.diabetes_datasets.dataset_base import DatasetBase
 from src.data.diabetes_datasets.lynch_2022.lynch_2022 import Lynch2022DataLoader
 
 
-def _loader(processed_data, demographic_map=None):
+def _loader(
+    processed_data,
+    demographic_map=None,
+    cache_manager=None,
+    from_cache=False,
+    dataset_name="dummy",
+):
     class _DummyLoader(DatasetBase):
         DEMOGRAPHIC_COLUMN_MAP = demographic_map or {}
 
         @property
         def dataset_name(self):
-            return "dummy"
+            return dataset_name
 
         @property
         def description(self):
@@ -32,6 +38,11 @@ def _loader(processed_data, demographic_map=None):
 
     loader = _DummyLoader()
     loader.processed_data = processed_data
+    if cache_manager is not None:
+        loader.cache_manager = cache_manager
+    loader._cache_generation = (
+        loader._current_cache_generation() if from_cache else None
+    )
     return loader
 
 
@@ -152,3 +163,268 @@ def test_lynch_mapping_declares_diabetes_type() -> None:
     # mapping *behaviour* is covered by test_raw_column_mapped_to_canonical; here we
     # just assert lynch declares it (instantiating the loader would load raw data).
     assert Lynch2022DataLoader.DEMOGRAPHIC_COLUMN_MAP == {"type": "diabetes_type"}
+
+
+def _persisted_loader(cache_manager, processed_data):
+    # aleppo_2017 is a registered dataset, so CacheManager can resolve its cache path.
+    return _loader(
+        processed_data,
+        cache_manager=cache_manager,
+        from_cache=True,
+        dataset_name="aleppo_2017",
+    )
+
+
+def test_persisted_patient_tables_skip_rebuild_on_cache_hit(
+    tmp_path, monkeypatch
+) -> None:
+    from src.data.cache_manager import CacheManager
+
+    cache_manager = CacheManager(cache_root=str(tmp_path))
+    pd_in = {
+        "p1": _patient_frame(sex="F", device="Dexcom"),
+        "p2": _patient_frame(sex="M", device="Libre"),
+    }
+    cache_manager.save_full_processed_data("aleppo_2017", pd_in)
+
+    first = _persisted_loader(cache_manager, pd_in)
+    expected_demo = first.patient_demographics
+    expected_attrs = first.patient_attributes
+
+    second = _persisted_loader(cache_manager, pd_in)
+
+    def _fail_build(self):
+        raise AssertionError("persisted tables should be read, not rebuilt")
+
+    monkeypatch.setattr(DatasetBase, "_build_patient_demographics", _fail_build)
+    monkeypatch.setattr(DatasetBase, "_build_patient_attributes", _fail_build)
+    pd.testing.assert_frame_equal(second.patient_demographics, expected_demo)
+    pd.testing.assert_frame_equal(second.patient_attributes, expected_attrs)
+
+
+def test_resaving_processed_data_invalidates_persisted_patient_tables(tmp_path) -> None:
+    from src.data.cache_manager import CacheManager
+
+    cache_manager = CacheManager(cache_root=str(tmp_path))
+    pd_in = {"p1": _patient_frame(sex="F")}
+    cache_manager.save_full_processed_data("aleppo_2017", pd_in)
+    _ = _persisted_loader(cache_manager, pd_in).patient_demographics
+    key = _persisted_loader(cache_manager, pd_in)._patient_tables_key()
+    assert cache_manager.load_patient_tables("aleppo_2017", key) is not None
+
+    cache_manager.save_full_processed_data("aleppo_2017", pd_in)
+    assert cache_manager.load_patient_tables("aleppo_2017", key) is None
+
+
+def test_persisted_empty_attributes_keep_built_schema(tmp_path) -> None:
+    from src.data.cache_manager import CacheManager
+
+    cache_manager = CacheManager(cache_root=str(tmp_path))
+    pd_in = {"p1": _patient_frame(sex="F")}  # static only: no time-varying attributes
+    cache_manager.save_full_processed_data("aleppo_2017", pd_in)
+    built = _persisted_loader(cache_manager, pd_in).patient_attributes
+    assert built.empty
+
+    reloaded = _persisted_loader(cache_manager, pd_in).patient_attributes
+    pd.testing.assert_frame_equal(reloaded, built)
+
+
+def test_fresh_processing_invalidates_tables_written_outside_cache_manager(
+    tmp_path,
+) -> None:
+    from src.data.cache_manager import CacheManager
+
+    cache_manager = CacheManager(cache_root=str(tmp_path))
+    pd_in = {"p1": _patient_frame(sex="F")}
+    cache_manager.save_full_processed_data("aleppo_2017", pd_in)
+    persisted = _persisted_loader(cache_manager, pd_in)
+    _ = persisted.patient_demographics
+    key = persisted._patient_tables_key()
+    assert cache_manager.load_patient_tables("aleppo_2017", key) is not None
+
+    # Like Aleppo, this loader writes its processed files without save_full_processed_data.
+    class _DirectWriter(type(persisted)):
+        def _process_and_cache_data(self):
+            return {"p1": _patient_frame(sex="M")}
+
+    loader = _DirectWriter()
+    loader.cache_manager = cache_manager
+    loader.use_cached = False
+    loader.load_data()
+    assert cache_manager.load_patient_tables("aleppo_2017", key) is None
+    assert loader.patient_demographics.loc["p1", "sex"] == "M"
+
+
+def test_failed_patient_table_write_is_not_fatal(tmp_path, monkeypatch) -> None:
+    from src.data.cache_manager import CacheManager
+
+    cache_manager = CacheManager(cache_root=str(tmp_path))
+    pd_in = {"p1": _patient_frame(sex="F")}
+    cache_manager.save_full_processed_data("aleppo_2017", pd_in)
+
+    def _disk_full(self, path, **kwargs):
+        open(path, "wb").close()
+        raise OSError("disk full")
+
+    monkeypatch.setattr(pd.DataFrame, "to_parquet", _disk_full)
+    loader = _persisted_loader(cache_manager, pd_in)
+    assert loader.patient_demographics.loc["p1", "sex"] == "F"
+    tables_dir = cache_manager._patient_tables_dir("aleppo_2017")
+    assert not list(tables_dir.glob("*/*"))  # no partial table files left behind
+
+
+def test_mixed_type_attribute_values_round_trip(tmp_path, monkeypatch) -> None:
+    from src.data.cache_manager import CacheManager
+
+    cache_manager = CacheManager(cache_root=str(tmp_path))
+    pd_in = {"p1": _patient_frame(hba1c_pct=7, device="Dexcom", bmi=24.5)}
+    cache_manager.save_full_processed_data("aleppo_2017", pd_in)
+    built = _persisted_loader(cache_manager, pd_in).patient_attributes
+
+    def _fail_build(self):
+        raise AssertionError("persisted tables should be read, not rebuilt")
+
+    monkeypatch.setattr(DatasetBase, "_build_patient_attributes", _fail_build)
+    reloaded = _persisted_loader(cache_manager, pd_in).patient_attributes
+    pd.testing.assert_frame_equal(reloaded, built)
+    values = dict(zip(reloaded["field"], reloaded["value"]))
+    assert values == {"bmi": 24.5, "device": "Dexcom", "hba1c_pct": 7}
+    assert type(values["hba1c_pct"]) is int
+
+
+def test_unserializable_patient_tables_are_not_fatal(tmp_path) -> None:
+    from src.data.cache_manager import CacheManager
+
+    cache_manager = CacheManager(cache_root=str(tmp_path))
+    # A continuous column mixing numbers and strings cannot be written as Parquet.
+    pd_in = {
+        "p1": _patient_frame(age_at_diagnosis=12.0),
+        "p2": _patient_frame(age_at_diagnosis="unknown"),
+    }
+    cache_manager.save_full_processed_data("aleppo_2017", pd_in)
+    loader = _persisted_loader(cache_manager, pd_in)
+    assert loader.patient_demographics.loc["p2", "age_at_diagnosis"] == "unknown"
+    key = loader._patient_tables_key()
+    assert cache_manager.load_patient_tables("aleppo_2017", key) is None
+
+
+def test_superseded_loader_cannot_publish_stale_tables(tmp_path) -> None:
+    from src.data.cache_manager import CacheManager
+
+    cache_manager = CacheManager(cache_root=str(tmp_path))
+    old_data = {"p1": _patient_frame(sex="F")}
+    new_data = {"p1": _patient_frame(sex="M")}
+    cache_manager.save_full_processed_data("aleppo_2017", old_data)
+    superseded = _persisted_loader(cache_manager, old_data)
+
+    cache_manager.save_full_processed_data("aleppo_2017", new_data)  # reprocessed
+    assert superseded.patient_demographics.loc["p1", "sex"] == "F"  # persists late
+
+    current = _persisted_loader(cache_manager, new_data)
+    assert current.patient_demographics.loc["p1", "sex"] == "M"
+
+
+def test_reordered_column_map_does_not_reuse_tables(tmp_path) -> None:
+    from src.data.cache_manager import CacheManager
+
+    cache_manager = CacheManager(cache_root=str(tmp_path))
+    pd_in = {"p1": _patient_frame(Sex="F", gender="M")}
+    cache_manager.save_full_processed_data("aleppo_2017", pd_in)
+
+    def _mapped_loader(column_map):
+        return _loader(
+            pd_in,
+            demographic_map=column_map,
+            cache_manager=cache_manager,
+            from_cache=True,
+            dataset_name="aleppo_2017",
+        )
+
+    sex_first = _mapped_loader({"Sex": "sex", "gender": "sex"})
+    assert sex_first.patient_demographics.loc["p1", "sex"] == "F"
+    gender_first = _mapped_loader({"gender": "sex", "Sex": "sex"})
+    assert gender_first.patient_demographics.loc["p1", "sex"] == "M"
+
+
+def test_saving_processed_data_advances_generation_after_writing(
+    tmp_path, monkeypatch
+) -> None:
+    from src.data.cache_manager import CacheManager
+
+    cache_manager = CacheManager(cache_root=str(tmp_path))
+    seen_while_writing: list[str] = []
+    write_csv = pd.DataFrame.to_csv
+
+    def _record_generation(self, *args, **kwargs):
+        seen_while_writing.append(
+            cache_manager.patient_tables_generation("aleppo_2017")
+        )
+        return write_csv(self, *args, **kwargs)
+
+    monkeypatch.setattr(pd.DataFrame, "to_csv", _record_generation)
+    cache_manager.save_full_processed_data("aleppo_2017", {"p1": _patient_frame()})
+    current = cache_manager.patient_tables_generation("aleppo_2017")
+    assert seen_while_writing and current not in seen_while_writing
+
+
+def test_reprocessing_during_cache_read_does_not_reuse_stale_tables(tmp_path) -> None:
+    from src.data.cache_manager import CacheManager
+
+    cache_manager = CacheManager(cache_root=str(tmp_path))
+    old_data = {"p1": _patient_frame(sex="F")}
+    new_data = {"p1": _patient_frame(sex="M")}
+    cache_manager.save_full_processed_data("aleppo_2017", old_data)
+    superseded = _persisted_loader(cache_manager, old_data)
+    reader = _loader(None, cache_manager=cache_manager, dataset_name="aleppo_2017")
+
+    def _read_while_reprocessed():
+        cache_manager.save_full_processed_data("aleppo_2017", new_data)
+        _ = superseded.patient_demographics  # publishes under the old generation
+        return new_data
+
+    reader._load_cached_processed_data = _read_while_reprocessed
+    reader.use_cached = True
+    reader.load_data()
+    assert reader._cache_generation is None
+    assert reader.patient_demographics.loc["p1", "sex"] == "M"
+
+
+def test_interrupted_processed_writes_still_advance_generation(
+    tmp_path, monkeypatch
+) -> None:
+    import pytest
+
+    from src.data.cache_manager import CacheManager
+
+    cache_manager = CacheManager(cache_root=str(tmp_path))
+    seen_while_writing: list[str] = []
+
+    def _fail_write(self, *args, **kwargs):
+        seen_while_writing.append(
+            cache_manager.patient_tables_generation("aleppo_2017")
+        )
+        raise OSError("disk full")
+
+    monkeypatch.setattr(pd.DataFrame, "to_csv", _fail_write)
+    with pytest.raises(OSError):
+        cache_manager.save_full_processed_data("aleppo_2017", {"p1": _patient_frame()})
+    assert (
+        cache_manager.patient_tables_generation("aleppo_2017") not in seen_while_writing
+    )
+
+    # A loader whose own processing (e.g. direct CSV writes) fails part-way.
+    loader = _loader(None, cache_manager=cache_manager, dataset_name="aleppo_2017")
+
+    def _fail_processing():
+        seen_while_writing.append(
+            cache_manager.patient_tables_generation("aleppo_2017")
+        )
+        raise RuntimeError("processing failed")
+
+    loader._process_and_cache_data = _fail_processing
+    loader.use_cached = False
+    with pytest.raises(RuntimeError):
+        loader.load_data()
+    assert (
+        cache_manager.patient_tables_generation("aleppo_2017") not in seen_while_writing
+    )
