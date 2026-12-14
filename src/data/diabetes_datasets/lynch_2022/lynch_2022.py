@@ -63,9 +63,10 @@ class Lynch2022DataLoader(DatasetBase):
         >>> pretraining_dict = loader.processed_data
     """
 
-    #: Lynch stores diabetes type under the raw column ``type``; ``sex`` and
-    #: ``age_at_diagnosis`` are already named with their canonical fields.
+    #: Lynch stores diabetes type under the raw column ``type`` as the integer
+    #: ``1``; ``sex`` and ``age_at_diagnosis`` already use canonical names.
     DEMOGRAPHIC_COLUMN_MAP = {"type": "diabetes_type"}
+    DEMOGRAPHIC_VALUE_MAP = {"diabetes_type": {"1": "t1d"}}
 
     def __init__(
         self,

@@ -116,6 +116,45 @@ loader exposes demographics by naming per-row columns with the canonical field
 names, or by setting `DEMOGRAPHIC_COLUMN_MAP` to map raw column names onto
 canonical ones.
 Datasets without demographics return empty tables.
+
+Categorical values are stored as string labels. Fields with a declared
+vocabulary (`sex`, `diabetes_type`, `insulin_modality`) accept only its values,
+and building the tables raises a `ValueError` for anything else. A loader
+translates raw codes with `DEMOGRAPHIC_VALUE_MAP`, which maps a canonical field
+to `{raw value: canonical value}`. Whole-number codes are matched as integers,
+so `1` and `1.0` both match the key `"1"`. For example, a source that stores
+diabetes type as `1` declares `{"diabetes_type": {"1": "t1d"}}`.
+
+#### Diabetes status
+
+`diabetes_type` records each participant's status **as classified by the source
+study**:
+
+| Value | Meaning |
+| ----- | ------- |
+| `t1d` | Diagnosed type 1 diabetes |
+| `t2d` | Diagnosed type 2 diabetes, or meets the source's diagnostic criteria for it |
+| `prediabetes` | Meets the source's prediabetes criteria |
+| `none` | Tested by the source and below its prediabetes criteria |
+| `no_diagnosis` | Recruited without a diabetes diagnosis, but glycemic status was never classified |
+| `other` | Another diabetes type (for example monogenic or gestational) |
+| `unknown` | The source does not report status |
+
+Sources report status in one of three ways, and each loader applies its
+source's own rule:
+
+- **A per-participant label.** Map the source's labels onto the values above.
+- **Per-participant criteria defined by the source** (for example HbA1c
+  ranges), with the measurements released. Apply the source's thresholds
+  exactly. Thresholds differ between studies, so GlucoFoundry does not apply
+  its own.
+- **A cohort-level inclusion criterion**, such as "adults with type 2 diabetes"
+  or "no previous diagnosis of diabetes". Give every participant the
+  corresponding value. A cohort recruited only for having no diagnosis gets
+  `no_diagnosis`, not `none`: screening such cohorts often finds undiagnosed
+  prediabetes or diabetes.
+
+Each dataset README states where its labels come from.
 `dataset_info["demographics_coverage"]` reports, per field present, its
 temporality and how many patients have a value.
 

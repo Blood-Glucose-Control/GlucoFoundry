@@ -47,7 +47,7 @@ import hashlib
 import json
 import logging
 from abc import ABC, abstractmethod
-from typing import Any, TypeGuard
+from typing import Any, Mapping, TypeGuard
 
 import numpy as np
 import pandas as pd
@@ -63,17 +63,24 @@ logger = logging.getLogger(__name__)
 
 REQUIRED_KEEP_COLUMNS = ["datetime", "patient_id", "bg_mM"]
 #: Bump when the persisted patient-table layout or derivation changes.
-PATIENT_TABLES_FORMAT_VERSION = 2
+PATIENT_TABLES_FORMAT_VERSION = 3
 
 
-def _normalize_demographic_value(canonical: str, value: Any) -> Any:
+def _normalize_demographic_value(
+    canonical: str,
+    value: Any,
+    value_map: Mapping[str, Mapping[str, str]] | None = None,
+) -> Any:
     """Normalize a demographic value to its canonical representation.
 
     Canonical categorical fields use string category labels, so categorical values
     are coerced to ``str`` (whole-number floats like ``1.0`` become ``"1"``, not
-    ``"1.0"``) for consistent cross-dataset representation. Continuous values are
-    left as-is. Per-dataset value remapping (e.g. encoding ``1``/``2`` -> ``"F"``/
-    ``"M"``) is a dataset responsibility handled when the field is produced.
+    ``"1.0"``) and then translated through ``value_map[canonical]`` (a dataset's
+    :attr:`DatasetBase.DEMOGRAPHIC_VALUE_MAP`). Continuous values are left as-is.
+
+    Raises:
+        ValueError: If a categorical field declares a vocabulary and the value
+            is not in it.
     """
     field = CANONICAL_DEMOGRAPHICS.get(canonical)
     if field is None or field.kind is not FieldKind.CATEGORICAL:
@@ -81,8 +88,16 @@ def _normalize_demographic_value(canonical: str, value: Any) -> Any:
     if pd.isna(value):
         return value
     if isinstance(value, float) and value.is_integer():
-        return str(int(value))
-    return str(value)
+        label = str(int(value))
+    else:
+        label = str(value)
+    label = (value_map or {}).get(canonical, {}).get(label, label)
+    if field.categories is not None and label not in field.categories:
+        raise ValueError(
+            f"{label!r} is not a canonical {canonical!r} value "
+            f"{list(field.categories)}; map it with DEMOGRAPHIC_VALUE_MAP"
+        )
+    return label
 
 
 #: Column schema of the time-varying attribute interval table.
@@ -179,6 +194,12 @@ class DatasetBase(ABC):
     #: override this only to rename a dataset's raw demographic columns onto the
     #: canonical vocabulary.
     DEMOGRAPHIC_COLUMN_MAP: dict[str, str] = {}
+
+    #: Per-dataset translation of raw categorical codes onto the canonical
+    #: vocabulary: canonical field name -> {raw value as a string -> canonical
+    #: value}. Whole-number codes are matched as integers (``1.0`` -> ``"1"``).
+    #: Values a field's vocabulary does not declare are rejected.
+    DEMOGRAPHIC_VALUE_MAP: dict[str, dict[str, str]] = {}
 
     # ==================== Properties ====================
     @property
@@ -591,7 +612,7 @@ class DatasetBase(ABC):
                         if value is None:
                             continue
                         record[canonical] = _normalize_demographic_value(
-                            canonical, value
+                            canonical, value, self.DEMOGRAPHIC_VALUE_MAP
                         )
                         break  # first present source wins (map before identity)
             rows[str(patient_id)] = record
@@ -646,7 +667,9 @@ class DatasetBase(ABC):
                             {
                                 "patient_id": str(patient_id),
                                 "field": canonical,
-                                "value": _normalize_demographic_value(canonical, value),
+                                "value": _normalize_demographic_value(
+                                    canonical, value, self.DEMOGRAPHIC_VALUE_MAP
+                                ),
                                 "valid_from": valid_from,
                                 "valid_to": valid_to,
                             }
