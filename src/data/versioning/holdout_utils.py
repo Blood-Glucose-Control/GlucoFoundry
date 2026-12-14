@@ -639,7 +639,9 @@ def validate_holdout_config(
             logger.info(f"✓ Configuration found: {config.holdout_type.value}")
 
         # Try to load and split data
-        train_data, holdout_data = registry.load_dataset_with_split(dataset_name)
+        train_data, holdout_data = registry.load_dataset_with_split(
+            dataset_name, include_runtime_info=verbose
+        )
         results["load_successful"] = True
         results["train_sample_count"] = len(train_data)
         results["holdout_sample_count"] = len(holdout_data)

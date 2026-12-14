@@ -180,6 +180,22 @@ def test_dataset_info_reports_demographics_coverage() -> None:
     }
 
 
+def test_dataset_info_date_span_covers_all_patients() -> None:
+    early = pd.date_range("2024-01-03 06:00", periods=3, freq="h")
+    late = pd.date_range("2024-01-10 22:00", periods=3, freq="h")
+    info = _loader(
+        {
+            "p_late": _frame(late, bg_mM=[6.0] * 3),
+            "p_early": _frame(early, bg_mM=[6.0] * 3),
+        }
+    ).dataset_info
+    assert info["date_span"] == {
+        "start": early[0],
+        "end": late[-1],
+        "num_days": 9,  # Jan 3 .. Jan 11 inclusive
+    }
+
+
 def test_resolve_preserves_colliding_caller_columns() -> None:
     idx = pd.date_range("2024-01-01", periods=6, freq="D")
     df = _frame(idx, bg_mM=[6.0] * 6, device=["A", "A", "A", "B", "B", "B"])
