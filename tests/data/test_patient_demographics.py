@@ -104,6 +104,24 @@ def test_unmapped_categorical_code_is_rejected() -> None:
         loader.patient_demographics
 
 
+def test_mode_is_taken_after_value_mapping() -> None:
+    # "Female" maps to F, so F (2 + 2) outnumbers M (3); the raw mode would be M.
+    sexes = ["Female", "Female", "F", "F", "M", "M", "M"]
+    df = pd.DataFrame(
+        {"bg_mM": 6.0, "sex": sexes},
+        index=pd.date_range("2024-01-01", periods=len(sexes), freq="5min"),
+    )
+    demo = _loader({"p1": df}, value_map={"sex": {"Female": "F"}}).patient_demographics
+    assert demo.loc["p1", "sex"] == "F"
+
+
+def test_non_modal_invalid_value_is_rejected() -> None:
+    df = _patient_frame(diabetes_type="t1d")
+    df.loc[df.index[0], "diabetes_type"] = "bogus"
+    with pytest.raises(ValueError, match="'bogus' is not a canonical"):
+        _loader({"p1": df}).patient_demographics
+
+
 def test_open_vocabulary_field_accepts_any_value() -> None:
     attrs = _loader({"p1": _patient_frame(device="iLet CGM")}).patient_attributes
     assert attrs["value"].tolist() == ["iLet CGM"]
@@ -181,7 +199,9 @@ def test_lynch_mapping_declares_diabetes_type() -> None:
     # mapping *behaviour* is covered by test_raw_column_mapped_to_canonical; here we
     # just assert lynch declares it (instantiating the loader would load raw data).
     assert Lynch2022DataLoader.DEMOGRAPHIC_COLUMN_MAP == {"type": "diabetes_type"}
-    assert Lynch2022DataLoader.DEMOGRAPHIC_VALUE_MAP == T1D_VALUE_MAP
+    assert Lynch2022DataLoader.DEMOGRAPHIC_VALUE_MAP == {
+        "diabetes_type": {"1": "t1d", "2": "t1d"}
+    }
 
 
 def _persisted_loader(cache_manager, processed_data, **loader_kwargs):

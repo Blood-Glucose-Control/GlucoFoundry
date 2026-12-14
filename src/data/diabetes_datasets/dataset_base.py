@@ -100,6 +100,41 @@ def _normalize_demographic_value(
     return label
 
 
+def _normalize_demographic_values(
+    canonical: str,
+    values: np.ndarray,
+    value_map: Mapping[str, Mapping[str, str]] | None = None,
+) -> np.ndarray:
+    """Normalize every value of a demographic column (see :func:`_normalize_demographic_value`).
+
+    Applied before taking a mode or building intervals, so raw codes that map to
+    the same label count together and every value is validated. Only distinct
+    values are normalized, which keeps constant per-patient columns cheap.
+    """
+    field = CANONICAL_DEMOGRAPHICS.get(canonical)
+    if field is None or field.kind is not FieldKind.CATEGORICAL:
+        return values
+    present = ~pd.isna(values)
+    if not present.any():
+        return values
+    observed = values[present]
+    first = observed[0]
+    if bool(np.all(observed == first)):  # fast path: constant per patient
+        label = _normalize_demographic_value(canonical, first, value_map)
+        if label == first:
+            return values  # already canonical: no copy needed
+        normalized = values.astype(object)
+        normalized[present] = label
+        return normalized
+    lookup = {
+        raw: _normalize_demographic_value(canonical, raw, value_map)
+        for raw in pd.unique(observed)
+    }
+    normalized = values.astype(object)
+    normalized[present] = [lookup[raw] for raw in observed]
+    return normalized
+
+
 #: Column schema of the time-varying attribute interval table.
 ATTRIBUTE_INTERVAL_COLUMNS = ["patient_id", "field", "value", "valid_from", "valid_to"]
 
@@ -610,12 +645,15 @@ class DatasetBase(ABC):
                     for raw_col in raw_candidates:
                         if raw_col not in patient_df.columns:
                             continue
-                        value = _modal_value(patient_df[raw_col].to_numpy())
+                        values = _normalize_demographic_values(
+                            canonical,
+                            patient_df[raw_col].to_numpy(),
+                            self.DEMOGRAPHIC_VALUE_MAP,
+                        )
+                        value = _modal_value(values)
                         if value is None:
                             continue
-                        record[canonical] = _normalize_demographic_value(
-                            canonical, value, self.DEMOGRAPHIC_VALUE_MAP
-                        )
+                        record[canonical] = value
                         break  # first present source wins (map before identity)
             rows[str(patient_id)] = record
         pids = pd.Index(list(rows.keys()), name="patient_id")
@@ -661,7 +699,12 @@ class DatasetBase(ABC):
                 for raw_col in raw_candidates:
                     if raw_col not in patient_df.columns:
                         continue
-                    intervals = _value_intervals(patient_df[raw_col].to_numpy(), index)
+                    values = _normalize_demographic_values(
+                        canonical,
+                        patient_df[raw_col].to_numpy(),
+                        self.DEMOGRAPHIC_VALUE_MAP,
+                    )
+                    intervals = _value_intervals(values, index)
                     if not intervals:
                         continue  # no usable values: try the next candidate
                     for value, valid_from, valid_to in intervals:
@@ -669,9 +712,7 @@ class DatasetBase(ABC):
                             {
                                 "patient_id": str(patient_id),
                                 "field": canonical,
-                                "value": _normalize_demographic_value(
-                                    canonical, value, self.DEMOGRAPHIC_VALUE_MAP
-                                ),
+                                "value": value,
                                 "valid_from": valid_from,
                                 "valid_to": valid_to,
                             }
