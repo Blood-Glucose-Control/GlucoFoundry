@@ -117,6 +117,9 @@ src/data/diabetes_datasets/<name>/
   puts the series on a regular time grid and derives carbohydrate and insulin
   features (`cob`, `iob`, and their availability curves). Missing optional
   inputs are allowed; CGM-only datasets get NaN for the derived features.
+  When both `rate` and `dose_units` are present, pass `basal_delivery_type`:
+  `"temp"` for explicit-duration basal records (with `basal_duration_mins`),
+  or `"automated"` for rates that persist until the next rate-change event.
 - Raise an error when no patient can be processed, so an empty result is
   never cached.
 - Document the native sampling interval and any resampling or sensor-selection
