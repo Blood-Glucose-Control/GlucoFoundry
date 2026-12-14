@@ -151,14 +151,14 @@ CANONICAL_DEMOGRAPHICS: Dict[str, DemographicField] = {
                 "t1d",
                 "t2d",
                 "prediabetes",
-                "none",
+                "normoglycemic",
                 "no_diagnosis",
                 "other",
                 "unknown",
             ),
             description=(
                 "Diabetes status as classified by the source study: t1d / t2d "
-                "(diagnosed type 1 / type 2), prediabetes and none (classified by "
+                "(diagnosed type 1 / type 2), prediabetes and normoglycemic (classified by "
                 "the source's testing criteria), no_diagnosis (recruited without a "
                 "diabetes diagnosis but never classified), other, unknown."
             ),

@@ -9,7 +9,7 @@ findings that don't belong in public docs.
 | Issue | Scope | Depends on |
 |---|---|---|
 | #200 | Dataset onboarding gate: checklist, Copilot instructions, contract suite, READMEs | — |
-| #201 | String `diabetes_type` vocabulary (`t1d`, `t2d`, `prediabetes`, `none`, `no_diagnosis`, …) and `DEMOGRAPHIC_VALUE_MAP`; implemented in #217 | — |
+| #201 | String `diabetes_type` vocabulary (`t1d`, `t2d`, `prediabetes`, `normoglycemic`, `no_diagnosis`, …) and `DEMOGRAPHIC_VALUE_MAP`; implemented in #217 | — |
 | #202 | Direct-download (`URL`) source type with checksums | — |
 | #214 | CGMacros `bio.csv` demographics | #201 |
 | #206 | BIG IDEAs (`big_ideas`) | #200; #201 for labels |
