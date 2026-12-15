@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -377,7 +378,7 @@ def test_load_episode_metrics_warns_and_skips_invalid_sidecar(
     assert f"skipping {bad}: could not join demographics.parquet" in caplog.text
 
 
-_BOOT = {"n_boot": 200, "random_state": 0}
+_BOOT: dict[str, Any] = {"n_boot": 200, "random_state": 0}
 
 
 def test_subgroup_report_from_run_sidecars(tmp_path: Path) -> None:
@@ -558,6 +559,7 @@ def test_subgroup_report_omits_sparse_overlapping_and_missing_references(
         ({"bins": {"bmi": [0, 1]}}, "bins given for fields that are not analysed"),
         ({"bins": {"sex": [0, 1]}}, "must not define bins"),
         ({"bins": {"age_years": [5.0]}}, "at least two edges"),
+        ({"bins": {"age_years": [0.0, float("nan"), 40.0]}}, "must not contain NaN"),
         ({"references": {"bmi": "[0, 18.5)"}}, "not analysed"),
         ({"references": {"sex": "unspecified"}}, "is in no dataset or model"),
         ({"n_boot": 0}, "n_boot"),
@@ -620,20 +622,20 @@ def test_fairness_summary_counts_and_worst_group_direction() -> None:
     )
     report = SubgroupReport(estimates=pd.DataFrame(), comparisons=comparisons)
 
-    error = fairness_summary(report).set_index("field")
-    assert error.loc["device", ["n_compared", "n_differ", "n_worse"]].tolist() == [
-        3,
-        2,
-        1,
-    ]
-    assert error.loc["device", "worst_group"] == "B"
-    assert error.loc["device", "worst_delta"] == pytest.approx(0.5)
-    assert error.loc["sex", ["n_differ", "n_worse"]].tolist() == [0, 0]
+    error = {r["field"]: r for r in fairness_summary(report).to_dict("records")}
+    device = error["device"]
+    assert [device["n_compared"], device["n_differ"], device["n_worse"]] == [3, 2, 1]
+    assert device["worst_group"] == "B"
+    assert device["worst_delta"] == pytest.approx(0.5)
+    assert [error["sex"]["n_differ"], error["sex"]["n_worse"]] == [0, 0]
 
     # For a larger-is-better metric the lowest group is the worst one.
-    score = fairness_summary(report, higher_is_better=True).set_index("field")
-    assert score.loc["device", "worst_group"] == "C"
-    assert score.loc["device", "n_worse"] == 1
+    score = {
+        r["field"]: r
+        for r in fairness_summary(report, higher_is_better=True).to_dict("records")
+    }
+    assert score["device"]["worst_group"] == "C"
+    assert score["device"]["n_worse"] == 1
 
 
 def test_fairness_summary_empty_report_keeps_schema() -> None:
