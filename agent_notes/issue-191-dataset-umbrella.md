@@ -8,8 +8,8 @@ findings that don't belong in public docs.
 
 | Issue | Scope | Depends on |
 |---|---|---|
-| #200 | Dataset onboarding gate: checklist, Copilot instructions, contract suite, READMEs | — |
-| #201 | String `diabetes_type` vocabulary (`t1d`, `t2d`, `prediabetes`, `normoglycemic`, `no_diagnosis`, …) and `DEMOGRAPHIC_VALUE_MAP`; implemented in #217 | — |
+| #200 | Dataset onboarding gate: checklist, Copilot instructions, contract suite, READMEs; merged in #215 | — |
+| #201 | String `diabetes_type` vocabulary (`t1d`, `t2d`, `prediabetes`, `normoglycemic`, `no_diagnosis`, …) and `DEMOGRAPHIC_VALUE_MAP`; merged in #217 | — |
 | #202 | Direct-download (`URL`) source type with checksums | — |
 | #214 | CGMacros `bio.csv` demographics | #201 |
 | #206 | BIG IDEAs (`big_ideas`) | #200; #201 for labels |
@@ -28,11 +28,13 @@ Related, not sub-issues of #191:
 
 ## Recommended order
 
-1. Merge #200, so every loader PR has the checklist and contract suite.
-2. #201, then #214. CGMacros is already loaded, so this is the cheapest win for labelled non-T1D data.
-3. Loaders with clean licences and labels: #209 (Hall), #206 (BIG IDEAs), #207 (BUT CGM), #208 (Colás).
-4. #210, then #213 once its licence is confirmed. #202 is optional and can land at any point. Retrofitting the open-access loaders to it is a small follow-up.
-5. #211 and #212 only after a scoping decision.
+The prerequisites are on `main`: #200 provides the onboarding gate and #201
+provides the label vocabulary.
+
+1. #214 is the next dataset slice. CGMacros is already loaded, so this is the cheapest win for labelled non-T1D data.
+2. Loaders with clean licences and labels: #209 (Hall), #206 (BIG IDEAs), #207 (BUT CGM), #208 (Colás).
+3. #210, then #213 once its licence is confirmed. #202 is optional and can land at any point. Retrofitting the open-access loaders to it is a small follow-up.
+4. #211 and #212 only after a scoping decision.
 
 ## Findings worth remembering
 

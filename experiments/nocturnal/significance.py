@@ -12,33 +12,45 @@ and critical-difference machinery stays generic in core.
 Functions return tidy DataFrames / typed result objects; persisting a report is
 left to the caller (a script, the summarizer, or a notebook).
 
-Subgroup / fairness analysis (by age, sex, regimen, sensor) is intentionally not
-included here: the per-episode table carries no demographic columns yet. That
-plumbing + analysis is tracked separately (see the subgroup-metadata issue) and
-will slot onto :func:`src.evaluation.stats.stratified_metrics` /
-:func:`src.evaluation.stats.subgroup_comparison` once the columns are available.
+The episode reader can attach demographic snapshots, and :func:`subgroup_report`
+turns them into per-subgroup estimates and reference comparisons. Subgroups come
+from the canonical demographic fields; the caller chooses the reference groups.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Sequence
+from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
 import numpy as np
 
+from src.data.demographics import (
+    CANONICAL_DEMOGRAPHICS,
+    DemographicField,
+    FieldKind,
+    get_field,
+)
 from src.evaluation.stats import (
     CriticalDifferenceResult,
     cluster_bootstrap,
     critical_difference,
     paired_cluster_bootstrap,
+    stratified_metrics,
+    subgroup_comparison,
 )
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 log = logging.getLogger(__name__)
 
 _SUMMARY_FILENAME = "results_summary.json"
 _EPISODES_FILENAME = "episodes.parquet"
+_DEMOGRAPHICS_FILENAME = "demographics.parquet"
+_EPISODE_KEYS = ("patient_id", "anchor")
 
 _CI_COLUMNS = ("model", "dataset", "n", "n_patients", "estimate", "ci_low", "ci_high")
 _PAIRED_COLUMNS = (
@@ -53,6 +65,34 @@ _PAIRED_COLUMNS = (
     "p_value",
     "significant",
 )
+_SUBGROUP_COLUMNS = (
+    "dataset",
+    "model",
+    "field",
+    "group",
+    "n",
+    "n_patients",
+    "estimate",
+    "ci_low",
+    "ci_high",
+)
+_SUBGROUP_COMPARISON_COLUMNS = (
+    "dataset",
+    "model",
+    "field",
+    "group",
+    "reference",
+    "n_group",
+    "n_reference",
+    "n_patients_group",
+    "n_patients_reference",
+    "delta",
+    "ci_low",
+    "ci_high",
+    "p_value",
+    "significant",
+)
+_GROUP_COLUMN = "_subgroup"
 
 
 def _check_bootstrap_args(n_boot: int, confidence_level: float) -> None:
@@ -62,9 +102,29 @@ def _check_bootstrap_args(n_boot: int, confidence_level: float) -> None:
         raise ValueError(f"confidence_level must be in (0, 1), got {confidence_level}")
 
 
+def _join_episode_demographics(frame: pd.DataFrame, path: Path) -> pd.DataFrame:
+    import pandas as pd
+
+    demographics = pd.read_parquet(path)
+    keys = list(_EPISODE_KEYS)
+    if missing := set(keys).difference(demographics.columns):
+        raise ValueError(f"missing join columns {sorted(missing)}")
+    if (
+        frame[keys].isna().to_numpy().any()
+        or demographics[keys].isna().to_numpy().any()
+    ):
+        raise ValueError("episode join keys must not be null")
+    return frame.merge(
+        demographics, on=keys, how="left", validate="one_to_one", suffixes=(None, None)
+    )
+
+
 def load_episode_metrics(
-    run_dirs: Sequence[str | Path], *, metric: str = "rmse"
-) -> Any:
+    run_dirs: Sequence[str | Path],
+    *,
+    metric: str = "rmse",
+    include_demographics: bool = False,
+) -> pd.DataFrame:
     """Load a tidy per-episode table across run directories.
 
     Each run directory is expected to hold ``results_summary.json`` (providing the
@@ -73,14 +133,22 @@ def load_episode_metrics(
     the labels, or ``metric`` are skipped with a warning so one bad run never
     breaks the analysis.
 
+    With ``include_demographics=True``, each run's optional
+    ``demographics.parquet`` is left-joined one-to-one on ``(patient_id, anchor)``.
+    Missing sidecars or unmatched episodes leave demographic values missing.
+    Runs with an invalid sidecar or non-unique or null join keys are skipped
+    with a warning.
+
     Returns:
         A pandas DataFrame with columns ``model``, ``dataset``, ``patient_id``,
-        ``anchor`` and the metric column (named by the ``metric`` argument, e.g.
-        ``rmse``).
+        ``anchor`` and the metric column (e.g. ``rmse``), plus any requested
+        demographic columns available across the runs.
     """
     import pandas as pd
 
-    frames: list[Any] = []
+    columns = [*_EPISODE_KEYS, metric]
+    required = set(columns)
+    frames: list[pd.DataFrame] = []
     for run_dir in run_dirs:
         run_dir = Path(run_dir)
         summary_path = run_dir / _SUMMARY_FILENAME
@@ -113,7 +181,6 @@ def load_episode_metrics(
                 "skipping %s: results_summary.json lacks model/dataset", run_dir
             )
             continue
-        required = {"patient_id", "anchor", metric}
         if not required.issubset(episodes.columns):
             log.warning(
                 "skipping %s: episodes.parquet missing columns %s",
@@ -121,15 +188,26 @@ def load_episode_metrics(
                 sorted(required - set(episodes.columns)),
             )
             continue
-        frame = episodes[["patient_id", "anchor", metric]].copy()
+        frame = pd.DataFrame(episodes[columns]).copy()
         frame.insert(0, "dataset", str(dataset))
         frame.insert(0, "model", str(model))
+        if include_demographics:
+            sidecar_path = run_dir / _DEMOGRAPHICS_FILENAME
+            if sidecar_path.is_file():
+                try:
+                    frame = _join_episode_demographics(frame, sidecar_path)
+                except (OSError, TypeError, ValueError) as exc:
+                    log.warning(
+                        "skipping %s: could not join %s (%s)",
+                        run_dir,
+                        _DEMOGRAPHICS_FILENAME,
+                        exc,
+                    )
+                    continue
         frames.append(frame)
 
     if not frames:
-        return pd.DataFrame(
-            columns=pd.Index(["model", "dataset", "patient_id", "anchor", metric])
-        )
+        return pd.DataFrame(columns=pd.Index(["model", "dataset", *columns]))
     return pd.concat(frames, ignore_index=True)
 
 
@@ -296,3 +374,276 @@ def cross_dataset_critical_difference(
             f"every model must run on every dataset. Missing: {missing}"
         )
     return critical_difference(wide, higher_is_better=higher_is_better, alpha=alpha)
+
+
+@dataclass(frozen=True)
+class SubgroupReport:
+    """Tables produced by :func:`subgroup_report`.
+
+    Attributes:
+        estimates: One row per (dataset, model, field, group) with the episode and
+            distinct-patient counts, the mean metric and its clustered CI.
+        comparisons: One row per group compared against its field's reference
+            group. ``delta`` is ``mean(group) - mean(reference)``.
+    """
+
+    estimates: pd.DataFrame
+    comparisons: pd.DataFrame
+
+
+def _bin_labels(edges: Sequence[float]) -> list[str]:
+    return [f"[{lo:g}, {hi:g})" for lo, hi in zip(edges[:-1], edges[1:])]
+
+
+def _resolve_subgroup_fields(
+    episodes: pd.DataFrame,
+    group_cols: Sequence[str] | None,
+    bins: Mapping[str, Sequence[float]] | None,
+) -> dict[str, DemographicField]:
+    """Map each field to analyse to its canonical spec, with bin overrides applied."""
+    overrides = dict(bins or {})
+    if group_cols is None:
+        names = [name for name in CANONICAL_DEMOGRAPHICS if name in episodes.columns]
+    else:
+        names = list(dict.fromkeys(group_cols))
+        absent = [name for name in names if name not in episodes.columns]
+        if absent:
+            raise ValueError(f"group_cols not found in episodes: {absent}")
+    unused = sorted(set(overrides) - set(names))
+    if unused:
+        raise ValueError(f"bins given for fields that are not analysed: {unused}")
+
+    fields: dict[str, DemographicField] = {}
+    for name in names:
+        try:
+            spec = get_field(name)
+        except KeyError as exc:
+            raise ValueError(exc.args[0]) from None
+        if name in overrides:
+            # Re-validates the edges (ascending, at least two, continuous only).
+            spec = replace(spec, bins=tuple(float(e) for e in overrides[name]))
+        if spec.kind is FieldKind.CONTINUOUS and spec.bins is None:
+            if group_cols is not None:
+                raise ValueError(
+                    f"continuous field {name!r} has no default bins; "
+                    f"pass bin edges as bins={{{name!r}: [...]}}"
+                )
+            continue
+        fields[name] = spec
+    return fields
+
+
+def _subgroup_labels(values: pd.Series, spec: DemographicField) -> pd.Series:
+    """Group label per row; missing and out-of-range values become ``<NA>``."""
+    import pandas as pd
+
+    if spec.kind is FieldKind.CONTINUOUS and spec.bins is not None:
+        edges = list(spec.bins)
+        labels = _bin_labels(edges)
+        numeric = np.asarray(pd.to_numeric(values, errors="coerce"), dtype=float)
+        present = ~np.isnan(numeric)
+        # Half-open bins [lo, hi): the lower edge belongs to the band it starts.
+        position = np.searchsorted(np.asarray(edges, dtype=float), numeric, "right") - 1
+        inside = present & (position >= 0) & (position < len(labels))
+        outside = int((present & ~inside).sum())
+        if outside:
+            log.warning(
+                "%s: %d value(s) fall outside bin edges %s and are excluded",
+                spec.name,
+                outside,
+                edges,
+            )
+        assigned = [labels[i] if ok else None for i, ok in zip(position, inside)]
+        return pd.Series(assigned, index=values.index, dtype="string")
+    return values.astype("string")
+
+
+def subgroup_report(
+    episodes: Any,
+    *,
+    metric: str = "rmse",
+    group_cols: Sequence[str] | None = None,
+    references: Mapping[str, Any] | None = None,
+    bins: Mapping[str, Sequence[float]] | None = None,
+    n_boot: int = 10000,
+    confidence_level: float = 0.95,
+    random_state: int | np.random.Generator | None = None,
+) -> SubgroupReport:
+    """Per-subgroup error estimates and reference comparisons (cluster = patient).
+
+    ``episodes`` is the tidy table from :func:`load_episode_metrics` with
+    ``include_demographics=True``. Each canonical demographic field present in the
+    table (or those named in ``group_cols``) is analysed separately for every
+    (dataset, model). Categorical fields group on their value. Continuous fields
+    are binned with the canonical default edges, or with ``bins[field]``; bins are
+    half-open ``[lo, hi)``, so an age of 18.0 starts the ``[18, 40)`` band.
+    Rows with a missing or out-of-range value are left out, never imputed.
+
+    Args:
+        episodes: Per-episode table with ``model``, ``dataset``, ``patient_id``,
+            ``metric`` and the demographic columns.
+        metric: Per-episode metric to summarise (lower is better for errors).
+        group_cols: Fields to analyse; defaults to every canonical field present.
+        references: ``{field: group}`` reference groups. A binned field's group is
+            its bin label, for example ``"[18, 40)"``. Fields without a reference
+            get estimates only.
+        bins: Bin-edge overrides, ``{field: edges}``.
+        n_boot, confidence_level, random_state: Clustered-bootstrap controls.
+
+    Returns:
+        A :class:`SubgroupReport`. A comparison's ``delta`` is
+        ``mean(group) - mean(reference)``, so a positive error delta means the
+        group does worse than the reference. A comparison is omitted, with a
+        warning, when the reference is absent from a (dataset, model), when either
+        side has fewer than two patients, or when a patient appears in both
+        groups (as when a device or age band changes over time) because the
+        comparison assumes independent groups. Estimates are still reported for
+        those groups.
+
+    Raises:
+        ValueError: On missing columns, unknown fields, invalid bins, references
+            for fields that are not analysed, or a reference that appears in no
+            (dataset, model).
+
+    Notes:
+        The tables are descriptive. P-values are not adjusted for the number of
+        fields, groups and models compared, and a difference between subgroups
+        does not identify its cause.
+    """
+    import pandas as pd
+
+    _check_bootstrap_args(n_boot, confidence_level)
+    required = {"model", "dataset", "patient_id", metric}
+    missing = sorted(required - set(episodes.columns))
+    if missing:
+        raise ValueError(f"episodes is missing required columns {missing}")
+    fields = _resolve_subgroup_fields(episodes, group_cols, bins)
+    wanted = {field: str(group) for field, group in (references or {}).items()}
+    stray = sorted(set(wanted) - set(fields))
+    if stray:
+        raise ValueError(
+            f"references given for fields that are not analysed: {stray}; "
+            f"analysed fields: {sorted(fields)}"
+        )
+    if not fields:
+        log.warning("no subgroup columns found in episodes; nothing to report")
+
+    finite = np.isfinite(episodes[metric].to_numpy(dtype=float))
+    frame = episodes.loc[finite].reset_index(drop=True)
+    frame["patient_id"] = frame["patient_id"].astype(str)
+    rng = np.random.default_rng(random_state)
+
+    estimate_rows: list[dict[str, Any]] = []
+    comparison_rows: list[dict[str, Any]] = []
+    for field, spec in fields.items():
+        labelled = frame.assign(**{_GROUP_COLUMN: _subgroup_labels(frame[field], spec)})
+        labelled = labelled.dropna(subset=[_GROUP_COLUMN])
+        reference = wanted.get(field)
+        reference_seen = False
+        for (dataset, model), sub in labelled.groupby(["dataset", "model"], sort=True):
+            patients = {
+                str(group): set(ids)
+                for group, ids in sub.groupby(_GROUP_COLUMN, sort=True)["patient_id"]
+            }
+            table = stratified_metrics(
+                sub,
+                metric_cols=[metric],
+                group_col=_GROUP_COLUMN,
+                cluster_col="patient_id",
+                n_boot=n_boot,
+                confidence_level=confidence_level,
+                random_state=rng,
+            )
+            for row in table.to_dict("records"):
+                estimate_rows.append(
+                    {
+                        "dataset": dataset,
+                        "model": model,
+                        "field": field,
+                        "group": row["group"],
+                        "n": int(row["n"]),
+                        "n_patients": len(patients[str(row["group"])]),
+                        "estimate": row["estimate"],
+                        "ci_low": row["ci_low"],
+                        "ci_high": row["ci_high"],
+                    }
+                )
+
+            if reference is None:
+                continue
+            where = f"{field} ({dataset}, {model})"
+            ref_patients = patients.get(reference)
+            if ref_patients is None:
+                log.warning("skipping %s: reference %r is absent", where, reference)
+                continue
+            reference_seen = True
+            if len(ref_patients) < 2:
+                log.warning(
+                    "skipping %s: reference %r has fewer than two patients",
+                    where,
+                    reference,
+                )
+                continue
+            eligible: list[str] = []
+            for group, group_patients in patients.items():
+                if group == reference:
+                    continue
+                if len(group_patients) < 2:
+                    log.warning(
+                        "skipping %s: group %r has fewer than two patients",
+                        where,
+                        group,
+                    )
+                elif group_patients & ref_patients:
+                    log.warning(
+                        "skipping %s: group %r shares patients with reference %r",
+                        where,
+                        group,
+                        reference,
+                    )
+                else:
+                    eligible.append(group)
+            if not eligible:
+                continue
+            kept = sub[sub[_GROUP_COLUMN].isin([reference, *eligible])]
+            for cmp in subgroup_comparison(
+                kept,
+                metric=metric,
+                group_col=_GROUP_COLUMN,
+                reference=reference,
+                cluster_col="patient_id",
+                n_boot=n_boot,
+                confidence_level=confidence_level,
+                random_state=rng,
+            ):
+                comparison_rows.append(
+                    {
+                        "dataset": dataset,
+                        "model": model,
+                        "field": field,
+                        "group": cmp.group,
+                        "reference": cmp.reference,
+                        "n_group": cmp.n_group,
+                        "n_reference": cmp.n_reference,
+                        "n_patients_group": len(patients[str(cmp.group)]),
+                        "n_patients_reference": len(ref_patients),
+                        "delta": cmp.delta,
+                        "ci_low": cmp.ci_low,
+                        "ci_high": cmp.ci_high,
+                        "p_value": cmp.p_value,
+                        "significant": cmp.significant,
+                    }
+                )
+        if reference is not None and not reference_seen and not labelled.empty:
+            available = sorted({str(g) for g in labelled[_GROUP_COLUMN].unique()})
+            raise ValueError(
+                f"reference {reference!r} for field {field!r} is in no dataset or "
+                f"model; available groups: {available}"
+            )
+
+    return SubgroupReport(
+        estimates=pd.DataFrame(estimate_rows, columns=pd.Index(_SUBGROUP_COLUMNS)),
+        comparisons=pd.DataFrame(
+            comparison_rows, columns=pd.Index(_SUBGROUP_COMPARISON_COLUMNS)
+        ),
+    )

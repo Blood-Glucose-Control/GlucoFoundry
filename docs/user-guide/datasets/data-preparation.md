@@ -128,7 +128,9 @@ diabetes type as `1` declares `{"diabetes_type": {"1": "t1d"}}`.
 
 The canonical fields are listed below. Categorical fields either declare their
 allowed values or are open (any label). Continuous fields give their unit, and
-the default bin edges used when a field is grouped for subgroup analysis.
+the default bin edges used when a field is grouped for subgroup analysis. Bands are
+half-open: each includes its lower edge and excludes its upper edge, so an age of
+18.0 falls in the 18–40 band.
 
 | Field | Kind | Temporality | Values or unit | Default bins | Meaning |
 | ----- | ---- | ----------- | -------------- | ------------ | ------- |
@@ -180,9 +182,22 @@ To get each episode's demographics, use
 `src.data.demographic_resolution.resolve_episode_demographics`. It joins static
 fields by patient and resolves each time-varying field as of the episode's
 anchor timestamp. Nocturnal evaluation runs write this per-episode snapshot to
-`demographics.parquet` next to `episodes.parquet`. Join the two files on
-`patient_id` and `anchor`. The file is only written when the dataset provides
-demographic fields.
+`demographics.parquet` next to `episodes.parquet` when the dataset provides
+demographic fields. To read episode metrics with any available demographic
+columns, use `experiments.nocturnal.significance.load_episode_metrics`:
+
+```python
+from experiments.nocturnal.significance import load_episode_metrics
+
+episodes = load_episode_metrics(run_dirs, metric="rmse", include_demographics=True)
+```
+
+The reader joins within each run on `patient_id` and `anchor`. Runs without a
+sidecar and episodes without a match retain their metric rows. Invalid sidecars
+cause the reader to warn and skip the affected run. Without
+`include_demographics=True`, the reader returns metric data only. For
+per-subgroup results, see the
+[nocturnal subgroup report](../benchmarking/statistical-analysis.md#nocturnal-subgroup-report).
 
 ## Adding a Dataset
 

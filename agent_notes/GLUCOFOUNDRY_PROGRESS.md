@@ -159,6 +159,18 @@ Optuna-first scaffolder); **R7 (docs) remains**.
 - **Forks (Phase C/D):** `#32` nocturnal + metabonet forks · `#33` meal-image fork.
 - **Likely already done — candidates to close:** `#6` strip/move tuned sweep configs (done via #68/#69/#75) · `#36` scripts reorg by core-vs-experiment (done via #68/#69/#72) · `#37` audit scripts for nocturnal assumptions (done via #71/#72).
 
+### Benchmark and dataset follow-up (2026-12-15)
+
+- #200 and #201 landed in #215 and #217, respectively. #214 is next in the
+  independent [non-T1D dataset track](./issue-191-dataset-umbrella.md).
+- The approved first slice of #181 reads existing demographic sidecars alongside
+  nocturnal episode metrics, and the second adds `subgroup_report`: per-subgroup
+  estimates and reference comparisons with patient-clustered CIs. Age bands are
+  half-open, so 18.0 starts the adult band. Running it on real cohorts and
+  interpreting fairness remain open in #181; cohort error analysis in #180 can
+  reuse the joined data. Matched-input benchmarking (#179) and compute accounting
+  (#175) stay separate.
+
 ## Phase C — Carve experiment forks — ⬜ not started
 | Task | Status | Ref |
 |------|--------|-----|
