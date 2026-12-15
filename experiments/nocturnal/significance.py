@@ -15,6 +15,7 @@ left to the caller (a script, the summarizer, or a notebook).
 The episode reader can attach demographic snapshots, and :func:`subgroup_report`
 turns them into per-subgroup estimates and reference comparisons. Subgroups come
 from the canonical demographic fields; the caller chooses the reference groups.
+:func:`fairness_summary` rolls those comparisons up to where performance differs.
 """
 
 from __future__ import annotations
@@ -93,6 +94,19 @@ _SUBGROUP_COMPARISON_COLUMNS = (
     "significant",
 )
 _GROUP_COLUMN = "_subgroup"
+_FAIRNESS_COLUMNS = (
+    "dataset",
+    "model",
+    "field",
+    "reference",
+    "n_compared",
+    "n_differ",
+    "n_worse",
+    "worst_group",
+    "worst_delta",
+    "worst_ci_low",
+    "worst_ci_high",
+)
 
 
 def _check_bootstrap_args(n_boot: int, confidence_level: float) -> None:
@@ -665,3 +679,58 @@ def subgroup_report(
             comparison_rows, columns=pd.Index(_SUBGROUP_COMPARISON_COLUMNS)
         ),
     )
+
+
+def fairness_summary(
+    report: SubgroupReport, *, higher_is_better: bool = False
+) -> pd.DataFrame:
+    """Roll a subgroup report up to where performance differs between groups.
+
+    One row per (dataset, model, field) that has reference comparisons. Fields
+    with estimates only (no reference, or every comparison omitted) are absent.
+
+    Args:
+        report: Result of :func:`subgroup_report`; only ``comparisons`` is used.
+        higher_is_better: ``False`` (default) for error metrics such as RMSE,
+            where a positive ``delta`` means the group does worse than its
+            reference. Pass ``True`` for metrics where larger is better.
+
+    Returns:
+        DataFrame with ``dataset``, ``model``, ``field``, ``reference``,
+        ``n_compared`` (groups compared), ``n_differ`` (groups whose CI excludes
+        zero in either direction), ``n_worse`` (those that do worse than the
+        reference), and the single worst group with its ``worst_delta`` and CI.
+
+    Notes:
+        Descriptive only: "differs" is the unadjusted CI-excludes-zero flag from
+        the comparison table, so it neither adjusts for the number of groups
+        compared nor says why a group differs.
+    """
+    import pandas as pd
+
+    comparisons = report.comparisons
+    if comparisons.empty:
+        return pd.DataFrame(columns=pd.Index(_FAIRNESS_COLUMNS))
+
+    sign = -1.0 if higher_is_better else 1.0
+    rows: list[dict[str, Any]] = []
+    for _, sub in comparisons.groupby(["dataset", "model", "field"], sort=True):
+        adverse = sign * sub["delta"].to_numpy(dtype=float)
+        significant = sub["significant"].to_numpy(dtype=bool)
+        worst = sub.iloc[int(np.argmax(adverse))]
+        rows.append(
+            {
+                "dataset": worst["dataset"],
+                "model": worst["model"],
+                "field": worst["field"],
+                "reference": worst["reference"],
+                "n_compared": len(sub),
+                "n_differ": int(significant.sum()),
+                "n_worse": int((significant & (adverse > 0)).sum()),
+                "worst_group": worst["group"],
+                "worst_delta": float(worst["delta"]),
+                "worst_ci_low": float(worst["ci_low"]),
+                "worst_ci_high": float(worst["ci_high"]),
+            }
+        )
+    return pd.DataFrame(rows, columns=pd.Index(_FAIRNESS_COLUMNS))

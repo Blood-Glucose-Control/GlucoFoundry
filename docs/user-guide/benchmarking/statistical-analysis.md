@@ -190,6 +190,15 @@ The p-values are not adjusted for the number of fields, groups and models
 compared. Treat the tables as descriptive: a difference between subgroups does
 not show why it occurs.
 
+To see where performance differs, roll the comparisons up with
+`fairness_summary(report)`. It returns one row per dataset, model and field that
+has comparisons: how many groups were compared, how many differ from the
+reference (their interval excludes zero), how many of those do worse, and the
+single worst group with its delta and interval. For metrics where larger is
+better, pass `higher_is_better=True`. The summary is derived only from the
+comparison table, so it carries the same caveats; running it on real cohorts is
+the job of the study that produces those runs.
+
 ## Inputs at a glance
 
 - **Per-observation functions** (`cluster_bootstrap`, `paired_cluster_bootstrap`,

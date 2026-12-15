@@ -13,8 +13,10 @@ import pandas as pd
 import pytest
 
 from experiments.nocturnal.significance import (
+    SubgroupReport,
     clustered_metric_cis,
     cross_dataset_critical_difference,
+    fairness_summary,
     load_episode_metrics,
     paired_model_comparisons,
     subgroup_report,
@@ -589,3 +591,90 @@ def test_subgroup_report_requires_core_columns_and_handles_no_demographics() -> 
     report = subgroup_report(bare)
     assert report.estimates.empty and report.comparisons.empty
     assert "group" in report.estimates.columns
+
+
+def _comparison(
+    field: str, group: str, delta: float, significant: bool
+) -> dict[str, str | float | bool]:
+    return {
+        "dataset": "d1",
+        "model": "A",
+        "field": field,
+        "group": group,
+        "reference": "ref",
+        "delta": delta,
+        "ci_low": delta - 0.1,
+        "ci_high": delta + 0.1,
+        "significant": significant,
+    }
+
+
+def test_fairness_summary_counts_and_worst_group_direction() -> None:
+    comparisons = pd.DataFrame(
+        [
+            _comparison("device", "B", 0.5, True),
+            _comparison("device", "C", -0.3, True),
+            _comparison("device", "D", 0.1, False),
+            _comparison("sex", "M", 0.2, False),
+        ]
+    )
+    report = SubgroupReport(estimates=pd.DataFrame(), comparisons=comparisons)
+
+    error = fairness_summary(report).set_index("field")
+    assert error.loc["device", ["n_compared", "n_differ", "n_worse"]].tolist() == [
+        3,
+        2,
+        1,
+    ]
+    assert error.loc["device", "worst_group"] == "B"
+    assert error.loc["device", "worst_delta"] == pytest.approx(0.5)
+    assert error.loc["sex", ["n_differ", "n_worse"]].tolist() == [0, 0]
+
+    # For a larger-is-better metric the lowest group is the worst one.
+    score = fairness_summary(report, higher_is_better=True).set_index("field")
+    assert score.loc["device", "worst_group"] == "C"
+    assert score.loc["device", "n_worse"] == 1
+
+
+def test_fairness_summary_empty_report_keeps_schema() -> None:
+    bare = pd.DataFrame(
+        {"model": "A", "dataset": "d1", "patient_id": ["p1"], "rmse": [1.0]}
+    )
+    summary = fairness_summary(subgroup_report(bare))
+    assert summary.empty
+    assert {"field", "n_differ", "worst_group", "worst_ci_high"} <= set(summary.columns)
+
+
+def test_fairness_summary_from_subgroup_report() -> None:
+    episodes = pd.DataFrame(
+        [
+            {
+                "model": "A",
+                "dataset": "d1",
+                "patient_id": patient,
+                "anchor": f"e{i}",
+                "rmse": base + 0.01 * i,
+                "device": device,
+            }
+            for device, base, patients in [
+                ("pump", 1.0, ["a1", "a2", "a3"]),
+                ("pen", 5.0, ["b1", "b2", "b3"]),
+            ]
+            for patient in patients
+            for i in range(3)
+        ]
+    )
+    report = subgroup_report(episodes, references={"device": "pump"}, **_BOOT)
+
+    summary = fairness_summary(report)
+
+    assert len(summary) == 1
+    row = summary.iloc[0]
+    assert (row["field"], row["reference"], row["worst_group"]) == (
+        "device",
+        "pump",
+        "pen",
+    )
+    assert (row["n_compared"], row["n_differ"], row["n_worse"]) == (1, 1, 1)
+    assert row["worst_delta"] == pytest.approx(4.0)
+    assert row["worst_ci_low"] > 0
