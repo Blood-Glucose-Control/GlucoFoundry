@@ -9,15 +9,15 @@ findings that don't belong in public docs.
 | Issue | Scope | Depends on |
 |---|---|---|
 | #200 | Dataset onboarding gate: checklist, Copilot instructions, contract suite, READMEs | — |
-| #201 | `diabetes_type` gains `prediabetes` / `none`; decide what `none` means for cohort-level "no prior diagnosis" labels (see the comment on #201) | — |
+| #201 | String `diabetes_type` vocabulary (`t1d`, `t2d`, `prediabetes`, `normoglycemic`, `no_diagnosis`, …) and `DEMOGRAPHIC_VALUE_MAP`; implemented in #217 | — |
 | #202 | Direct-download (`URL`) source type with checksums | — |
 | #214 | CGMacros `bio.csv` demographics | #201 |
 | #206 | BIG IDEAs (`big_ideas`) | #200; #201 for labels |
 | #207 | BUT CGM (`but_cgm`) | #200; #201 for labels |
 | #208 | Colás 2019 (`colas_2019`) | #200; #201 for labels |
 | #209 | Hall 2018 (`hall_2018`) | #200; #201 for labels |
-| #210 | Sugimoto 2025 (`sugimoto_2025`; listed as "Kuroda") | #200 |
-| #213 | ShanghaiT2DM (`shanghai_t2dm`) | #200 (licence confirmation) |
+| #210 | Sugimoto 2025 (`sugimoto_2025`; listed as "Kuroda") | #200; #201 for labels |
+| #213 | ShanghaiT2DM (`shanghai_t2dm`) | #200; #201 for labels; licence confirmation |
 | #211 | Park 2025: scoping only (public cgmdb data is Wu 2025 meal windows) | decision |
 | #212 | Metwally 2024: scoping only (release is OGTT windows) | decision |
 

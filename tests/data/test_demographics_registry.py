@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from src.data.demographics import (
@@ -19,6 +21,8 @@ from src.data.demographics import (
     static_fields,
     time_varying_fields,
 )
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_registry_is_consistent() -> None:
@@ -80,3 +84,31 @@ def test_temporality_default_is_static() -> None:
     assert (
         DemographicField("x", FieldKind.CATEGORICAL).temporality is Temporality.STATIC
     )
+
+
+def _documented_fields() -> dict[str, list[str]]:
+    """Rows of the "Demographic fields" table in the data-preparation docs."""
+    docs = REPO_ROOT / "docs" / "user-guide" / "datasets" / "data-preparation.md"
+    section = docs.read_text(encoding="utf-8").split("#### Demographic fields", 1)[1]
+    rows: dict[str, list[str]] = {}
+    for line in section.split("\n#### ", 1)[0].splitlines():
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if len(cells) == 6 and cells[0].startswith("`"):
+            rows[cells[0].strip("`")] = cells[1:5]
+    return rows
+
+
+def _expected_row(fld: DemographicField) -> list[str]:
+    if fld.categories is not None:
+        values = ", ".join(f"`{c}`" for c in fld.categories)
+    else:
+        values = fld.unit or "open"
+    bins = ", ".join(f"{edge:g}" for edge in fld.bins) if fld.bins else "—"
+    return [fld.kind.value, fld.temporality.value.replace("_", "-"), values, bins]
+
+
+def test_documented_fields_match_registry() -> None:
+    documented = _documented_fields()
+    assert list(documented) == list(CANONICAL_DEMOGRAPHICS)
+    for name, fld in CANONICAL_DEMOGRAPHICS.items():
+        assert documented[name] == _expected_row(fld), name

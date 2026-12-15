@@ -49,7 +49,7 @@ data = loader.processed_data  # dict[patient_id, DataFrame]
 | msg_type | Always `bg` |
 | hr_bpm, step_count, calories, activity | Placeholders with no data (NaN or 0) |
 | age_at_diagnosis, sex | From `IOBP2DiabScreening.txt` (`DiagAge`, `Sex`) |
-| type | Always 1 (type 1 diabetes); exposed as `diabetes_type` in `loader.patient_demographics` |
+| type | Always 1 (type 1 diabetes); exposed as `diabetes_type` = `t1d` in `loader.patient_demographics` |
 | insulinModality | Always 1 (automated insulin delivery) |
 | device | Always `iLet CGM` |
 | dataset | Always `lynch2022` |

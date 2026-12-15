@@ -56,9 +56,10 @@ class DemographicField:
         kind: :class:`FieldKind` — categorical or continuous.
         temporality: :class:`Temporality` — static or time-varying.
         description: Human-readable meaning.
-        categories: For categorical fields, the canonical allowed values. This is a
-            normalisation target for per-dataset mapping, not a hard validator on
-            observed data (unmapped/unknown values are permitted).
+        categories: For categorical fields, the canonical allowed values, or
+            ``None`` for an open vocabulary. Demographics tables reject values
+            outside a declared vocabulary; datasets translate raw codes with
+            ``DatasetBase.DEMOGRAPHIC_VALUE_MAP``.
         bins: For continuous fields, default ascending bin edges used when a field
             is binned for grouping. Analysis may override them.
         unit: Unit of a continuous field, for documentation.
@@ -146,8 +147,21 @@ CANONICAL_DEMOGRAPHICS: Dict[str, DemographicField] = {
         _field(
             "diabetes_type",
             FieldKind.CATEGORICAL,
-            categories=("1", "2", "other", "unknown"),
-            description="Diabetes type.",
+            categories=(
+                "t1d",
+                "t2d",
+                "prediabetes",
+                "normoglycemic",
+                "no_diagnosis",
+                "other",
+                "unknown",
+            ),
+            description=(
+                "Diabetes status as classified by the source study: t1d / t2d "
+                "(diagnosed type 1 / type 2), prediabetes and normoglycemic (classified by "
+                "the source's testing criteria), no_diagnosis (recruited without a "
+                "diabetes diagnosis but never classified), other, unknown."
+            ),
         ),
         _field(
             "hba1c_pct",

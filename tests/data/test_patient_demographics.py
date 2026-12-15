@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from src.data.diabetes_datasets.dataset_base import DatasetBase
 from src.data.diabetes_datasets.lynch_2022.lynch_2022 import Lynch2022DataLoader
@@ -15,12 +16,14 @@ from src.data.diabetes_datasets.lynch_2022.lynch_2022 import Lynch2022DataLoader
 def _loader(
     processed_data,
     demographic_map=None,
+    value_map=None,
     cache_manager=None,
     from_cache=False,
     dataset_name="dummy",
 ):
     class _DummyLoader(DatasetBase):
         DEMOGRAPHIC_COLUMN_MAP = demographic_map or {}
+        DEMOGRAPHIC_VALUE_MAP = value_map or {}
 
         @property
         def dataset_name(self):
@@ -69,26 +72,59 @@ def test_extracts_canonical_static_fields() -> None:
     assert demo.loc["p2", "age_at_diagnosis"] == 30.0
 
 
+T1D_VALUE_MAP = {"diabetes_type": {"1": "t1d"}}
+
+
 def test_raw_column_mapped_to_canonical() -> None:
-    pd_in = {"p1": _patient_frame(type=1, sex="F")}
+    pd_in = {"p1": _patient_frame(type="t1d", sex="F")}
     demo = _loader(
         pd_in, demographic_map={"type": "diabetes_type"}
     ).patient_demographics
     assert "diabetes_type" in demo.columns
-    assert demo.loc["p1", "diabetes_type"] == "1"  # categorical -> canonical string
+    assert demo.loc["p1", "diabetes_type"] == "t1d"
     assert "type" not in demo.columns
 
 
-def test_categorical_values_normalized_to_string() -> None:
-    # Integer and whole-float categoricals both normalize to a clean string.
-    demo_int = _loader(
+def test_numeric_codes_translated_through_value_map() -> None:
+    # Integer and whole-float codes both match the "1" key (not "1.0").
+    for code in (1, 1.0):
+        demo = _loader(
+            {"p1": _patient_frame(type=code)},
+            demographic_map={"type": "diabetes_type"},
+            value_map=T1D_VALUE_MAP,
+        ).patient_demographics
+        assert demo.loc["p1", "diabetes_type"] == "t1d"
+
+
+def test_unmapped_categorical_code_is_rejected() -> None:
+    loader = _loader(
         {"p1": _patient_frame(type=1)}, demographic_map={"type": "diabetes_type"}
-    ).patient_demographics
-    demo_float = _loader(
-        {"p1": _patient_frame(type=1.0)}, demographic_map={"type": "diabetes_type"}
-    ).patient_demographics
-    assert demo_int.loc["p1", "diabetes_type"] == "1"
-    assert demo_float.loc["p1", "diabetes_type"] == "1"  # not "1.0"
+    )
+    with pytest.raises(ValueError, match="not a canonical 'diabetes_type' value"):
+        loader.patient_demographics
+
+
+def test_mode_is_taken_after_value_mapping() -> None:
+    # "Female" maps to F, so F (2 + 2) outnumbers M (3); the raw mode would be M.
+    sexes = ["Female", "Female", "F", "F", "M", "M", "M"]
+    df = pd.DataFrame(
+        {"bg_mM": 6.0, "sex": sexes},
+        index=pd.date_range("2024-01-01", periods=len(sexes), freq="5min"),
+    )
+    demo = _loader({"p1": df}, value_map={"sex": {"Female": "F"}}).patient_demographics
+    assert demo.loc["p1", "sex"] == "F"
+
+
+def test_non_modal_invalid_value_is_rejected() -> None:
+    df = _patient_frame(diabetes_type="t1d")
+    df.loc[df.index[0], "diabetes_type"] = "bogus"
+    with pytest.raises(ValueError, match="'bogus' is not a canonical"):
+        _loader({"p1": df}).patient_demographics
+
+
+def test_open_vocabulary_field_accepts_any_value() -> None:
+    attrs = _loader({"p1": _patient_frame(device="iLet CGM")}).patient_attributes
+    assert attrs["value"].tolist() == ["iLet CGM"]
 
 
 def test_not_cached_until_processed_data_present() -> None:
@@ -163,12 +199,16 @@ def test_lynch_mapping_declares_diabetes_type() -> None:
     # mapping *behaviour* is covered by test_raw_column_mapped_to_canonical; here we
     # just assert lynch declares it (instantiating the loader would load raw data).
     assert Lynch2022DataLoader.DEMOGRAPHIC_COLUMN_MAP == {"type": "diabetes_type"}
+    assert Lynch2022DataLoader.DEMOGRAPHIC_VALUE_MAP == {
+        "diabetes_type": {"1": "t1d", "2": "t1d"}
+    }
 
 
-def _persisted_loader(cache_manager, processed_data):
+def _persisted_loader(cache_manager, processed_data, **loader_kwargs):
     # aleppo_2017 is a registered dataset, so CacheManager can resolve its cache path.
     return _loader(
         processed_data,
+        **loader_kwargs,
         cache_manager=cache_manager,
         from_cache=True,
         dataset_name="aleppo_2017",
@@ -214,6 +254,39 @@ def test_resaving_processed_data_invalidates_persisted_patient_tables(tmp_path) 
 
     cache_manager.save_full_processed_data("aleppo_2017", pd_in)
     assert cache_manager.load_patient_tables("aleppo_2017", key) is None
+
+
+def test_changed_value_map_rebuilds_persisted_tables(tmp_path) -> None:
+    from src.data.cache_manager import CacheManager
+
+    cache_manager = CacheManager(cache_root=str(tmp_path))
+    pd_in = {"p1": _patient_frame(type=1)}
+    cache_manager.save_full_processed_data("aleppo_2017", pd_in)
+
+    def _diabetes_type(label: str) -> str:
+        loader = _persisted_loader(
+            cache_manager,
+            pd_in,
+            demographic_map={"type": "diabetes_type"},
+            value_map={"diabetes_type": {"1": label}},
+        )
+        return loader.patient_demographics.loc["p1", "diabetes_type"]
+
+    assert _diabetes_type("t2d") == "t2d"  # persisted under the first map
+    assert _diabetes_type("t1d") == "t1d"  # a corrected map is not served stale
+
+
+def test_vocabulary_change_changes_patient_tables_key(monkeypatch) -> None:
+    from dataclasses import replace
+
+    from src.data.diabetes_datasets import dataset_base
+
+    loader = _loader({"p1": _patient_frame(sex="F")})
+    before = loader._patient_tables_key()
+    fields = dict(dataset_base.CANONICAL_DEMOGRAPHICS)
+    fields["sex"] = replace(fields["sex"], categories=("F", "M"))
+    monkeypatch.setattr(dataset_base, "CANONICAL_DEMOGRAPHICS", fields)
+    assert loader._patient_tables_key() != before
 
 
 def test_persisted_empty_attributes_keep_built_schema(tmp_path) -> None:

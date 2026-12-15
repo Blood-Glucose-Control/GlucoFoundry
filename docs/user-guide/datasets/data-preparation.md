@@ -93,9 +93,8 @@ of its README (`src/data/diabetes_datasets/<name>/README.md`).
 ### Patient Demographics
 
 Demographic fields use a shared, canonical vocabulary defined in
-`src/data/demographics.py` (for example `age_years`, `sex`, `diabetes_type`,
-`device`, `insulin_modality`, `hba1c_pct`). Each field declares a `kind`
-(categorical or continuous) and a `temporality`:
+`src/data/demographics.py`. Each field declares a `kind` (categorical or
+continuous) and a `temporality`:
 
 - **Static** fields (one value per patient) are summarized by
   `DatasetBase.patient_demographics`: a `patient_id`-indexed table with one
@@ -116,6 +115,64 @@ loader exposes demographics by naming per-row columns with the canonical field
 names, or by setting `DEMOGRAPHIC_COLUMN_MAP` to map raw column names onto
 canonical ones.
 Datasets without demographics return empty tables.
+
+Categorical values are stored as string labels. Fields with a declared
+vocabulary (`sex`, `diabetes_type`, `insulin_modality`) accept only its values,
+and building the tables raises a `ValueError` for anything else. A loader
+translates raw codes with `DEMOGRAPHIC_VALUE_MAP`, which maps a canonical field
+to `{raw value: canonical value}`. Whole-number codes are matched as integers,
+so `1` and `1.0` both match the key `"1"`. For example, a source that stores
+diabetes type as `1` declares `{"diabetes_type": {"1": "t1d"}}`.
+
+#### Demographic fields
+
+The canonical fields are listed below. Categorical fields either declare their
+allowed values or are open (any label). Continuous fields give their unit, and
+the default bin edges used when a field is grouped for subgroup analysis.
+
+| Field | Kind | Temporality | Values or unit | Default bins | Meaning |
+| ----- | ---- | ----------- | -------------- | ------------ | ------- |
+| `sex` | categorical | static | `F`, `M`, `other`, `unknown` | — | Reported sex |
+| `age_years` | continuous | time-varying | years | 0, 13, 18, 40, 65, 120 | Age as of the episode |
+| `age_at_diagnosis` | continuous | static | years | — | Age at diabetes diagnosis |
+| `diabetes_duration_years` | continuous | time-varying | years | — | Years since diagnosis as of the episode |
+| `diabetes_type` | categorical | static | `t1d`, `t2d`, `prediabetes`, `normoglycemic`, `no_diagnosis`, `other`, `unknown` | — | Diabetes status as classified by the source study; see [Diabetes status](#diabetes-status) |
+| `hba1c_pct` | continuous | time-varying | % | 0, 7, 8, 9, 20 | Most recent HbA1c as of the episode |
+| `bmi` | continuous | time-varying | kg/m^2 | 0, 18.5, 25, 30, 70 | Body-mass index as of the episode |
+| `device` | categorical | time-varying | open | — | CGM sensor or device in use |
+| `insulin_modality` | categorical | time-varying | `MDI`, `pump`, `closed_loop`, `unknown` | — | Insulin delivery modality |
+| `ethnicity` | categorical | static | open | — | Reported ethnicity or race |
+
+#### Diabetes status
+
+`diabetes_type` records each participant's status **as classified by the source
+study**:
+
+| Value | Meaning |
+| ----- | ------- |
+| `t1d` | Diagnosed type 1 diabetes |
+| `t2d` | Diagnosed type 2 diabetes, or meets the source's diagnostic criteria for it |
+| `prediabetes` | Meets the source's prediabetes criteria |
+| `normoglycemic` | Tested by the source and below its prediabetes criteria |
+| `no_diagnosis` | Recruited without a diabetes diagnosis, but glycemic status was never classified |
+| `other` | Another diabetes type (for example monogenic or gestational) |
+| `unknown` | The source does not report status |
+
+Sources report status in one of three ways, and each loader applies its
+source's own rule:
+
+- **A per-participant label.** Map the source's labels onto the values above.
+- **Per-participant criteria defined by the source** (for example HbA1c
+  ranges), with the measurements released. Apply the source's thresholds
+  exactly. Thresholds differ between studies, so GlucoFoundry does not apply
+  its own.
+- **A cohort-level inclusion criterion**, such as "adults with type 2 diabetes"
+  or "no previous diagnosis of diabetes". Give every participant the
+  corresponding value. A cohort recruited only for having no diagnosis gets
+  `no_diagnosis`, not `normoglycemic`: screening such cohorts often finds undiagnosed
+  prediabetes or diabetes.
+
+Each dataset README states where its labels come from.
 `dataset_info["demographics_coverage"]` reports, per field present, its
 temporality and how many patients have a value.
 

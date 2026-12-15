@@ -128,12 +128,19 @@ src/data/diabetes_datasets/<name>/
 ## 4) Demographics
 
 - Expose patient attributes with the canonical vocabulary in
-  `CANONICAL_DEMOGRAPHICS` (`src/data/demographics.py`): name per-row columns
+  `CANONICAL_DEMOGRAPHICS` (`src/data/demographics.py`), listed under
+  [Demographic fields](../user-guide/datasets/data-preparation.md#demographic-fields):
+  name per-row columns
   with canonical field names, or map raw names onto them with the loader's
   `DEMOGRAPHIC_COLUMN_MAP`.
 - For categorical fields (for example `diabetes_type` and `sex`), use only the
-  declared categories, and record in the README how the source labels map onto
-  them.
+  declared categories; building the demographics tables rejects anything else.
+  Translate raw codes with the loader's `DEMOGRAPHIC_VALUE_MAP`, and record in
+  the README how the source labels map onto the categories.
+- Take `diabetes_type` from the source's own classification, criteria or
+  inclusion criterion, never from thresholds chosen by the loader. See
+  [Diabetes status](../user-guide/datasets/data-preparation.md#diabetes-status)
+  for the values and rules.
 - If the dataset needs a field or category that the vocabulary lacks, extend
   the vocabulary in its own change instead of adding loader-specific names.
 - Datasets without demographics are allowed; their demographics tables are
