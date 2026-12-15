@@ -391,8 +391,18 @@ class SubgroupReport:
     comparisons: pd.DataFrame
 
 
+def _format_edge(edge: float) -> str:
+    # repr round-trips, so distinct edges can never share a label (``:g`` keeps
+    # only six significant digits and would merge close edges).
+    text = repr(float(edge))
+    return text[:-2] if text.endswith(".0") else text
+
+
 def _bin_labels(edges: Sequence[float]) -> list[str]:
-    return [f"[{lo:g}, {hi:g})" for lo, hi in zip(edges[:-1], edges[1:])]
+    return [
+        f"[{_format_edge(lo)}, {_format_edge(hi)})"
+        for lo, hi in zip(edges[:-1], edges[1:])
+    ]
 
 
 def _resolve_subgroup_fields(
@@ -501,8 +511,9 @@ def subgroup_report(
         those groups.
 
     Raises:
-        ValueError: On missing columns, unknown fields, invalid bins, references
-            for fields that are not analysed, or a reference that appears in no
+        ValueError: On missing columns, missing ``patient_id`` values in rows
+            with a finite metric, unknown fields, invalid bins, references for
+            fields that are not analysed, or a reference that appears in no
             (dataset, model).
 
     Notes:
@@ -530,6 +541,13 @@ def subgroup_report(
 
     finite = np.isfinite(episodes[metric].to_numpy(dtype=float))
     frame = episodes.loc[finite].reset_index(drop=True)
+    # Stringifying first would turn missing ids into a shared "nan" patient and
+    # bypass the missing-cluster check in the resampling helpers.
+    if frame["patient_id"].isna().any():
+        raise ValueError(
+            "patient_id must not contain missing values; "
+            "drop or repair episodes without a patient id"
+        )
     frame["patient_id"] = frame["patient_id"].astype(str)
     rng = np.random.default_rng(random_state)
 

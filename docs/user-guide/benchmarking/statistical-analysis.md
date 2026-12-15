@@ -170,6 +170,9 @@ report.comparisons  # each group against its field's reference group
   fields are binned with their default edges, or with `bins={"age_years": [0, 18,
   65, 120]}`. Bands are half-open, so an age of 18.0 falls in `[18, 40)`.
   Missing and out-of-range values are left out, never imputed.
+- **Patient ids.** Rows with a metric value must have a `patient_id`, because
+  the patient is the cluster. A missing id raises `ValueError` instead of
+  pooling those episodes into one patient.
 - **Estimates.** Each row gives the episode and patient counts, the mean metric,
   and a patient-clustered confidence interval. A group with a single patient has
   no interval.

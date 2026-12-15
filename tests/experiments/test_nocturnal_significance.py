@@ -462,6 +462,47 @@ def test_subgroup_report_age_band_edges_and_bins_override() -> None:
     assert dict(zip(custom["group"], custom["n"])) == {"[0, 18)": 3, "[18, 200)": 4}
 
 
+def test_subgroup_report_close_bin_edges_keep_distinct_labels() -> None:
+    ages = [10.0, 18.0, 18.0000015, 30.0]
+    episodes = pd.DataFrame(
+        {
+            "model": "A",
+            "dataset": "d1",
+            "patient_id": [f"p{i}" for i in range(len(ages))],
+            "anchor": "e0",
+            "rmse": [1.0, 2.0, 3.0, 4.0],
+            "age_years": ages,
+        }
+    )
+    edges = [0, 18, 18.000001, 18.000002, 40]
+
+    estimates = subgroup_report(
+        episodes, group_cols=["age_years"], bins={"age_years": edges}, **_BOOT
+    ).estimates
+
+    assert len(set(estimates["group"])) == 4
+    assert list(estimates["n"]) == [1, 1, 1, 1]
+
+
+def test_subgroup_report_rejects_missing_patient_ids() -> None:
+    episodes = pd.DataFrame(
+        {
+            "model": "A",
+            "dataset": "d1",
+            "patient_id": ["p1", None, np.nan, "p4"],
+            "anchor": "e0",
+            "rmse": [1.0, 2.0, 3.0, 4.0],
+            "sex": ["F", "F", "M", "M"],
+        }
+    )
+    with pytest.raises(ValueError, match="patient_id must not contain missing"):
+        subgroup_report(episodes, **_BOOT)
+
+    # Rows dropped for a non-finite metric never reach the clustering.
+    episodes.loc[[1, 2], "rmse"] = np.nan
+    assert not subgroup_report(episodes, **_BOOT).estimates.empty
+
+
 def _device_rows(
     dataset: str, spec: dict[str, list[str]]
 ) -> list[dict[str, str | float]]:
