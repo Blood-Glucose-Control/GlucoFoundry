@@ -25,6 +25,7 @@ analysis adapts without code changes.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from enum import Enum
 from typing import Dict, List, Optional, Tuple
@@ -85,6 +86,10 @@ class DemographicField:
         if self.bins is not None:
             if len(self.bins) < 2:
                 raise ValueError(f"{self.name!r} bins need at least two edges")
+            # NaN compares false with everything, so the ordering and
+            # uniqueness checks below would silently accept it.
+            if any(math.isnan(edge) for edge in self.bins):
+                raise ValueError(f"{self.name!r} bins must not contain NaN")
             if list(self.bins) != sorted(self.bins):
                 raise ValueError(f"{self.name!r} bins must be strictly ascending")
             if len(set(self.bins)) != len(self.bins):

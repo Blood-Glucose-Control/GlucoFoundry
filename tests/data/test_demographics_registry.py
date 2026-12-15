@@ -73,6 +73,15 @@ def test_field_validation_rejects_inconsistent_specs() -> None:
         DemographicField("x", FieldKind.CONTINUOUS, bins=(1.0, 1.0))  # non-strict
 
 
+@pytest.mark.parametrize(
+    "edges",
+    [(0.0, float("nan"), 40.0), (float("nan"), 0.0, 40.0), (0.0, 40.0, float("nan"))],
+)
+def test_field_validation_rejects_nan_bin_edges(edges: tuple[float, ...]) -> None:
+    with pytest.raises(ValueError, match="must not contain NaN"):
+        DemographicField("x", FieldKind.CONTINUOUS, bins=edges)
+
+
 def test_continuous_bins_are_ascending() -> None:
     for name in continuous_fields():
         fld = get_field(name)

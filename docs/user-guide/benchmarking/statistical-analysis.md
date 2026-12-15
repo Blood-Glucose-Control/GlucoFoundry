@@ -145,6 +145,60 @@ A subgroup (or either side of a comparison) needs at least two distinct clusters
 failing the whole table, while `subgroup_comparison` raises so a single-cluster
 comparison is never reported as if it were meaningful.
 
+### Nocturnal subgroup report <a id="nocturnal-subgroup-report"></a>
+
+The nocturnal recipe applies both functions to its per-episode table with
+`subgroup_report`. Load the episode metrics together with the demographic
+snapshots that evaluation runs write, then request a report. The cluster is the
+patient:
+
+```python
+from experiments.nocturnal.significance import load_episode_metrics, subgroup_report
+
+episodes = load_episode_metrics(run_dirs, metric="rmse", include_demographics=True)
+report = subgroup_report(
+    episodes,
+    references={"sex": "F", "age_years": "[18, 40)"},
+    random_state=0,
+)
+report.estimates    # one row per dataset, model, field and group
+report.comparisons  # each group against its field's reference group
+```
+
+- **Fields.** Every canonical demographic field present in the table is analysed
+  for each dataset and model. Pass `group_cols` to choose fields. Continuous
+  fields are binned with their default edges, or with `bins={"age_years": [0, 18,
+  65, 120]}`. Bands are half-open, so an age of 18.0 falls in `[18, 40)`.
+  Missing and out-of-range values are left out, never imputed.
+- **Patient ids.** Rows with a metric value must have a `patient_id`, because
+  the patient is the cluster. A missing id raises `ValueError` instead of
+  pooling those episodes into one patient.
+- **Estimates.** Each row gives the episode and patient counts, the mean metric,
+  and a patient-clustered confidence interval. A group with a single patient has
+  no interval.
+- **Comparisons.** `delta` is the group's mean minus the reference's mean, so a
+  positive error delta means the group does worse than the reference. Fields
+  without an entry in `references` get estimates only.
+- **Omitted comparisons.** The comparison is unpaired, so it needs independent
+  groups with at least two patients each. A comparison is omitted, with a
+  warning, when the reference is absent from a dataset and model, when either
+  group has fewer than two patients, or when a patient appears in both groups.
+  That last case happens when a device or age band changes during a study.
+  Estimates are still reported for those groups.
+
+The p-values are not adjusted for the number of fields, groups and models
+compared. Treat the tables as descriptive: a difference between subgroups does
+not show why it occurs.
+
+To see where performance differs, roll the comparisons up with
+`fairness_summary(report)`. It returns one row per dataset, model and field that
+has comparisons: how many groups were compared, how many differ from the
+reference (their interval excludes zero), how many of those do worse, and the
+single worst group with its delta and interval. For metrics where larger is
+better, pass `higher_is_better=True`. The summary is derived only from the
+comparison table, so it carries the same caveats; running it on real cohorts is
+the job of the study that produces those runs.
+
 ## Inputs at a glance
 
 - **Per-observation functions** (`cluster_bootstrap`, `paired_cluster_bootstrap`,
