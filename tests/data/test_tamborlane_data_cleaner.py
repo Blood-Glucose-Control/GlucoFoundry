@@ -4,7 +4,9 @@ import pytest
 
 from src.data.diabetes_datasets.tamborlane_2008.data_cleaner import (
     clean_tamborlane_2008_data,
+    extract_cgm_features,
     process_single_patient_tamborlane,
+    validate_tamborlane_data,
 )
 
 
@@ -120,3 +122,26 @@ def test_tamborlane_uses_known_cadence_for_drifting_and_duplicate_timestamps():
 
     assert processed.index.to_series().diff().dropna().eq(pd.Timedelta(minutes=5)).all()
     assert processed.loc["2000-04-28 18:20", "bg_mg_dl"] == pytest.approx(134)
+
+
+def test_range_flags_and_time_in_range_exclude_missing_glucose_bins():
+    df = pd.DataFrame(
+        {"bg_mM": [5.0] * 5 + [np.nan] * 11},
+        index=pd.date_range("2000-04-28 18:20", periods=16, freq="5min"),
+    )
+    df.index.name = "datetime"
+
+    featured = extract_cgm_features(df)
+
+    for column in (
+        "in_range",
+        "below_range",
+        "above_range",
+        "hypo_mild",
+        "hypo_severe",
+        "hyper_mild",
+        "hyper_severe",
+    ):
+        assert featured[column].iloc[:5].notna().all()
+        assert featured[column].iloc[5:].isna().all()
+    assert validate_tamborlane_data(featured)["time_in_range"] == pytest.approx(100.0)

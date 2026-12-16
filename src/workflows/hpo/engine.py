@@ -400,6 +400,12 @@ def _require_glucose_policy(study: optuna.Study, role: str) -> None:
     )
 
 
+def policy_qualified_study_name(study_name: str) -> str:
+    """Keep trials from different glucose policies in distinct Optuna studies."""
+    suffix = f"__{GLUCOSE_CONVERSION_POLICY}"
+    return study_name if study_name.endswith(suffix) else f"{study_name}{suffix}"
+
+
 def _warm_start(study: optuna.Study, config: Dict[str, Any]) -> None:
     """Seed a fresh single-objective study with a prior study's trials."""
     source = config.get("warm_start_from")
@@ -445,7 +451,7 @@ def create_study(spec: StudySpec, config: Dict[str, Any]) -> optuna.Study:
     metric_names, directions = _parse_objectives(config)
     is_multi = len(metric_names) > 1
     create_kwargs: Dict[str, Any] = dict(
-        study_name=config["study_name"],
+        study_name=policy_qualified_study_name(config["study_name"]),
         storage=_build_storage(config),
         load_if_exists=True,
         sampler=_build_sampler(config),
@@ -512,9 +518,7 @@ def cmd_run(
         # study.best_value is undefined for multi-objective; skip the callback.
         callbacks.append(_make_early_stopping_callback(int(patience)))
 
-    tracking_callback = _maybe_tracking_callback(
-        config, config["study_name"], metric_names
-    )
+    tracking_callback = _maybe_tracking_callback(config, study.study_name, metric_names)
     if tracking_callback is not None:
         callbacks.append(tracking_callback)
 

@@ -3,19 +3,26 @@
 
 """Unit tests for Optuna storage-backend selection in the HPO engine."""
 
+from collections.abc import Callable, Sequence
+from typing import Any
+
 import pytest
 
 optuna = pytest.importorskip("optuna")
 
 from optuna.storages import JournalStorage, RDBStorage  # noqa: E402
+from optuna.trial import Trial  # noqa: E402
 
 from src.utils.unit import GLUCOSE_CONVERSION_POLICY  # noqa: E402
 from src.workflows.hpo.engine import (  # noqa: E402
     GLUCOSE_POLICY_ATTR,
+    StudySpec,
     _build_storage,
     _require_glucose_policy,
     _resolve_journal_path,
     _warm_start,
+    create_study,
+    policy_qualified_study_name,
 )
 
 
@@ -105,3 +112,41 @@ def test_warm_start_rejects_source_from_other_policy(tmp_path):
     with pytest.raises(ValueError, match="legacy-rounded"):
         _warm_start(new, config)
     assert len(new.trials) == 0
+
+
+def test_study_identity_is_qualified_by_glucose_policy(tmp_path, monkeypatch):
+    def build_objective(
+        config: dict[str, Any],
+        data: Any,
+        bounds: Any,
+        gpu_label: str,
+        metric_names: Sequence[str],
+        is_multi: bool,
+    ) -> Callable[[Trial], float]:
+        return lambda _trial: 0.0
+
+    spec = StudySpec(
+        default_config={},
+        build_bounds=lambda _config: {},
+        build_objective=build_objective,
+        build_data=lambda _config: None,
+    )
+    config = {
+        "study_name": "same-configured-name",
+        "storage": str(tmp_path / "studies.journal"),
+    }
+
+    current = create_study(spec, config)
+    assert current.study_name == (f"same-configured-name__{GLUCOSE_CONVERSION_POLICY}")
+    assert policy_qualified_study_name(current.study_name) == current.study_name
+    resumed = create_study(spec, config)
+    assert resumed.study_name == current.study_name
+
+    monkeypatch.setattr(
+        "src.workflows.hpo.engine.GLUCOSE_CONVERSION_POLICY", "glucose-v2"
+    )
+    next_policy = create_study(spec, config)
+
+    assert next_policy.study_name == "same-configured-name__glucose-v2"
+    assert next_policy.study_name != current.study_name
+    assert current.user_attrs[GLUCOSE_POLICY_ATTR] == GLUCOSE_CONVERSION_POLICY

@@ -301,16 +301,19 @@ def extract_cgm_features(df: pd.DataFrame) -> pd.DataFrame:
             df["glucose_3h_mean"] = df["bg_mM"].rolling(36, center=True).mean()
             df["glucose_3h_std"] = df["bg_mM"].rolling(36, center=True).std()
 
-        # Time in range calculations (3.9 - 10.0 mmol/L is typical target range)
-        df["in_range"] = ((df["bg_mM"] >= 3.9) & (df["bg_mM"] <= 10.0)).astype(int)
-        df["below_range"] = (df["bg_mM"] < 3.9).astype(int)
-        df["above_range"] = (df["bg_mM"] > 10.0).astype(int)
-
-        # Hypoglycemia and hyperglycemia flags
-        df["hypo_mild"] = (df["bg_mM"] < 3.9).astype(int)  # < 70 mg/dL
-        df["hypo_severe"] = (df["bg_mM"] < 3.0).astype(int)  # < 54 mg/dL
-        df["hyper_mild"] = (df["bg_mM"] > 10.0).astype(int)  # > 180 mg/dL
-        df["hyper_severe"] = (df["bg_mM"] > 13.9).astype(int)  # > 250 mg/dL
+        # Missing glucose bins are unobserved, not out-of-range readings.
+        observed = df["bg_mM"].notna()
+        flags = {
+            "in_range": (df["bg_mM"] >= 3.9) & (df["bg_mM"] <= 10.0),
+            "below_range": df["bg_mM"] < 3.9,
+            "above_range": df["bg_mM"] > 10.0,
+            "hypo_mild": df["bg_mM"] < 3.9,  # < 70 mg/dL
+            "hypo_severe": df["bg_mM"] < 3.0,  # < 54 mg/dL
+            "hyper_mild": df["bg_mM"] > 10.0,  # > 180 mg/dL
+            "hyper_severe": df["bg_mM"] > 13.9,  # > 250 mg/dL
+        }
+        for column, flag in flags.items():
+            df[column] = flag.astype("Int8").where(observed)
 
         # Glucose variability metrics
         df["glucose_cv"] = (

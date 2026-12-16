@@ -112,4 +112,12 @@ export MLFLOW_TRACKING_URI=./mlruns   # optional; defaults to a local file store
 Each study emits one parent MLflow run with one nested run per trial (the
 trial's params and primary metric). Pruned trials are recorded as `KILLED`,
 distinct from genuine failures. When the flag is unset or the `[tracking]`
-extra is not installed, sweeps run exactly as before.
+extra is not installed, sweeps run without MLflow integration; policy-qualified
+Optuna study identities still apply.
+
+Optuna study identities include the active glucose conversion policy suffix
+(for example, `__glucose-v1`). This isolates concurrent or resumed sweeps that
+use different processed-data policies. The `create` command prints the actual
+study name. Pass that full name to direct Optuna readers and `warm_start_from`;
+the configured base name is still used when starting or resuming a sweep
+through the shared HPO engine.
