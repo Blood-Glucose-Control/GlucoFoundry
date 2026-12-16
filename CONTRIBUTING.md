@@ -13,7 +13,7 @@ more reusable are especially welcome.
 1. **Fork and clone** the repository
 2. **Set up environment**: `python -m venv .venv && source .venv/bin/activate`
 3. **Install dependencies**: `pip install -e .`
-4. **Run tests**: `pytest --ignore=tests/models`
+4. **Run the CI checks locally**: see [Running CI checks locally](#running-ci-checks-locally)
 5. **Create a feature branch**: `git checkout -b feat/your-feature`
 6. **Make changes** and commit with conventional-commit messages
 7. **Submit a pull request**
@@ -123,19 +123,52 @@ experiment cleanly.
 - **Keep the core experiment-agnostic**: `src/` must never import from
   `experiments/`. Verify with `git grep -nE '^(from|import) experiments' -- src` (should print
   nothing).
-- **Run formatting/linting**: `ruff format .` and `ruff check .` (repo selection
-  is `E4,E7,E9,F,I`). Run `pre-commit run --all-files` before pushing — CI lints
-  the whole repo.
+- **Run formatting/linting through the pre-commit hooks**, not bare `ruff`:
+  the hooks pin the ruff version and scope (repo selection is `E4,E7,E9,F,I`).
+  See [Running CI checks locally](#running-ci-checks-locally).
 - **Configure Pylance via `pyrightconfig.json`**, not VS Code
   `diagnosticSeverityOverrides`.
 
 ## Code quality standards
 
 - ✅ Tests pass (`pytest --ignore=tests/models`; model families via `make test-<family>`)
-- ✅ Lint clean (`ruff check`, `ruff format`)
+- ✅ Lint clean (pre-commit hooks pass; see [Running CI checks locally](#running-ci-checks-locally))
 - ✅ Type hints on public function signatures
 - ✅ Docstrings for public functions
 - ✅ No merge conflicts with `main`
+
+## Running CI checks locally
+
+CI (the "You shall not pass" workflow) runs on Python 3.12. To reproduce its
+result before pushing, use the same sequence from your fork clone:
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install -e .   # also installs pre-commit, ruff and pytest
+pre-commit install  # optional: run the hooks on every commit
+
+SKIP=pyright pre-commit run --all-files
+git fetch https://github.com/Blood-Glucose-Control/GlucoFoundry.git main
+pre-commit run pyright --from-ref FETCH_HEAD --to-ref HEAD
+pytest -q --ignore=tests/models
+```
+
+Notes:
+
+- **Use the pre-commit hooks rather than bare `ruff`.** The hooks pin the ruff
+  version and scope (Python files only, notebooks excluded); a bare
+  `ruff format .` / `ruff check .` uses whatever ruff is installed, applies a
+  different selection, and rewrites files CI leaves alone.
+- **Pyright only runs on files changed vs. upstream `main`**, which is why the
+  second command diffs against `FETCH_HEAD` (in a fork, `origin` is your fork,
+  not upstream). A plain `pre-commit run --all-files` runs Pyright on every
+  file, which CI never does, and can fail on pre-existing errors you did not
+  cause.
+- If a hook reports **"files were modified by this hook"**, it already fixed
+  the files for you: `git add` them and rerun the command.
+- Model-family tests (`tests/models`) are not run by CI; they need
+  `make test-<family>` in their isolated `.venvs/<family>` environment.
 
 ## Testing
 
@@ -181,8 +214,9 @@ def build_episodes(data: pd.DataFrame, horizon: int) -> list[Episode]:
     """
 ```
 
-Formatting and import order are enforced by `ruff format` / `ruff check` (repo
-selection `E4,E7,E9,F,I`); run `pre-commit run --all-files` before pushing.
+Formatting and import order are enforced by the pre-commit hooks (repo
+selection `E4,E7,E9,F,I`); see
+[Running CI checks locally](#running-ci-checks-locally).
 
 ## Issue reporting
 
