@@ -199,6 +199,70 @@ better, pass `higher_is_better=True`. The summary is derived only from the
 comparison table, so it carries the same caveats; running it on real cohorts is
 the job of the study that produces those runs.
 
+### Nocturnal alarm outcomes
+
+The nocturnal recipe can report episode-level classification outcomes from saved
+forecast artifacts:
+
+```python
+from experiments.nocturnal.alarm_analysis import analyze_alarms
+
+report = analyze_alarms(
+    run_dirs,
+    glucose_threshold=3.9,
+    risk_thresholds=(0.1, 0.25, 0.5),
+)
+report.metrics             # confusion and alarm rates by run and operating point
+report.ranking_comparison  # AUROC/AUPRC beside missed-event rates
+report.subgroup_metrics    # available cohort/demographic fields
+report.patient_metrics     # outcomes per patient
+```
+
+An event is any observed glucose value **below** `glucose_threshold` during an
+episode. The point-forecast rule alarms when any predicted point value is below
+that threshold. For probabilistic runs, episode risk is the maximum across the
+horizon of the interpolated per-step probability of falling below the threshold;
+a risk rule alarms when this score is greater than or equal to its cutoff.
+Deterministic-only runs contribute point-forecast outcomes but have no
+probability-based rows. Each run is identified by its resolved directory path
+(`run_id`), so runs sharing a directory name stay separate.
+
+The configurable `risk_thresholds` are an exploratory cutoff grid, not
+clinically validated recommendations. The report also includes a matched-alarm
+comparison: for each run, it selects a risk cutoff using forecast scores only to
+get as close as possible to that run's point-rule alarm count. Outcome labels are
+not used to choose this cutoff. Tied scores are not split; if two attainable
+alarm counts are equally close, the lower count is selected and the alarm-count
+difference is reported.
+
+Each operating point reports `tp`, `fp`, `tn`, and `fn`, along with precision,
+recall, specificity, false-alarm rate (`fp / (fp + tn)`), false-alarm fraction
+(`fp / (tp + fp)`), and missed-event rate (`fn / (tp + fn)`). Undefined rates
+with zero denominators are `NaN`. The ranking comparison reports AUROC and
+average precision (AUPRC) for both lower point forecasts and higher
+probabilistic-risk scores, alongside the miss rates from the point and
+matched-alarm policies on the same episodes. AUPRC depends on event prevalence;
+ranking metrics are undefined when a run contains only one event class.
+`ranking_comparison` also includes score deltas and a short per-run interpretation
+of whether ranking and matched-alarm miss-rate changes agree. This is descriptive,
+not evidence that one forecast type causes better clinical outcomes.
+
+When episode demographics are available, the loader aligns `episodes.parquet`
+rows to the forecast arrays by `episode_id` (which must be unique and match the
+forecast IDs exactly) before associating anchors and joining the sidecar. Runs
+whose episode table lacks `episode_id` (written before it was recorded) keep
+their alarm outcomes but get no demographics; re-run evaluation to add them.
+Subgroups use canonical
+demographic fields only (all available by default, or `group_cols=`); continuous
+fields are binned with their default edges or `bins=` overrides, and continuous
+fields without default edges are skipped unless edges are given. Missing values
+form a `<missing>` subgroup. Subgroup and per-patient tables
+include episode/event counts, so sparse cohorts and missing demographic coverage
+are visible. These are descriptive outcome summaries, not causal estimates or
+significance tests; the per-patient table should be handled as sensitive study
+data. The module produces analysis tables only; interpretation of real-cohort
+results belongs to the study using those runs.
+
 ## Inputs at a glance
 
 - **Per-observation functions** (`cluster_bootstrap`, `paired_cluster_bootstrap`,
