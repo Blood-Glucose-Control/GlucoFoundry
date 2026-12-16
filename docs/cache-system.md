@@ -44,6 +44,16 @@ and to the feature-cache root.
    RMSE and Brier score on matched windows. Report any changes in eligible
    windows separately. Do not treat old and rebuilt results as interchangeable.
 
+Some migrations also change timestamp provenance or resampling. For example,
+legacy Tamborlane processed data used a synthetic five-minute timeline beginning
+in 2008, while the rebuilt loader uses the device timestamps and averages
+readings into clock-aligned five-minute bins. Consequently, a legacy-versus-new
+event-count comparison over accepted readings is not a matched-time benchmark:
+timestamps, gaps, time-derived features, and same-bin reading counts can differ.
+For time-based metric comparisons, run both variants from the same raw files
+with the same timestamp source and cadence, then compare only matched patient-
+time windows.
+
 ## How raw data is resolved
 
 `CacheManager.ensure_raw_data(dataset_name, dataset_config)` checks the cache and,

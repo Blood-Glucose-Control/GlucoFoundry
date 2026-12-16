@@ -70,35 +70,45 @@ def clean_tamborlane_2008_data(df: pd.DataFrame) -> pd.DataFrame:
     # Apply column name mapping
     data.rename(columns=column_mapping, inplace=True)
 
-    # The public JDRF CGM RCT release stores one DeviceDtTm column whose
-    # fractional-second precision varies across files, so parse per element.
+    # Prefer the source-specific timestamp, then fill missing rows from other
+    # supported timestamp formats in case concatenated files have mixed schemas.
+    datetime_candidates = []
     if "DeviceDtTm" in data.columns:
-        data["datetime"] = pd.to_datetime(
-            data["DeviceDtTm"], format="mixed", errors="coerce"
+        datetime_candidates.append(
+            pd.to_datetime(data["DeviceDtTm"], format="mixed", errors="coerce")
         )
-        logger.info("Created datetime column from DeviceDtTm")
-    elif "device_date" in data.columns and "device_time" in data.columns:
-        # Combine date and time - use infer_datetime_format for flexibility
-        # errors="coerce" ensures unparseable values become NaT instead of raising
+    if "datetime" in data.columns:
+        datetime_candidates.append(
+            pd.to_datetime(data["datetime"], format="mixed", errors="coerce")
+        )
+    if "device_date" in data.columns and "device_time" in data.columns:
         datetime_str = (
             data["device_date"]
             .astype("string")
             .str.cat(data["device_time"].astype("string"), sep=" ")
         )
-        data["datetime"] = pd.to_datetime(datetime_str, errors="coerce")
-        logger.info("Created datetime column from device_date and device_time")
-    elif "display_time" in data.columns:
-        # Use display time if available
-        data["datetime"] = pd.to_datetime(data["display_time"], errors="coerce")
-        logger.info("Created datetime column from display_time")
-    elif "date" in data.columns and "time" in data.columns:
-        # Combine date and time columns (legacy format)
+        datetime_candidates.append(
+            pd.to_datetime(datetime_str, format="mixed", errors="coerce")
+        )
+    if "display_time" in data.columns:
+        datetime_candidates.append(
+            pd.to_datetime(data["display_time"], format="mixed", errors="coerce")
+        )
+    if "date" in data.columns and "time" in data.columns:
         datetime_str = (
             data["date"]
             .astype("string")
             .str.cat(data["time"].astype("string"), sep=" ")
         )
-        data["datetime"] = pd.to_datetime(datetime_str, errors="coerce")
+        datetime_candidates.append(
+            pd.to_datetime(datetime_str, format="mixed", errors="coerce")
+        )
+    if datetime_candidates:
+        parsed_datetime = datetime_candidates[0]
+        for candidate in datetime_candidates[1:]:
+            parsed_datetime = parsed_datetime.fillna(candidate)
+        data["datetime"] = parsed_datetime
+        logger.info("Created datetime column from available timestamp sources")
 
     # Ensure patient ID column exists and apply standardized format: tam_###
     if "patient_id" in data.columns:
@@ -239,7 +249,7 @@ def process_single_patient_tamborlane(
         if "record_id" in data_copy.columns:
             data_copy["record_id"] = data_copy["record_id"].astype("string")
         processed_data = preprocessing_pipeline(
-            patient_id, data_copy, use_aggregation=True
+            patient_id, data_copy, use_aggregation=True, freq_mins=5
         )
         if "bg_mg_dl" in processed_data.columns:
             processed_data["bg_mg_dl"] = mmol_l_to_mg_dl(processed_data["bg_mM"])

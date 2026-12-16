@@ -73,3 +73,50 @@ def test_device_dttm_keeps_real_timestamps_and_gaps():
     assert readings.sum() == 5
     # The one-hour gap is preserved as 11 empty 5-minute slots.
     assert (~readings).sum() == 11
+
+
+def test_mixed_timestamp_sources_are_filled_row_by_row():
+    raw = pd.DataFrame(
+        {
+            "PtID": [221, 221, 221],
+            "DeviceDtTm": ["2000-04-28 18:20:14", None, None],
+            "DeviceDate": ["2000-04-28"] * 3,
+            "DeviceTime": ["18:20:14", "18:25:14", "18:30:14"],
+            "Timestamp": [None, None, "2000-04-28 18:30:14"],
+            "Glucose": [129, 131, 133],
+        }
+    )
+
+    cleaned = clean_tamborlane_2008_data(raw)
+
+    assert cleaned["datetime"].tolist() == list(
+        pd.to_datetime(
+            [
+                "2000-04-28 18:20:14",
+                "2000-04-28 18:25:14",
+                "2000-04-28 18:30:14",
+            ]
+        )
+    )
+
+
+def test_tamborlane_uses_known_cadence_for_drifting_and_duplicate_timestamps():
+    base = pd.Timestamp("2000-04-28 18:20:00")
+    drifted = base + pd.to_timedelta(np.arange(4) * 299.99, unit="s")
+    timestamps = [base] * 6 + list(drifted[1:])
+    raw = pd.DataFrame(
+        {
+            "RecID": range(len(timestamps)),
+            "PtID": 222,
+            "DeviceDtTm": timestamps,
+            "Glucose": [129, 131, 133, 135, 137, 139, 141, 143, 145],
+        }
+    )
+
+    cleaned = clean_tamborlane_2008_data(raw)
+    _, processed = process_single_patient_tamborlane(
+        ("tam_222", cleaned, pd.Timestamp("2008-01-01"))
+    )
+
+    assert processed.index.to_series().diff().dropna().eq(pd.Timedelta(minutes=5)).all()
+    assert processed.loc["2000-04-28 18:20", "bg_mg_dl"] == pytest.approx(134)

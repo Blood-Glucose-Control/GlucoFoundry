@@ -119,6 +119,7 @@ def ensure_regular_time_intervals(
 
 def ensure_regular_time_intervals_with_aggregation(
     df: pd.DataFrame,
+    freq_mins: int | None = None,
 ) -> Tuple[pd.DataFrame, int]:
     """
     Ensures regular time intervals by aggregating all data points within each interval.
@@ -134,6 +135,8 @@ def ensure_regular_time_intervals_with_aggregation(
 
     Args:
         df: Input dataframe with datetime index
+            freq_mins: Known sampling interval in minutes. If omitted, infer it from
+                consecutive timestamps.
 
     Returns:
         Tuple[pd.DataFrame, int]: (DataFrame with regular intervals, frequency in minutes)
@@ -155,7 +158,10 @@ def ensure_regular_time_intervals_with_aggregation(
     if not isinstance(df.index, pd.DatetimeIndex):
         raise ValueError("DataFrame must have datetime index")
 
-    freq = get_most_common_time_interval(df)
+    datetime_index = pd.DatetimeIndex(df.index)
+    freq = freq_mins if freq_mins is not None else get_most_common_time_interval(df)
+    if freq <= 0:
+        raise ValueError("freq_mins must be a positive number of minutes")
     # This is possible when there are only a few rows (new users who start and quit. They would only have system messages that are very close to each other)
     if freq == 0:
         gid = df[ColumnNames.P_NUM.value].iloc[0]
@@ -204,15 +210,15 @@ def ensure_regular_time_intervals_with_aggregation(
     tmp = df.copy()
     # See: https://pandas.pydata.org/pandas-docs/stable/reference/api/pandas.DatetimeIndex.round.html
     # Honestly in real life we rarely have equal distance between bins
-    tmp["_bin"] = tmp.index.round(f"{freq}min")
+    tmp["_bin"] = datetime_index.round(f"{freq}min")
 
     # Aggregate in one pass
     grouped = tmp.groupby("_bin", sort=True).agg(agg_dict)
     grouped.index.name = datetime_col
 
     # Round start and end to match the same grid as the rounded bins
-    start_rounded = df.index.min().round(f"{freq}min")
-    end_rounded = df.index.max().round(f"{freq}min")
+    start_rounded = datetime_index.min().round(f"{freq}min")
+    end_rounded = datetime_index.max().round(f"{freq}min")
     full_time_range = pd.date_range(
         start=start_rounded,
         end=end_rounded,

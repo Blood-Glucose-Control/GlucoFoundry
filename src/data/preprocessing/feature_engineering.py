@@ -178,6 +178,7 @@ def create_physiological_features(
     df: pd.DataFrame,
     use_aggregation: bool = False,
     basal_delivery_type: Literal["temp", "automated"] | None = None,
+    freq_mins: int | None = None,
 ) -> pd.DataFrame:
     """
     Derives physiological features from patient glucose monitoring data.
@@ -196,6 +197,8 @@ def create_physiological_features(
         use_aggregation (bool, optional): Whether to use aggregation to ensure regular time intervals.
                                           If True, will consider all rows within the same regular time interval.
                                           If False, will only consider the first row within the regular time interval.
+        freq_mins (int, optional): Known sampling interval in minutes for aggregation.
+                                   If omitted, infer it from consecutive timestamps.
         basal_delivery_type: Type of basal delivery for rollover calculation.
                             Required if 'rate' column is present. Options:
                             - "temp": User-initiated temp basal with explicit duration
@@ -215,7 +218,9 @@ def create_physiological_features(
     logger.info("create_physiological_features(): Deriving features...")
     if use_aggregation:
         logger.info("\tEnsuring regular time intervals with aggregation...")
-        df, freq = ensure_regular_time_intervals_with_aggregation(df)
+        df, freq = ensure_regular_time_intervals_with_aggregation(
+            df, freq_mins=freq_mins
+        )
     else:
         logger.info("\tEnsuring regular time intervals...")
         df, freq = ensure_regular_time_intervals(df)
@@ -269,7 +274,8 @@ def create_physiological_features(
 
     # Compute cyclic time-of-day features (always available from DatetimeIndex)
     logger.info("\tCreating time-of-day features (hour_sin, hour_cos)...")
-    minutes_of_day = df.index.hour * 60 + df.index.minute
+    datetime_index = pd.DatetimeIndex(df.index)
+    minutes_of_day = datetime_index.hour * 60 + datetime_index.minute
     df[ColumnNames.HOUR_SIN.value] = np.sin(2 * np.pi * minutes_of_day / 1440)
     df[ColumnNames.HOUR_COS.value] = np.cos(2 * np.pi * minutes_of_day / 1440)
 
