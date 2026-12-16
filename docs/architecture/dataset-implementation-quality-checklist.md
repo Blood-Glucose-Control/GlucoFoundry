@@ -181,7 +181,8 @@ reference example.
 ## 7) Linting and static quality gates
 
 - Touched files pass `ruff check` and `ruff format` (run through
-  `pre-commit`).
+  `pre-commit`; see
+  [Running CI checks locally](../contributing.md#running-ci-checks-locally)).
 - Touched Python files pass the repository type check (Pylance or `pyright`).
 
 ## 8) PR acceptance checklist (must pass)

@@ -45,9 +45,18 @@ Congratulations! You're ready to start contributing to our project.
 ---
 
 ## Pull Requests
-Please run pre-commit and resolve any errors before making a PR.
+Before opening a PR, run the same checks as CI and resolve any errors. See
+[Running CI checks locally](../contributing.md#running-ci-checks-locally) for the
+full sequence, including the base branch to use when working from a fork.
+
 ### Run pre-commit
-`pre-commit run --all-files`
+```bash
+SKIP=pyright pre-commit run --all-files
+pre-commit run pyright --from-ref upstream/main --to-ref HEAD   # origin/main if you cloned the main repository
+```
+
+If a hook reports "files were modified by this hook", it has already fixed
+them: `git add` the changes and rerun.
 
 ### Testing
 `pytest --ignore=tests/models` (model-family tests run via `make test-models` or the model-specific targets in `Makefile`)
