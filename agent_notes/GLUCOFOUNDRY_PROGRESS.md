@@ -3,7 +3,7 @@
 > Human-readable **mirror of the agent's session task tracker**. The live tracker
 > is an ephemeral per-session database that is not directly viewable, so this file
 > is a **committed snapshot** that is refreshed during work. It is **not
-> auto-synced** — treat the "last updated" date as its as-of point.
+> auto-synced**; dated follow-up sections may be newer than the tracker totals.
 >
 > Companion to [`00_GLUCOFOUNDRY_FOUR_REPO_ROADMAP.md`](./00_GLUCOFOUNDRY_FOUR_REPO_ROADMAP.md)
 > (the plan). Phase letters align with task-id prefixes: **A→a, B→b, C→c, D→d**.
@@ -11,7 +11,7 @@
 > Note: `project_tracking.csv` was removed from GlucoFoundry (#42) as old-project
 > cruft and is **not** used here; GitHub issues (umbrella #12) are the canonical tracker.
 
-**Last updated:** 2026-11-26 · **Totals:** 56 done · 2 in progress · 10 pending
+**Tracker snapshot:** 2026-11-26 · **Totals:** 56 done · 2 in progress · 10 pending
 
 Status key: ✅ done · 🔄 in progress · ⬜ pending
 
@@ -163,14 +163,63 @@ Optuna-first scaffolder); **R7 (docs) remains**.
 
 - #200 and #201 landed in #215 and #217, respectively. #214 is next in the
   independent [non-T1D dataset track](./issue-191-dataset-umbrella.md).
-- #181 is code-complete in #219: the episode reader attaches the demographic
+- #181 closed with merged PR #219: the episode reader attaches the demographic
   sidecars, `subgroup_report` gives per-subgroup estimates and reference
   comparisons with patient-clustered CIs (age bands are half-open, so 18.0 starts
   the adult band), and `fairness_summary` rolls the comparisons up to where
   performance differs. Running it on real cohorts and interpreting the result is
   a study artifact for the downstream fork that runs the nocturnal experiment,
-  not repo work. Cohort error analysis in #180 can reuse the joined data.
-  Matched-input benchmarking (#179) and compute accounting (#175) stay separate.
+  not repo work.
+
+Checked the four benchmark issues against linked PRs, merged history, and code
+on `main`: #177, #180, #175, and #179 are all open with no closing PR. Earlier
+PRs provide foundations, not full implementations.
+
+1. **Next PR: #177 (classification outcomes).** #188 supplies episode risk,
+   Brier, and AUROC, but not thresholded outcomes or point-vs-risk comparisons.
+   Reuse stored forecasts to compare the two alarm rules on the same held-out
+   episodes. Report confusion counts, precision/recall, false-alarm and miss
+   rates, and whether AUROC/AUPRC gains reduce misses at a comparable alarm
+   burden. Fix operating points before examining held-out results.
+2. **Optional in that PR: the alarm-only slice of #180.** Break the same alarm
+   outcomes down by dataset, populated cohort fields, and patient (internal
+   report), with denominators and metadata coverage. #182/#219 already provide
+   episode joins and subgroup statistics, and evaluation already stores basic
+   per-patient aggregates. Keep #180 open for the broader analysis of systematic
+   BG/rate-of-change and device/sensor failures where data supports it, and for
+   the cohort and patient conclusions backed by those results.
+3. **Separate PR: #175 (compute accounting).** #145/#153 provide manifest timing
+   and a reader; HPO accepts trial and time limits but does not establish
+   cross-family parity. Record a comparable budget, the search space (including
+   size where finite), actual trials, wall-clock, and hardware. Add parameter
+   counts, a documented compute proxy (FLOPs/MACs where feasible), and a
+   compute-vs-score view; do not require complete FLOP coverage to unblock #179.
+4. **Separate PR: #179 (matched inputs).** Covariate support and run labels exist,
+   but no controlled cross-family comparison or paired uplift report. Compare
+   all families on glucose-only inputs and supported families with insulin and
+   carbs. Hold splits, episodes, horizons, and tuning budgets constant; report
+   within-family uplift with paired patient-clustered CIs separately from the
+   glucose-only architecture comparison.
+
+### Alarm-analysis implementation (2026-12-16)
+
+- Implemented the planned #177 slice on `feat/177-nocturnal-alarm-analysis`.
+  The analysis compares point alarms with probabilistic risk at a configurable
+  cutoff grid and at a score-only cutoff matched as closely as possible to the
+  point rule's alarm count. The default grid is exploratory, not clinical advice.
+- Includes #180's overlapping alarm-outcome breakdown by dataset, available
+  demographic fields, and patient. This does not close #180: systematic
+  glucose/rate-of-change failure analysis and broader cross-cohort conclusions
+  remain separate work.
+- Self-review fixes: subgroups now reuse `significance.py` canonical-field
+  resolution and default bins (no raw continuous values or non-canonical
+  columns); sidecar columns can no longer overwrite core fields; corrupt
+  `forecasts.npz` is skipped; policy building and matched-cutoff search are
+  vectorised.
+- Nocturnal test suite: 122 passed; pre-commit hooks clean; pyright fallback clean
+  after Pylance's diagnostic service was unavailable. Code and synthetic tests
+  only; no real-cohort performance claims are produced. PR closes #177;
+  #180 stays open.
 
 ## Phase C — Carve experiment forks — ⬜ not started
 | Task | Status | Ref |
