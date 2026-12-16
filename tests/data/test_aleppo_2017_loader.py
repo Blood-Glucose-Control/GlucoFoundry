@@ -44,15 +44,16 @@ def _patient_frame(pid: int, bg_offset: float = 0.0) -> pd.DataFrame:
             "suprRate": np.nan,
         }
     )
-    # Wizard, bolus and basal rows, each type bracketing the window.
+    # Wizard, bolus and basal rows, aligned on the same boundaries so the
+    # overlap filter keeps every row, meal and basal included.
     event_times = pd.to_datetime(
         [
-            START + pd.Timedelta(minutes=10),  # wizard meal
-            START + pd.Timedelta(minutes=170),  # wizard check, no food
+            START + pd.Timedelta(minutes=15),  # wizard meal
+            START + pd.Timedelta(minutes=165),  # wizard check, no food
             START + pd.Timedelta(minutes=15),  # bolus
             START + pd.Timedelta(minutes=165),  # bolus
-            START + pd.Timedelta(minutes=5),  # basal
-            START + pd.Timedelta(minutes=175),  # basal
+            START + pd.Timedelta(minutes=15),  # basal
+            START + pd.Timedelta(minutes=165),  # basal
         ]
     )
     events = pd.DataFrame(
