@@ -33,7 +33,9 @@ pytest --ignore=tests/models
 
 Model-family tests use dedicated environments — see the
 [Contributing guide](https://github.com/Blood-Glucose-Control/GlucoFoundry/blob/main/CONTRIBUTING.md)
-and the `Makefile` (`make test-<family>`).
+and the `Makefile` (`make test-<family>`). Before opening a pull request, run the
+CI checks locally — see
+[Running CI checks locally](contributing.md#running-ci-checks-locally).
 
 ## Architecture
 

@@ -61,7 +61,9 @@ pytest --ignore=tests/models
 ```
 
 Model-family tests use dedicated environments — see the `Makefile`
-(`make test-<family>`) and `CONTRIBUTING.md`.
+(`make test-<family>`) and `CONTRIBUTING.md`. Before opening a pull request, run
+the CI checks locally — see
+[Running CI checks locally](CONTRIBUTING.md#running-ci-checks-locally).
 
 ## Code of Conduct
 
