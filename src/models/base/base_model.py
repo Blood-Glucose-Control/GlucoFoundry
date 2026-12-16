@@ -512,7 +512,7 @@ class BaseTimeSeriesFoundationModel(ABC):
     # Public API (fit, predict, evaluate, save_model, load_model, get_model_info...)
     def fit(
         self,
-        train_data: Any,  # TODO: This should not bet Any, but rather a specific type depending on the model backend (e.g., DataFrame, Dataset, or data source name).
+        train_data: Any,  # TODO: This should not be Any, but a model-backend-specific type (e.g., DataFrame or Dataset).
         output_dir: str = "./output",
         **kwargs,
     ) -> Dict[str, Any]:
@@ -526,7 +526,7 @@ class BaseTimeSeriesFoundationModel(ABC):
 
         Args:
             train_data: Training dataset. Format depends on the specific model
-                implementation (e.g., DataFrame, Dataset, or data source name).
+                implementation (e.g., DataFrame or Dataset).
                 Will be split into train/val/test based on model config.
             output_dir: Directory path where model checkpoints, logs, and
                 metadata will be saved.

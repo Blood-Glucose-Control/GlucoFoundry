@@ -48,6 +48,21 @@ def test_moment_declares_non_probabilistic(patched_moment_import):
     assert model.supports_probabilistic_forecast is False
 
 
+def test_moment_rejects_dataset_name_input(patched_moment_import):
+    model = MomentForecaster(
+        MomentConfig(
+            model_path="AutonLab/MOMENT-1-small",
+            context_length=16,
+            forecast_length=4,
+            training_mode="zero_shot",
+            use_cpu=True,
+        )
+    )
+
+    with pytest.raises(ValueError, match="data must be a DataFrame or a dict"):
+        model._get_context_target_pairs("aleppo_2017")
+
+
 def test_moment_quantile_request_raises(patched_moment_import):
     model = MomentForecaster(
         MomentConfig(

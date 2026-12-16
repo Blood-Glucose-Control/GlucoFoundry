@@ -136,8 +136,8 @@ Every pull request to `main` must pass the **"You shall not pass"** workflow
 first step that fails, so a formatting failure hides any test failures after it.
 Run the same steps locally before you push.
 
-One-time setup, in a Python 3.12 virtualenv (`pip install -e .` also installs
-`pre-commit`):
+One-time setup, in a Python 3.12 virtualenv (`pip install -e .` installs
+`pre-commit`, Ruff, and Pyright at the repository-pinned versions):
 
 ```bash
 pip install -e .
@@ -168,11 +168,10 @@ when working from a fork).
 - **"files were modified by this hook"** means the hook has already fixed the
   files (for example `ruff format`, trailing whitespace, end-of-file newlines).
   Review the changes, `git add` them, and rerun until every hook passes.
-- **Use the pre-commit hooks, not bare `ruff`.** The hooks pin the ruff version,
-  apply the rule selection CI enforces (`E4,E7,E9,F,I`), and only check Python
-  files (notebooks excluded). A bare `ruff check .` or `ruff format .` can use
-  a different ruff version, report rules CI doesn't enforce, and reformat
-  Markdown files CI leaves alone.
+- **Bare Ruff commands follow the repository policy.** `pyproject.toml` pins
+  Ruff's rule selection (`E4,E7,E9,F,I`), Python 3.12 target, and Python-only
+  file scope, so `ruff check .` and `ruff format --check .` match the Ruff
+  checks in CI. Pre-commit remains the supported way to run the full CI hook set.
 - **Pyright checks only your changes in CI.** The hook covers
   `src/` and `tests/` files under `models/`, `workflows/`, and `configs/`. A
   plain `pre-commit run --all-files` type-checks every one of those files, so
