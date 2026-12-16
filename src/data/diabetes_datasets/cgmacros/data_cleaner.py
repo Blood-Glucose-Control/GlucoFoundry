@@ -313,7 +313,7 @@ def clean_participant_data(
     out[ColumnNames.P_NUM.value] = patient_id
     for raw_col, out_col in SENSOR_COLUMNS.items():
         out[out_col] = binned[raw_col] if raw_col in binned.columns else np.nan
-    out[ColumnNames.BG.value] = mg_dl_to_mmol_l(out, SENSOR_COLUMNS[PRIMARY_SENSOR])
+    out[ColumnNames.BG.value] = mg_dl_to_mmol_l(out[SENSOR_COLUMNS[PRIMARY_SENSOR]])
 
     # Meals: carbs = 0 outside meal bins so COB sees "no food" rather than "unknown"
     carbs = binned.get(RAW_COLS["carbs"], pd.Series(np.nan, index=grid))

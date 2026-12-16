@@ -10,9 +10,13 @@ from typing import Any, Dict, Tuple
 
 import pandas as pd
 
+from ....utils.unit import mg_dl_to_mmol_l
 from ...utils.patient_id import format_patient_id
 
 logger = logging.getLogger(__name__)
+
+BG_MIN_MGDL = 20
+BG_MAX_MGDL = 600
 
 
 def clean_tamborlane_2008_data(df: pd.DataFrame) -> pd.DataFrame:
@@ -100,12 +104,10 @@ def clean_tamborlane_2008_data(df: pd.DataFrame) -> pd.DataFrame:
         data["patient_id"] = "tam_1"
 
     # Convert glucose from mg/dL to mmol/L for consistency
-    if "bg_mg_dl" in data.columns:
+    if "bg_mM" not in data.columns and "bg_mg_dl" in data.columns:
         # Handle potential string values and convert to numeric
         data["bg_mg_dl"] = pd.to_numeric(data["bg_mg_dl"], errors="coerce")
-        data["bg_mM"] = (
-            data["bg_mg_dl"] / 18.0182
-        )  # Conversion factor from mg/dL to mmol/L
+        data["bg_mM"] = mg_dl_to_mmol_l(data["bg_mg_dl"])
         logger.info("Converted glucose values from mg/dL to mmol/L")
 
     # Handle missing values
@@ -119,13 +121,17 @@ def clean_tamborlane_2008_data(df: pd.DataFrame) -> pd.DataFrame:
     if removed_rows > 0:
         logger.info(f"Removed {removed_rows} rows with invalid glucose readings")
 
-    # Remove outliers (glucose values outside physiological range)
-    # Normal range: 1.1 - 33.3 mmol/L (20 - 600 mg/dL)
+    # Remove outliers outside the 20-600 mg/dL sensor range. Bounds are defined
+    # in mg/dL and converted exactly so a 600 mg/dL reading is not dropped by a
+    # rounded mmol/L literal.
     outliers_before = len(data)
     if "bg_mM" in data.columns:
-        data = data[(data["bg_mM"] >= 1.1) & (data["bg_mM"] <= 33.3)]
+        low, high = mg_dl_to_mmol_l(BG_MIN_MGDL), mg_dl_to_mmol_l(BG_MAX_MGDL)
+        data = data[(data["bg_mM"] >= low) & (data["bg_mM"] <= high)]
     elif "bg_mg_dl" in data.columns:
-        data = data[(data["bg_mg_dl"] >= 20) & (data["bg_mg_dl"] <= 600)]
+        data = data[
+            (data["bg_mg_dl"] >= BG_MIN_MGDL) & (data["bg_mg_dl"] <= BG_MAX_MGDL)
+        ]
     outliers_removed = outliers_before - len(data)
     if outliers_removed > 0:
         logger.info(f"Removed {outliers_removed} outlier glucose readings")

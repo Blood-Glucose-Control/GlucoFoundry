@@ -12,7 +12,7 @@ optional past-only insulin-kinetics channels.
 Pipeline per trial:
 
 1. Build an IOBP2 train-region DataFrame (``patient_id`` / ``datetime`` /
-   ``bg_mM`` = CGM/18 mmol/L + selected covariate columns) from the shared
+   ``bg_mM`` in mmol/L + selected covariate columns) from the shared
    :class:`~.._shared.data.MetabonetData` engineered per-patient frames,
    restricted to each patient's training region (timestamps <= ``split_ts``).
 2. Fit a :class:`~src.models.moirai.model.MoiraiForecaster` (the wrapper slides
@@ -42,6 +42,8 @@ import numpy as np
 import optuna
 import pandas as pd
 
+from src.utils.unit import mg_dl_to_mmol_l, mmol_l_to_mg_dl
+
 from .._shared.data import MetabonetData
 from .._shared.features import TARGET_COL
 from .._shared.metrics import HORIZON_STEPS, evaluate_horizons
@@ -58,9 +60,6 @@ PRIMARY_METRIC = "mard_avg"
 # Objective value assigned to a trial whose fit fails. A large finite penalty
 # makes TPE steer away from bad regions instead of ignoring hard failures.
 FAILURE_PENALTY = 100.0
-
-# mg/dL per mmol/L (CGM unit conversion; the Moirai target is mmol/L).
-MGDL_PER_MMOL = 18.0
 
 # Full clinical horizon length (steps): 24 -> +120 min at 5-minute sampling.
 _HORIZON_LEN = max(HORIZON_STEPS.values())
@@ -173,7 +172,7 @@ class MoiraiObjective:
         for patient_id, frame, split_idx, tvals in self._ensure_patient_cache():
             start = 0 if tail_steps is None else max(0, split_idx - tail_steps)
             sl = slice(start, split_idx)
-            bg = tvals[sl] / MGDL_PER_MMOL
+            bg = mg_dl_to_mmol_l(tvals[sl])
             block: Dict[str, Any] = {
                 "patient_id": patient_id,
                 "datetime": frame.index[sl],
@@ -239,7 +238,7 @@ class MoiraiObjective:
                     continue
                 entry: Dict[str, Any] = {
                     "start": index[anchor - context_length],
-                    "target": (ctx / MGDL_PER_MMOL).astype(np.float32),
+                    "target": mg_dl_to_mmol_l(ctx).astype(np.float32),
                 }
                 if past_mat is not None:
                     entry["past_feat_dynamic_real"] = past_mat[
@@ -322,7 +321,7 @@ class MoiraiObjective:
             )
             forecasts = list(predictor.predict(val_dataset))
             preds_mmol = np.stack([f.mean for f in forecasts], axis=0)
-            pred_matrix = np.asarray(preds_mmol, dtype=float) * MGDL_PER_MMOL
+            pred_matrix = mmol_l_to_mg_dl(np.asarray(preds_mmol, dtype=float))
             if pred_matrix.ndim == 1:
                 pred_matrix = pred_matrix[None, :]
             pred_matrix = pred_matrix[:, :_HORIZON_LEN]

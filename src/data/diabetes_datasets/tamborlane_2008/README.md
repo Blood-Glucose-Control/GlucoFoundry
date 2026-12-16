@@ -48,7 +48,7 @@ data = loader.processed_data  # dict[patient_id, DataFrame]
 | record_id | Raw `RecID` |
 | DeviceDtTm | Original device timestamp, passed through unchanged |
 | bg_mg_dl | Glucose (mg/dL) |
-| bg_mM | Glucose (mmol/L), `bg_mg_dl / 18.0182` |
+| bg_mM | Glucose (mmol/L), `bg_mg_dl / 18.01559` without rounding |
 | msg_type | Always `cgm` |
 | cob, carb_availability, iob, insulin_availability | Always NaN (no carb or insulin data) |
 | hour_sin, hour_cos | Cyclic time-of-day features |
@@ -64,7 +64,7 @@ The columns from `glucose_roc` onward come from CGM feature extraction, which `g
 ## Notes
 
 - The cleaner builds timestamps from `DeviceDate` + `DeviceTime` (or a few other recognized time columns), but not from `DeviceDtTm`, which is what the public release files provide. So no timestamp is parsed: each patient's readings get consecutive 5-minute timestamps starting 2008-01-01, in read order. Real gaps are not preserved, and the time-of-day and calendar features follow the synthetic timestamps. The original time is kept in `DeviceDtTm`.
-- Readings that are missing, zero, or outside 1.1-33.3 mmol/L are dropped.
+- Readings that are missing, zero, or outside 20-600 mg/dL (inclusive, compared after exact conversion to mmol/L) are dropped.
 
 ## Citation
 

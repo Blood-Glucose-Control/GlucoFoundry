@@ -32,6 +32,8 @@ from typing import Dict, List, Optional
 import numpy as np
 import pandas as pd
 
+from src.utils.unit import GLUCOSE_CONVERSION_POLICY
+
 from .features import (
     CARBS_OBSERVED_COL,
     DEMOGRAPHIC_KNOWN_COLS,
@@ -145,7 +147,7 @@ class MetabonetData:
         feature_cache_dir: Optional[str] = None,
         seed: int = 42,
     ) -> None:
-        self.processed_path = Path(processed_path)
+        self.processed_path = Path(processed_path) / GLUCOSE_CONVERSION_POLICY
         self.forecast_length = forecast_length
         self.max_context = max_context
         self.min_context = min_context
@@ -168,7 +170,11 @@ class MetabonetData:
         )
         # Directory for the persisted per-patient engineered-feature cache
         # (IOB/COB kinetics etc.), so features aren't recomputed per worker/run.
-        self._feature_cache_dir = Path(feature_cache_dir) if feature_cache_dir else None
+        self._feature_cache_dir = (
+            Path(feature_cache_dir) / GLUCOSE_CONVERSION_POLICY
+            if feature_cache_dir
+            else None
+        )
         self.seed = seed
         self.patients: List[PatientData] = []
         self._static_lookup: Dict[str, Dict[str, object]] = {}

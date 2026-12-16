@@ -48,7 +48,7 @@ def _build_one(
     )
     data._load_static_lookup()
     part_dir = (
-        Path(processed_path) / PATIENT_PARQUET_DIR / f"{PATIENT_PARTITION_PREFIX}{pid}"
+        data.processed_path / PATIENT_PARQUET_DIR / f"{PATIENT_PARTITION_PREFIX}{pid}"
     )
     parquet_parts = sorted(part_dir.glob("*.parquet"))
     if not parquet_parts:
@@ -70,7 +70,7 @@ def main() -> int:
     parser.add_argument("--limit", type=int, default=None, help="Cap patients (debug).")
     args = parser.parse_args()
 
-    parts_root = Path(args.processed_path) / PATIENT_PARQUET_DIR
+    parts_root = MetabonetData(args.processed_path).processed_path / PATIENT_PARQUET_DIR
     pids = [
         p.name[len(PATIENT_PARTITION_PREFIX) :]
         for p in sorted(parts_root.iterdir())

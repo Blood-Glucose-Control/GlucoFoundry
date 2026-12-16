@@ -22,7 +22,10 @@ captures:
 - **Timing** — `created_at_utc`, `started_at_utc`, `ended_at_utc`, `duration_seconds`
 - **Code provenance** — `git_commit`, `git_branch`, `git_dirty`, `repository`
 - **Execution context** — `launcher_type`, `host`, `user`, `python_version`, `cuda_visible_devices`
-- **Inputs** — config paths plus content-hash `data_snapshot_ids` (`<name>:<sha256[:12]>`), `seed`
+- **Inputs** — config paths plus content-hash `data_snapshot_ids` (`<name>:<sha256[:12]>`),
+  `seed` and `loader_glucose_conversion_policy` (the loader's processed-cache key,
+  not a fingerprint of external data). Treat missing policy as unknown; see
+  [glucose policy migration](../cache-system.md#glucose-policy-migration).
 - **Resolved runtime config** — the key runtime parameters after default resolution
 - **Outputs** — `artifact_root`, `checkpoint_paths`, `prediction_paths`, `plot_paths`
 - **Result summary** — `key_metrics`, tidy `metrics_history`

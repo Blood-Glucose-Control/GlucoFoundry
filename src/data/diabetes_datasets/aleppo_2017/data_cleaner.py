@@ -82,7 +82,7 @@ def data_translation(df_raw: pd.DataFrame) -> pd.DataFrame:
     df.index = pd.to_datetime(df.index)
 
     # Convert blood glucose from mg/dL to mmol/L
-    df[ColumnNames.BG.value] = mg_dl_to_mmol_l(df, bgl_col=ColumnNames.BG.value)
+    df[ColumnNames.BG.value] = mg_dl_to_mmol_l(df[ColumnNames.BG.value])
 
     return df
 

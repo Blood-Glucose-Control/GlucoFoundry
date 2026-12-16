@@ -214,7 +214,8 @@ Every experiment run persists a machine-readable run manifest (JSON), written by
      `cuda_visible_devices`
 5. **Inputs**
    - `data_config_paths`, `data_snapshot_ids` (content-hash fingerprints of the
-     data-config files: `<name>:<sha256[:12]>`), `model_config_path`,
+     data-config files: `<name>:<sha256[:12]>`), `loader_glucose_conversion_policy`
+     (loader cache version; unknown if absent), `model_config_path`,
      `experiment_config_path` (optional), `seed`
 6. **Resolved runtime config**
    - fully resolved key runtime parameters after default resolution

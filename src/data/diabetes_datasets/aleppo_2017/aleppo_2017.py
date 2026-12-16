@@ -147,9 +147,7 @@ class Aleppo2017DataLoader(DatasetBase):
         processed_path = self.cache_manager.get_absolute_path_by_type(
             self.dataset_name, "processed"
         )
-        processed_path.parent.mkdir(
-            parents=True, exist_ok=True
-        )  # Create parent directory
+        processed_path.mkdir(parents=True, exist_ok=True)
 
         interim_path = self.cache_manager.get_absolute_path_by_type(
             self.dataset_name, "interim"

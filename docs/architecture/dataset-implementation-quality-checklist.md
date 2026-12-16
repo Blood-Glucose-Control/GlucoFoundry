@@ -102,8 +102,10 @@ src/data/diabetes_datasets/<name>/
 - `processed_data` is a `dict[str, pd.DataFrame]` keyed by patient ID. Each
   frame:
   - is indexed by a `DatetimeIndex` named `datetime` on a regular grid;
-  - contains `patient_id` and `bg_mM` (glucose in mmol/L; convert mg/dL
-    readings);
+  - contains `patient_id` and `bg_mM` (glucose in mmol/L). Pass native
+    mmol/L through; convert mg/dL with `src.utils.unit.mg_dl_to_mmol_l`
+    (divide by 18.01559). Never round glucose during cleaning, feature
+    generation or storage. See [glucose units](../user-guide/datasets/data-preparation.md#glucose-units);
   - names optional inputs with the canonical names in `ColumnNames`
     (`src/data/models.py`): `msg_type` and `carbohydrate_g` for meals,
     `dose_units` for insulin, `rate` and `basal_duration_mins` for basal
@@ -196,6 +198,10 @@ reference example.
       unavailable.
 - [ ] README has the required sections (§5).
 - [ ] Synthetic-fixture tests added and passing.
+- [ ] Check numerical reference values after processing and cache reload.
+      If conversion or storage precision changes, bump `GLUCOSE_CONVERSION_POLICY`
+      and prove an older cache cannot satisfy a current load. Follow the
+      [rebuild and comparison procedure](../cache-system.md#glucose-policy-migration).
 - [ ] `pytest -q tests/data/test_dataset_loader_contract_suite.py` passes.
 - [ ] Touched files pass lint and type checks.
 - [ ] PR description links this checklist and states which gates were

@@ -15,6 +15,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from ....utils.unit import mg_dl_to_mmol_l
 from ...cache_manager import get_cache_manager
 from ...physiological.carb_model.carb_model import (
     create_cob_and_carb_availability_cols,
@@ -214,7 +215,7 @@ def clean_lynch2022_train_data(raw_data: pd.DataFrame) -> pd.DataFrame:
     df = df.dropna(subset=["datetime"])
 
     # Convert mg/dL to mmol/L
-    df["bg_mM"] = pd.to_numeric(df["gl"], errors="coerce") / 18.0
+    df["bg_mM"] = mg_dl_to_mmol_l(pd.to_numeric(df["gl"], errors="coerce"))
     df = df.dropna(subset=["bg_mM"])
 
     # Patient ID with standardized format: lyn_###

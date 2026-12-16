@@ -13,8 +13,36 @@ cache/
 └── data/
     └── <dataset_name>/
         ├── raw/          # original downloaded or copied files
-        └── processed/    # cleaned, standardized, cached outputs
+        └── processed/
+            └── glucose-v1/  # cleaned outputs and derived tables
 ```
+
+## Glucose policy migration
+
+`CacheManager.get_absolute_path_by_type(name, "processed")` includes
+`src.utils.unit.GLUCOSE_CONVERSION_POLICY`. Loaders ignore unversioned
+files and other versions, even with `use_cached=True`. Metabonet sweeps take
+the **parent** `processed/` as `processed_path` and append the policy to it
+and to the feature-cache root.
+
+1. Retain the raw sources and archive prior outputs separately. Never copy
+   old CSVs into the new directory or invert rounded values: lost precision
+   cannot be recovered. Run the loader from raw sources with an empty current
+   policy directory, without concurrent readers or writers. For Aleppo, use
+   a fresh raw-only workspace to regenerate the intermediate database and
+   patient CSVs too. If a rebuild is interrupted, set aside the incomplete
+   directory before retrying.
+2. Regenerate splits, features, episodes, trained checkpoints, predictions
+   and reports in new output locations. Record the source revision and
+   check `loader_glucose_conversion_policy` in each run manifest against
+   the processed directory. Config snapshots alone do not identify loader
+   changes. The field describes the loader, not arbitrary imported artifacts;
+   keep legacy and unknown-policy results separate.
+3. Before comparing benchmarks, run the previous and current pipelines from
+   the **same raw inputs**, matching patients, timestamps, splits, seeds,
+   thresholds and comparison operators. Compare event counts at each cutoff,
+   RMSE and Brier score on matched windows. Report any changes in eligible
+   windows separately. Do not treat old and rebuilt results as interchangeable.
 
 ## How raw data is resolved
 
@@ -37,7 +65,7 @@ manager internally:
 from src.data.diabetes_datasets.data_loader import get_loader
 
 loader = get_loader(data_source_name="aleppo_2017", use_cached=True)
-data = loader.load_data()
+data = loader.processed_data
 ```
 
 ### Cache management
