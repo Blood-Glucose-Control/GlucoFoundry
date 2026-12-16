@@ -247,9 +247,12 @@ ranking metrics are undefined when a run contains only one event class.
 of whether ranking and matched-alarm miss-rate changes agree. This is descriptive,
 not evidence that one forecast type causes better clinical outcomes.
 
-When episode demographics are available, the loader checks the episode-table row
-count and patient-id sequence against the forecast arrays before using its row
-order to associate anchors and join the sidecar. Subgroups use canonical
+When episode demographics are available, the loader aligns `episodes.parquet`
+rows to the forecast arrays by `episode_id` (which must be unique and match the
+forecast IDs exactly) before associating anchors and joining the sidecar. Runs
+whose episode table lacks `episode_id` (written before it was recorded) keep
+their alarm outcomes but get no demographics; re-run evaluation to add them.
+Subgroups use canonical
 demographic fields only (all available by default, or `group_cols=`); continuous
 fields are binned with their default edges or `bins=` overrides, and continuous
 fields without default edges are skipped unless edges are given. Missing values

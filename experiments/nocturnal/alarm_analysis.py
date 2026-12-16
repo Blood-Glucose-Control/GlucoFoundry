@@ -124,7 +124,12 @@ def _records(frame: Any) -> list[dict[str, Any]]:
 def _episode_metadata(
     run_dir: Path, episode_ids: Sequence[str], patient_ids: Sequence[str]
 ) -> list[dict[str, Any]]:
-    """Join optional episode demographics, validating the stored row alignment."""
+    """Join optional episode demographics, aligned to forecasts by ``episode_id``.
+
+    Row order and patient order alone cannot prove which stored row belongs to
+    which forecast, so artifacts without a unique, matching ``episode_id`` column
+    keep their forecast outcomes but get no anchors or demographics.
+    """
     import pandas as pd
 
     empty = [{} for _ in episode_ids]
@@ -144,7 +149,7 @@ def _episode_metadata(
             exc,
         )
         return empty
-    required = {"patient_id", "anchor"}
+    required = {"episode_id", "patient_id", "anchor"}
     if not required.issubset(stored_episodes.columns):
         log.warning(
             "cannot attach demographics for %s: %s lacks columns %s",
@@ -153,25 +158,31 @@ def _episode_metadata(
             sorted(required - set(stored_episodes.columns)),
         )
         return empty
-    if len(stored_episodes) != len(episode_ids):
+    stored_ids = stored_episodes["episode_id"].astype(str)
+    if stored_ids.duplicated().any():
         log.warning(
-            "cannot attach demographics for %s: %s has %d rows for %d forecast episodes",
+            "cannot attach demographics for %s: %s has duplicate episode ids",
             run_dir,
             episodes_path.name,
-            len(stored_episodes),
-            len(episode_ids),
         )
         return empty
-
-    stored_patients = stored_episodes["patient_id"].astype(str).tolist()
-    if stored_patients != list(patient_ids):
+    if set(stored_ids) != set(episode_ids):
+        log.warning(
+            "cannot attach demographics for %s: %s episode ids do not match forecasts",
+            run_dir,
+            episodes_path.name,
+        )
+        return empty
+    aligned = stored_episodes.assign(episode_id=stored_ids).set_index("episode_id")
+    aligned = aligned.loc[list(episode_ids)].reset_index()
+    if aligned["patient_id"].astype(str).tolist() != list(patient_ids):
         log.warning(
             "cannot attach demographics for %s: episode patient ids do not align with forecasts",
             run_dir,
         )
         return empty
 
-    frame = stored_episodes[["patient_id", "anchor"]].copy()
+    frame = aligned[["patient_id", "anchor"]].copy()
     frame["patient_id"] = frame["patient_id"].astype(str)
     sidecar_path = run_dir / _DEMOGRAPHICS_FILENAME
     if not sidecar_path.is_file():
@@ -216,8 +227,8 @@ def load_alarm_episodes(
     ``point_score`` is the minimum forecast glucose (lower is more concerning).
     ``risk_score`` is the maximum per-step ``P(BG < glucose_threshold)`` from
     the quantile forecasts; it is missing for deterministic-only runs. Available
-    demographic sidecars are joined to episode rows after checking that the
-    stored patient order matches the forecast episode ids.
+    demographic sidecars are joined after aligning ``episodes.parquet`` rows to
+    the forecasts by ``episode_id``.
     """
     import pandas as pd
 

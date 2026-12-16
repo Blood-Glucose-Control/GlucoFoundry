@@ -9,8 +9,9 @@ Splits the monolithic nocturnal_results.json into three purpose-built tiers:
       Used by the summarizer for leaderboard CSV and quick comparisons.
 
   Tier 2 — ``episodes.parquet``: One row per episode with scalar metrics only
-      (no arrays). Supports per-patient breakdowns, box plots, distributional
-      analysis. ~1 MB per 5000 episodes.
+      (no arrays), including ``episode_id`` matching ``forecasts.npz``.
+      Supports per-patient breakdowns, box plots, distributional analysis.
+      ~1 MB per 5000 episodes.
 
   Tier 3 — ``forecasts.npz``: Compressed raw quantile forecast arrays.
       Written only for probabilistic runs. Enables post-hoc PIT histograms,

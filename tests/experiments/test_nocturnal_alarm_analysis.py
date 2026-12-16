@@ -56,9 +56,9 @@ def _write_run(
     )
     patient_ids = [episode_id.split("::", 1)[0] for episode_id in episode_ids]
     anchors = [f"2026-01-{i + 1:02d}T00:00:00" for i in range(len(episode_ids))]
-    pd.DataFrame({"patient_id": patient_ids, "anchor": anchors}).to_parquet(
-        run_dir / "episodes.parquet", index=False
-    )
+    pd.DataFrame(
+        {"episode_id": episode_ids, "patient_id": patient_ids, "anchor": anchors}
+    ).to_parquet(run_dir / "episodes.parquet", index=False)
     if demographics is not None:
         pd.DataFrame(
             {"patient_id": patient_ids, "anchor": anchors, **demographics}
@@ -110,6 +110,40 @@ def test_load_alarm_episodes_keeps_forecasts_when_demographic_alignment_fails(
     assert loaded["risk_score"].notna().all()
     assert "patient ids do not align" in caplog.text
     assert "sex" not in loaded.columns
+
+
+def test_load_alarm_episodes_aligns_reordered_episode_rows_by_id(tmp_path) -> None:
+    run_dir = _write_run(
+        tmp_path, "reordered", demographics={"sex": ["F", "M", "F", "M"]}
+    )
+    episodes = pd.read_parquet(run_dir / "episodes.parquet")
+    # Swap rows within patient p0: patient order still matches the forecasts.
+    episodes.iloc[[1, 0, 2, 3]].to_parquet(run_dir / "episodes.parquet", index=False)
+
+    loaded = load_alarm_episodes([run_dir])
+
+    assert loaded["episode_id"].tolist() == ["p0::ep0", "p0::ep1", "p1::ep2", "p1::ep3"]
+    assert loaded["anchor"].tolist() == [
+        f"2026-01-{i:02d}T00:00:00" for i in range(1, 5)
+    ]
+    assert loaded["sex"].tolist() == ["F", "M", "F", "M"]
+
+
+def test_load_alarm_episodes_skips_demographics_without_episode_ids(
+    tmp_path, caplog: pytest.LogCaptureFixture
+) -> None:
+    run_dir = _write_run(tmp_path, "legacy", demographics={"sex": ["F", "M", "F", "M"]})
+    episodes = pd.read_parquet(run_dir / "episodes.parquet")
+    episodes.drop(columns="episode_id").to_parquet(
+        run_dir / "episodes.parquet", index=False
+    )
+
+    loaded = load_alarm_episodes([run_dir])
+
+    assert len(loaded) == 4
+    assert loaded["risk_score"].notna().all()
+    assert "sex" not in loaded.columns
+    assert "lacks columns ['episode_id']" in caplog.text
 
 
 def test_load_alarm_episodes_protects_core_columns_and_skips_corrupt_runs(

@@ -316,6 +316,7 @@ def evaluate_nocturnal_forecasting(
         discontinuities.append(disc)
 
         ep_result = {
+            "episode_id": ep_id,
             "patient_id": meta["patient_id"],
             "anchor": meta["anchor"].isoformat(),
             "rmse": ep_rmse,
