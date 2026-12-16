@@ -224,7 +224,8 @@ that threshold. For probabilistic runs, episode risk is the maximum across the
 horizon of the interpolated per-step probability of falling below the threshold;
 a risk rule alarms when this score is greater than or equal to its cutoff.
 Deterministic-only runs contribute point-forecast outcomes but have no
-probability-based rows.
+probability-based rows. Each run is identified by its resolved directory path
+(`run_id`), so runs sharing a directory name stay separate.
 
 The configurable `risk_thresholds` are an exploratory cutoff grid, not
 clinically validated recommendations. The report also includes a matched-alarm

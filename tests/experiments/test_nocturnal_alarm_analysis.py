@@ -83,8 +83,8 @@ def test_load_alarm_episodes_loads_risk_point_scores_and_demographics(tmp_path) 
 
     episodes = load_alarm_episodes([prob, deterministic])
 
-    prob_rows = episodes[episodes["run_id"] == "prob_run"]
-    point_rows = episodes[episodes["run_id"] == "point_run"]
+    prob_rows = episodes[episodes["run_id"] == str(prob.resolve())]
+    point_rows = episodes[episodes["run_id"] == str(deterministic.resolve())]
     assert len(prob_rows) == 4
     assert prob_rows["risk_score"].notna().all()
     assert prob_rows["point_score"].tolist() == pytest.approx([3.7, 3.85, 3.95, 4.0])
@@ -125,10 +125,24 @@ def test_load_alarm_episodes_protects_core_columns_and_skips_corrupt_runs(
 
     loaded = load_alarm_episodes([run_dir, corrupt])
 
-    assert set(loaded["run_id"]) == {"collision"}
+    assert set(loaded["run_id"]) == {str(run_dir.resolve())}
     assert set(loaded["dataset"]) == {"cohort_a"}
     assert set(loaded["model"]) == {"model_a"}
     assert "could not read forecast artifacts" in caplog.text
+
+
+def test_analyze_alarms_keeps_runs_with_same_basename_separate(tmp_path) -> None:
+    (tmp_path / "seed_1").mkdir()
+    (tmp_path / "seed_2").mkdir()
+    first = _write_run(tmp_path / "seed_1", "eval")
+    second = _write_run(tmp_path / "seed_2", "eval")
+
+    report = analyze_alarms([first, second], risk_thresholds=(0.25,))
+
+    point = report.metrics[report.metrics["policy"] == "point_forecast"]
+    assert set(point["run_id"]) == {str(first.resolve()), str(second.resolve())}
+    assert point["n_episodes"].tolist() == [4, 4]
+    assert len(report.ranking_comparison) == 2
 
 
 def test_build_alarm_outcomes_reports_fixed_and_matched_policies() -> None:

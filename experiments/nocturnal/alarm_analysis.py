@@ -333,7 +333,8 @@ def load_alarm_episodes(
             # Metadata goes first so sidecar columns cannot overwrite core fields.
             row: dict[str, Any] = {
                 **metadata[index],
-                "run_id": run_dir.name,
+                # The resolved path keeps runs with the same basename distinct.
+                "run_id": str(run_dir.resolve()),
                 "model": str(model),
                 "dataset": str(dataset),
                 "patient_id": patient_id,
