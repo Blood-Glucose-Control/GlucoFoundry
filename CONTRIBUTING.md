@@ -16,7 +16,8 @@ more reusable are especially welcome.
 4. **Run tests**: `pytest --ignore=tests/models`
 5. **Create a feature branch**: `git checkout -b feat/your-feature`
 6. **Make changes** and commit with conventional-commit messages
-7. **Submit a pull request**
+7. **Run the CI checks locally** — see [Running CI checks locally](#running-ci-checks-locally)
+8. **Submit a pull request**
 
 ## Environment Setup
 
@@ -123,16 +124,68 @@ experiment cleanly.
 - **Keep the core experiment-agnostic**: `src/` must never import from
   `experiments/`. Verify with `git grep -nE '^(from|import) experiments' -- src` (should print
   nothing).
-- **Run formatting/linting**: `ruff format .` and `ruff check .` (repo selection
-  is `E4,E7,E9,F,I`). Run `pre-commit run --all-files` before pushing — CI lints
-  the whole repo.
+- **Run the CI checks before pushing** — see
+  [Running CI checks locally](#running-ci-checks-locally).
 - **Configure Pylance via `pyrightconfig.json`**, not VS Code
   `diagnosticSeverityOverrides`.
+
+## Running CI checks locally
+
+Every pull request to `main` must pass the **"You shall not pass"** workflow
+(`.github/workflows/cicd.yml`). It runs on Python 3.12, and the job stops at the
+first step that fails, so a formatting failure hides any test failures after it.
+Run the same steps locally before you push.
+
+One-time setup, in a Python 3.12 virtualenv (`pip install -e .` also installs
+`pre-commit`):
+
+```bash
+pip install -e .
+pre-commit install   # optional: run the hooks automatically on every commit
+
+# Working from a fork? Add the main repository as `upstream`:
+git remote add upstream https://github.com/Blood-Glucose-Control/GlucoFoundry.git
+```
+
+Then, from the repository root, run the CI sequence:
+
+```bash
+git fetch upstream   # or `git fetch origin` if you cloned the main repository
+
+# 1. All hooks except Pyright, on every file (formatting, lint, YAML, whitespace…)
+SKIP=pyright pre-commit run --all-files
+
+# 2. Pyright, only on the files your branch changes relative to main
+pre-commit run pyright --from-ref upstream/main --to-ref HEAD   # or origin/main
+
+# 3. Core test suite
+pytest -q --ignore=tests/models
+```
+
+`make ci` runs the same sequence using `.venv` (add `BASE_REF=upstream/main`
+when working from a fork).
+
+- **"files were modified by this hook"** means the hook has already fixed the
+  files (for example `ruff format`, trailing whitespace, end-of-file newlines).
+  Review the changes, `git add` them, and rerun until every hook passes.
+- **Use the pre-commit hooks, not bare `ruff`.** The hooks pin the ruff version,
+  apply the rule selection CI enforces (`E4,E7,E9,F,I`), and only check Python
+  files (notebooks excluded). A bare `ruff check .` or `ruff format .` can use
+  a different ruff version, report rules CI doesn't enforce, and reformat
+  Markdown files CI leaves alone.
+- **Pyright checks only your changes in CI.** The hook covers
+  `src/` and `tests/` files under `models/`, `workflows/`, and `configs/`. A
+  plain `pre-commit run --all-files` type-checks every one of those files, so
+  it can report errors your change didn't introduce; use the two-step sequence
+  above to match CI.
+- **Model-family tests (`tests/models`) are not run in CI.** If you change a
+  model family, run `make test-<family>` in its `.venvs/<family>` environment
+  (see [Environment Setup](#environment-setup)).
 
 ## Code quality standards
 
 - ✅ Tests pass (`pytest --ignore=tests/models`; model families via `make test-<family>`)
-- ✅ Lint clean (`ruff check`, `ruff format`)
+- ✅ Lint clean (the pre-commit hooks pass — see [Running CI checks locally](#running-ci-checks-locally))
 - ✅ Type hints on public function signatures
 - ✅ Docstrings for public functions
 - ✅ No merge conflicts with `main`
@@ -181,8 +234,9 @@ def build_episodes(data: pd.DataFrame, horizon: int) -> list[Episode]:
     """
 ```
 
-Formatting and import order are enforced by `ruff format` / `ruff check` (repo
-selection `E4,E7,E9,F,I`); run `pre-commit run --all-files` before pushing.
+Formatting and import order are enforced by the `ruff` and `ruff-format`
+pre-commit hooks (rule selection `E4,E7,E9,F,I`); see
+[Running CI checks locally](#running-ci-checks-locally).
 
 ## Issue reporting
 

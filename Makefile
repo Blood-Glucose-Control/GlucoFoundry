@@ -1,13 +1,15 @@
 SHELL := /bin/bash
 ROOT_DIR := $(shell pwd)
 VENVS_DIR := $(ROOT_DIR)/.venvs
+# Base branch for the CI Pyright step; forks use BASE_REF=upstream/main.
+BASE_REF ?= origin/main
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Model-specific test targets
 # Most models have their own venv; AutoGluon-backed models share .venvs/autogluon.
 # ─────────────────────────────────────────────────────────────────────────────
 
-.PHONY: test-ttm test-sundial test-timesfm test-timesfm3 test-cgm_jepa test-autogluon test-chronos2 test-models test lint help smoke smoke-hpo
+.PHONY: test-ttm test-sundial test-timesfm test-timesfm3 test-cgm_jepa test-autogluon test-chronos2 test-models test lint ci help smoke smoke-hpo
 
 test-ttm:
 	$(VENVS_DIR)/ttm/bin/python -m pytest tests/models/ -v -k ttm
@@ -46,11 +48,17 @@ test:
 test-all: test test-models
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Linting
+# Linting / CI
 # ─────────────────────────────────────────────────────────────────────────────
 
+## Run CI's pre-commit hooks except Pyright on all files (hooks may auto-fix files)
 lint:
-	.venv/bin/python -m ruff check src/ tests/
+	SKIP=pyright .venv/bin/python -m pre_commit run --all-files
+
+## Run the "You shall not pass" CI sequence locally (forks: make ci BASE_REF=upstream/main)
+ci: lint
+	.venv/bin/python -m pre_commit run pyright --from-ref $(BASE_REF) --to-ref HEAD
+	.venv/bin/python -m pytest tests/ -q --ignore=tests/models
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Reproducibility smoke (base venv — no model-specific deps or downloads)
@@ -77,6 +85,7 @@ help:
 	@echo "  test-models    Run all model tests (all venvs)"
 	@echo "  test           Run non-model tests (main venv)"
 	@echo "  test-all       Run all tests"
-	@echo "  lint           Run ruff linter"
+	@echo "  lint           Run CI's pre-commit hooks except Pyright (may auto-fix files)"
+	@echo "  ci             Run the full CI sequence (BASE_REF=upstream/main for forks)"
 	@echo "  smoke          Run the example experiment end-to-end (reproducibility)"
 	@echo "  smoke-hpo      Run the example's Optuna sweep (shared HPO engine)"
