@@ -185,7 +185,7 @@ class TimesFM3Forecaster(BaseTimeSeriesFoundationModel):
         """Build sliding training windows and split them for early stopping.
 
         Args:
-            train_data: DataFrame, dict/list of DataFrames, or a dataset name.
+            train_data: DataFrame or dict/list/tuple of DataFrames.
 
         Returns:
             Tuple ``(train_windows, val_windows, None)`` where each window is
@@ -222,8 +222,7 @@ class TimesFM3Forecaster(BaseTimeSeriesFoundationModel):
         """Fine-tune LoRA adapters with a pinball loss and early stopping.
 
         Args:
-            train_data: Training data (DataFrame, dict/list of DataFrames, or
-                dataset name).
+            train_data: Training data (DataFrame or dict/list/tuple of DataFrames).
             output_dir: Directory where the adapter checkpoint and config are saved.
             **kwargs: Unused; accepted for base-class compatibility.
 
@@ -625,24 +624,7 @@ class TimesFM3Forecaster(BaseTimeSeriesFoundationModel):
         return windows
 
     def _iter_series(self, data: Any):
-        """Yield per-series DataFrames from a DataFrame, dict/list, or dataset name."""
-        if isinstance(data, str):
-            from ...data.diabetes_datasets.data_loader import get_loader
-
-            loader = get_loader(  # type: ignore[call-overload]
-                data_source_name=data,  # type: ignore[arg-type]
-                dataset_type="train",
-                use_cached=True,
-            )
-            resolved = (
-                getattr(loader, "validation_data", None)
-                or getattr(loader, "processed_data", None)
-                or getattr(loader, "train_data", None)
-            )
-            if resolved is None:
-                raise ValueError(f"No data available from loader for '{data}'")
-            data = resolved
-
+        """Yield per-series DataFrames from a DataFrame, dict, list, or tuple."""
         if isinstance(data, dict):
             for frame in data.values():
                 yield frame
@@ -660,8 +642,8 @@ class TimesFM3Forecaster(BaseTimeSeriesFoundationModel):
                 yield data
         else:
             raise ValueError(
-                "train_data must be a DataFrame, dict/list of DataFrames, or a "
-                f"dataset name (str); got {type(data)!r}"
+                "train_data must be a DataFrame or dict/list/tuple of DataFrames; "
+                f"got {type(data)!r}"
             )
 
     def _extract_context(self, data: pd.DataFrame) -> np.ndarray:

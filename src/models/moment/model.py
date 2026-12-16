@@ -359,7 +359,7 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
         forecast_length: Optional[int] = None,
         require_target: bool = True,
     ) -> List[Tuple[np.ndarray, np.ndarray]]:
-        """Build list of (context, target) from dataset name, DataFrame, or dict of DataFrames."""
+        """Build context-target pairs from a DataFrame or dict of DataFrames."""
         ctx_len = context_length or self.config.context_length
         fcast_len = forecast_length or self.config.forecast_length
         max_train_windows = int(getattr(self.config, "max_train_windows", 2048))
@@ -384,25 +384,6 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
                 pairs.append((ctx.astype(np.float32), tgt.astype(np.float32)))
                 if require_target and len(pairs) >= max_train_windows:
                     return
-
-        if isinstance(data, str):
-            from ...data.diabetes_datasets.data_loader import get_loader
-
-            # Type checker sees overloads with Literal types, but we accept any str at runtime
-            loader = get_loader(  # type: ignore[call-overload, assignment]
-                data_source_name=data,  # type: ignore[arg-type]
-                dataset_type="train",
-                use_cached=True,
-            )
-            # Use validation data for eval-style usage
-            if hasattr(loader, "validation_data") and loader.validation_data:
-                data = loader.validation_data
-            else:
-                data = getattr(loader, "processed_data", None) or getattr(
-                    loader, "train_data", None
-                )
-            if data is None:
-                raise ValueError(f"No data available from loader for {data}")
 
         pairs: List[Tuple[np.ndarray, np.ndarray]] = []
 
@@ -515,9 +496,7 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
                     if require_target and len(pairs) >= max_train_windows:
                         return pairs[:max_train_windows]
         else:
-            raise ValueError(
-                "data must be a dataset name (str), a DataFrame, or a dict of DataFrames"
-            )
+            raise ValueError("data must be a DataFrame or a dict of DataFrames")
 
         if require_target and len(pairs) > max_train_windows:
             pairs = pairs[:max_train_windows]
@@ -928,7 +907,7 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
         portion and trains the model to reconstruct it.
 
         Args:
-            train_data: Training data (dataset name, DataFrame, or dict of DataFrames)
+            train_data: Training data (DataFrame or dict of DataFrames).
             output_dir: Directory for saving checkpoints and logs
             **kwargs: Additional arguments (e.g., resume_from_checkpoint)
 

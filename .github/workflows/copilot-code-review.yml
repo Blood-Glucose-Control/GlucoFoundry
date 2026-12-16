@@ -35,7 +35,7 @@ jobs:
           # The review environment only needs lint/type/test tooling. Avoid
           # `pip install -e .`, whose core deps pull torch/CUDA/datasets and
           # exhaust the runner disk (No space left on device).
-          pip install pre-commit pyright ruff pytest pytest-mock
+          pip install pre-commit pyright==1.1.414 ruff==0.17.7 pytest pytest-mock
 
       - name: Baseline review environment checks
         run: |
