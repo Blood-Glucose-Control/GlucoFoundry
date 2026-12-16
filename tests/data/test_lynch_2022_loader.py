@@ -63,9 +63,7 @@ def _write_raw_files(data_tables: Path) -> None:
     data_tables.mkdir(parents=True)
     ilet = pd.concat([_ilet_frame(270), _ilet_frame(271, 10.0)], ignore_index=True)
     ilet.to_csv(data_tables / "IOBP2DeviceiLet.txt", sep="|", index=False)
-    demo = pd.DataFrame(
-        {"PtID": [270, 271], "DiagAge": [12, 30], "Sex": ["F", "M"]}
-    )
+    demo = pd.DataFrame({"PtID": [270, 271], "DiagAge": [12, 30], "Sex": ["F", "M"]})
     demo.to_csv(data_tables / "IOBP2DiabScreening.txt", sep="|", index=False)
 
 
