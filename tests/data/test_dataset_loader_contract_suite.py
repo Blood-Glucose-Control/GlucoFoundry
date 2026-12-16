@@ -51,11 +51,7 @@ LICENSE_LINE = re.compile(r"^- \*\*License\*\*:\s*\S", re.MULTILINE)
 PATIENT_ID_PREFIX_EXEMPT: dict[str, str] = {
     "metabonet": "keeps the patient IDs provided by the MetaboNet source files",
 }
-DEDICATED_TEST_EXEMPT: dict[str, str] = {
-    "aleppo_2017": "legacy loader without a synthetic-fixture test (#203)",
-    "brown_2019": "legacy loader without a synthetic-fixture test (#203)",
-    "lynch_2022": "legacy loader without a synthetic-fixture test (#203)",
-}
+DEDICATED_TEST_EXEMPT: dict[str, str] = {}
 
 
 @pytest.fixture(scope="module", autouse=True)
