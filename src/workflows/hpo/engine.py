@@ -31,7 +31,11 @@ import numpy as np
 import optuna
 import yaml
 
+from src.utils.unit import GLUCOSE_CONVERSION_POLICY
+
 logger = logging.getLogger(__name__)
+
+GLUCOSE_POLICY_ATTR = "glucose_conversion_policy"
 
 
 # A family-provided objective factory:
@@ -377,6 +381,25 @@ def build_pruner(config: dict):
     )
 
 
+def _require_glucose_policy(study: optuna.Study, role: str) -> None:
+    """Stamp a new study with the glucose policy; reject studies from another one.
+
+    Trial scores depend on the processed-data conversion policy, so resuming or
+    warm-starting across policies would mix incomparable objectives.
+    """
+    found = study.user_attrs.get(GLUCOSE_POLICY_ATTR)
+    if found == GLUCOSE_CONVERSION_POLICY:
+        return
+    if found is None and role == "study" and not study.trials:
+        study.set_user_attr(GLUCOSE_POLICY_ATTR, GLUCOSE_CONVERSION_POLICY)
+        return
+    raise ValueError(
+        f"{role} '{study.study_name}' has glucose conversion policy {found!r}, "
+        f"but the current policy is {GLUCOSE_CONVERSION_POLICY!r}. Start a new "
+        f"study_name instead of mixing trials across policies."
+    )
+
+
 def _warm_start(study: optuna.Study, config: Dict[str, Any]) -> None:
     """Seed a fresh single-objective study with a prior study's trials."""
     source = config.get("warm_start_from")
@@ -384,6 +407,7 @@ def _warm_start(study: optuna.Study, config: Dict[str, Any]) -> None:
         return
     primary = _parse_objectives(config)[0][0]
     src = optuna.load_study(study_name=str(source), storage=_build_storage(config))
+    _require_glucose_policy(src, "warm-start source")
     added = 0
     for t in src.trials:
         if t.state != optuna.trial.TrialState.COMPLETE:
@@ -433,6 +457,7 @@ def create_study(spec: StudySpec, config: Dict[str, Any]) -> optuna.Study:
         create_kwargs["direction"] = directions[0]
         create_kwargs["pruner"] = build_pruner(config)
     study = optuna.create_study(**create_kwargs)
+    _require_glucose_policy(study, "study")
     try:
         study.set_metric_names(list(metric_names))
     except Exception:  # noqa: BLE001 - older storages may not support it

@@ -10,7 +10,7 @@ from typing import Any, Dict, Tuple
 
 import pandas as pd
 
-from ....utils.unit import mg_dl_to_mmol_l
+from ....utils.unit import mg_dl_to_mmol_l, mmol_l_to_mg_dl
 from ...utils.patient_id import format_patient_id
 
 logger = logging.getLogger(__name__)
@@ -70,8 +70,14 @@ def clean_tamborlane_2008_data(df: pd.DataFrame) -> pd.DataFrame:
     # Apply column name mapping
     data.rename(columns=column_mapping, inplace=True)
 
-    # Create datetime column from DeviceDate and DeviceTime if available
-    if "device_date" in data.columns and "device_time" in data.columns:
+    # The public JDRF CGM RCT release stores one DeviceDtTm column whose
+    # fractional-second precision varies across files, so parse per element.
+    if "DeviceDtTm" in data.columns:
+        data["datetime"] = pd.to_datetime(
+            data["DeviceDtTm"], format="mixed", errors="coerce"
+        )
+        logger.info("Created datetime column from DeviceDtTm")
+    elif "device_date" in data.columns and "device_time" in data.columns:
         # Combine date and time - use infer_datetime_format for flexibility
         # errors="coerce" ensures unparseable values become NaT instead of raising
         datetime_str = (
@@ -103,12 +109,17 @@ def clean_tamborlane_2008_data(df: pd.DataFrame) -> pd.DataFrame:
         logger.warning("No patient ID column found, will assign generic ID")
         data["patient_id"] = "tam_1"
 
-    # Convert glucose from mg/dL to mmol/L for consistency
-    if "bg_mM" not in data.columns and "bg_mg_dl" in data.columns:
-        # Handle potential string values and convert to numeric
+    # Native mmol/L readings take precedence; fill only the missing rows from
+    # mg/dL so concatenated files with mixed units keep every reading.
+    if "bg_mg_dl" in data.columns:
         data["bg_mg_dl"] = pd.to_numeric(data["bg_mg_dl"], errors="coerce")
-        data["bg_mM"] = mg_dl_to_mmol_l(data["bg_mg_dl"])
-        logger.info("Converted glucose values from mg/dL to mmol/L")
+        converted = mg_dl_to_mmol_l(data["bg_mg_dl"])
+        if "bg_mM" in data.columns:
+            native = pd.Series(pd.to_numeric(data["bg_mM"], errors="coerce"))
+            data["bg_mM"] = native.fillna(converted)
+        else:
+            data["bg_mM"] = converted
+        logger.info("Converted missing glucose values from mg/dL to mmol/L")
 
     # Handle missing values
     # Remove rows where glucose is NaN or 0 (invalid readings)
@@ -221,7 +232,17 @@ def process_single_patient_tamborlane(
     try:
         from ...preprocessing.pipeline import preprocessing_pipeline
 
-        processed_data = preprocessing_pipeline(patient_id, data_copy)
+        # Device clocks drift in phase, so bin readings to the 5-minute grid and
+        # average rather than keeping one reading per slot (which drops readings).
+        # Aggregation sums non-glucose numeric columns: keep the first record ID
+        # and derive mg/dL from the averaged mmol/L value.
+        if "record_id" in data_copy.columns:
+            data_copy["record_id"] = data_copy["record_id"].astype("string")
+        processed_data = preprocessing_pipeline(
+            patient_id, data_copy, use_aggregation=True
+        )
+        if "bg_mg_dl" in processed_data.columns:
+            processed_data["bg_mg_dl"] = mmol_l_to_mg_dl(processed_data["bg_mM"])
     except ImportError:
         logger.warning("Preprocessing pipeline not available, returning data as-is")
         processed_data = data_copy

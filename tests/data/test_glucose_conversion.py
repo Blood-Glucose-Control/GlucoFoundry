@@ -64,6 +64,21 @@ def test_tamborlane_validity_range_is_inclusive_in_mg_dl():
     np.testing.assert_allclose(kept, [20, 600], rtol=0, atol=1e-12)
 
 
+def test_tamborlane_mixed_units_fill_missing_rows_and_prefer_native():
+    raw = pd.DataFrame(
+        {
+            "patient_id": 1,
+            "datetime": pd.date_range("2024-01-01", periods=4, freq="5min"),
+            "bg_mM": [5.0, np.nan, 33.3, np.nan],
+            "CGM": [999, 100, np.nan, 600],
+        }
+    )
+    glucose = clean_tamborlane_2008_data(raw)["bg_mM"]
+    np.testing.assert_allclose(
+        glucose, [5.0, mg_dl_to_mmol_l(100.0), 33.3, mg_dl_to_mmol_l(600.0)]
+    )
+
+
 @pytest.mark.parametrize("mg, threshold", [(54.0, 3.0), (70.0, 3.9)])
 def test_conventional_pair_is_not_an_exact_brier_boundary(mg, threshold):
     # Constant event probability 0.1: below the cutoff gives 0.81, equality 0.01.

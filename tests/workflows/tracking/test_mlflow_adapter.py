@@ -20,6 +20,7 @@ pytest.importorskip("mlflow")
 import mlflow  # noqa: E402
 from mlflow.tracking import MlflowClient  # noqa: E402
 
+from src.utils.unit import GLUCOSE_CONVERSION_POLICY  # noqa: E402
 from src.workflows.runtime.manifest import build_run_manifest, utc_now  # noqa: E402
 from src.workflows.tracking import sync_manifest_to_mlflow  # noqa: E402
 
@@ -88,6 +89,9 @@ def test_sync_creates_run_with_params_metrics_and_tags(tmp_path) -> None:
     assert run.data.tags["workflow_name"] == "mlflow_adapter_test"
     assert run.data.tags["workflow_version"] == "v1"
     assert run.data.tags["status"] == "success"
+    assert run.data.tags["loader_glucose_conversion_policy"] == (
+        GLUCOSE_CONVERSION_POLICY
+    )
     assert "git_commit" in run.data.tags
 
     assert run.info.status == "FINISHED"

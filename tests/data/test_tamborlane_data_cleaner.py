@@ -1,7 +1,9 @@
 import numpy as np
 import pandas as pd
+import pytest
 
 from src.data.diabetes_datasets.tamborlane_2008.data_cleaner import (
+    clean_tamborlane_2008_data,
     process_single_patient_tamborlane,
 )
 
@@ -36,3 +38,38 @@ def test_process_single_patient_sets_datetime_as_index_only():
     # datetime must live only on the index, never also as a column.
     assert "datetime" not in processed.columns
     assert "patient_id" in processed.columns
+
+
+def test_device_dttm_keeps_real_timestamps_and_gaps():
+    """The public release has only DeviceDtTm, with mixed fractional precision
+    across files; readings must keep their real times, not a synthetic clock."""
+    times = [
+        "2000-04-28 18:20:14.010000000",
+        "2000-04-28 18:25:14.000000",
+        "2000-04-28 18:30:14",
+        # One-hour gap, then two more readings.
+        "2000-04-28 19:30:14",
+        "2000-04-28 19:35:14",
+    ]
+    raw = pd.DataFrame(
+        {
+            "RecID": range(len(times)),
+            "PtID": 220,
+            "DeviceDtTm": times[::-1],
+            "Glucose": [129, 131, 133, 140, 142][::-1],
+        }
+    )
+    cleaned = clean_tamborlane_2008_data(raw)
+    assert cleaned["datetime"].notna().all()
+    assert cleaned["datetime"].is_monotonic_increasing
+
+    _, processed = process_single_patient_tamborlane(
+        ("tam_220", cleaned, pd.Timestamp("2008-01-01"))
+    )
+    assert processed.index.min() == pd.Timestamp("2000-04-28 18:20")
+    assert processed.index.max() == pd.Timestamp("2000-04-28 19:35")
+    assert processed.loc["2000-04-28 18:20", "bg_mg_dl"] == pytest.approx(129)
+    readings = processed["bg_mM"].notna()
+    assert readings.sum() == 5
+    # The one-hour gap is preserved as 11 empty 5-minute slots.
+    assert (~readings).sum() == 11

@@ -43,11 +43,11 @@ data = loader.processed_data  # dict[patient_id, DataFrame]
 
 | Column | Description |
 |--------|-------------|
-| datetime (index) | 5-minute timestamps; synthetic for the public release (see Notes) |
+| datetime (index) | Clock-aligned 5-minute bins from `DeviceDtTm`; bins without a reading are NaN |
 | patient_id | `tam_<PtID>` (e.g. `tam_100`) |
-| record_id | Raw `RecID` |
+| record_id | Raw `RecID` (first reading in the bin) |
 | DeviceDtTm | Original device timestamp, passed through unchanged |
-| bg_mg_dl | Glucose (mg/dL) |
+| bg_mg_dl | Glucose (mg/dL), the bin mean |
 | bg_mM | Glucose (mmol/L), `bg_mg_dl / 18.01559` without rounding |
 | msg_type | Always `cgm` |
 | cob, carb_availability, iob, insulin_availability | Always NaN (no carb or insulin data) |
@@ -63,7 +63,8 @@ The columns from `glucose_roc` onward come from CGM feature extraction, which `g
 
 ## Notes
 
-- The cleaner builds timestamps from `DeviceDate` + `DeviceTime` (or a few other recognized time columns), but not from `DeviceDtTm`, which is what the public release files provide. So no timestamp is parsed: each patient's readings get consecutive 5-minute timestamps starting 2008-01-01, in read order. Real gaps are not preserved, and the time-of-day and calendar features follow the synthetic timestamps. The original time is kept in `DeviceDtTm`.
+- Timestamps come from `DeviceDtTm`, the single device-time column in the public release files. Its fractional-second precision differs between files, so it is parsed per value. Readings are rounded to clock-aligned 5-minute bins (readings sharing a bin are averaged), so device-clock drift does not drop readings, real gaps stay as empty bins, and the time-of-day and calendar features follow device time.
+- If raw files mix native mmol/L and mg/dL readings, native values are kept and only missing ones are converted.
 - Readings that are missing, zero, or outside 20-600 mg/dL (inclusive, compared after exact conversion to mmol/L) are dropped.
 
 ## Citation
