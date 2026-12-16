@@ -45,9 +45,13 @@ Congratulations! You're ready to start contributing to our project.
 ---
 
 ## Pull Requests
-Please run pre-commit and resolve any errors before making a PR.
-### Run pre-commit
-`pre-commit run --all-files`
+Before making a PR, reproduce the CI checks locally and resolve any errors.
+The exact sequence (pre-commit hooks, Pyright on changed files only, then the
+core test suite) is documented in
+[Running CI checks locally](https://github.com/Blood-Glucose-Control/GlucoFoundry/blob/main/CONTRIBUTING.md#running-ci-checks-locally).
+Use the pre-commit hooks rather than bare `ruff`, and do not run an unscoped
+`pre-commit run --all-files` as the CI gate: CI skips Pyright in that pass and
+runs it separately on the files changed vs. upstream `main`.
 
 ### Testing
 `pytest --ignore=tests/models` (model-family tests run via `make test-models` or the model-specific targets in `Makefile`)
