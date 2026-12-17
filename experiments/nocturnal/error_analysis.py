@@ -946,18 +946,36 @@ def failure_modes(
     return pd.DataFrame(rows, columns=pd.Index(list(_FAILURE_COLUMNS)))
 
 
-def _episode_sets(stats: pd.DataFrame) -> dict[str, frozenset[str]]:
-    overall = stats[stats["axis"] == _OVERALL_AXIS]
-    return {
-        str(run_id): frozenset(group.astype(str))
-        for run_id, group in overall.groupby("run_id", sort=False)["episode_id"]
-    }
+def _episode_sets(
+    episodes: pd.DataFrame,
+) -> dict[str, frozenset[tuple[str, str]] | None]:
+    """Each run's evaluated episodes as stable (patient, anchor) identities.
+
+    ``episode_id`` is numbered within a run, so it cannot show that two runs
+    used the same episodes. A run with any unknown anchor maps to ``None``.
+    """
+    missing = sorted({"run_id", "patient_id", "anchor"} - set(episodes.columns))
+    if missing:
+        raise ValueError(f"episodes is missing required columns {missing}")
+    frame = episodes
+    if "n_valid_steps" in frame.columns:
+        evaluated = pd.Series(frame["n_valid_steps"]).to_numpy() > 0
+        frame = frame.loc[evaluated]
+    sets: dict[str, frozenset[tuple[str, str]] | None] = {}
+    for run_id, group in frame.groupby("run_id", sort=False):
+        anchors = pd.Series(group["anchor"])
+        if bool(anchors.isna().any()):
+            sets[str(run_id)] = None
+            continue
+        patients = pd.Series(group["patient_id"]).astype(str)
+        sets[str(run_id)] = frozenset(zip(patients, anchors.astype(str)))
+    return sets
 
 
 def systematic_failure_summary(
     failures: pd.DataFrame,
     *,
-    stats: pd.DataFrame | None = None,
+    episodes: pd.DataFrame | None = None,
     min_fraction: float = 0.5,
 ) -> pd.DataFrame:
     """Roll failure modes up across models, per (dataset, axis, band).
@@ -968,9 +986,11 @@ def systematic_failure_summary(
     when at least two models were assessed and the flagged share is at least
     ``min_fraction``.
 
-    ``same_episodes`` (when ``stats`` is given) says whether every assessed run
-    was evaluated on the same episodes; when it is ``False``, differences in
-    case mix can explain disagreement between models.
+    ``same_episodes`` (when ``episodes``, such as ``RegimeData.episodes``, is
+    given) says whether every assessed run was evaluated on the same
+    (patient, anchor) episodes; when it is ``False``, differences in case mix
+    can explain disagreement between models. It is ``None`` when any assessed
+    run's anchors are unknown.
     """
     if not 0.0 < min_fraction <= 1.0:
         raise ValueError("min_fraction must be in (0, 1]")
@@ -982,7 +1002,7 @@ def systematic_failure_summary(
         raise ValueError(f"failures is missing required columns {missing}")
     if failures.empty:
         return pd.DataFrame(columns=pd.Index(list(_SYSTEMATIC_COLUMNS)))
-    episode_sets = _episode_sets(stats) if stats is not None else None
+    episode_sets = _episode_sets(episodes) if episodes is not None else None
     rows: list[dict[str, Any]] = []
     for (dataset, axis, band), sub in failures.groupby(
         ["dataset", "axis", "band"], sort=True
@@ -996,7 +1016,7 @@ def systematic_failure_summary(
         same: bool | None = None
         if episode_sets is not None and not assessed.empty:
             sets = {episode_sets.get(str(run_id)) for run_id in assessed["run_id"]}
-            same = len(sets) == 1
+            same = None if None in sets else len(sets) == 1
         rows.append(
             {
                 "dataset": dataset,
@@ -1165,7 +1185,8 @@ def metadata_coverage(
 
     Episodes evaluated by several runs count once: rows are de-duplicated on
     (dataset, patient, anchor), or on run and ``episode_id`` when the anchor is
-    unknown. ``constant_within_dataset`` is true when a dataset has a single
+    unknown, taking each field's first non-null value across the duplicates.
+    ``constant_within_dataset`` is true when a dataset has a single
     value. ``confounded_with_dataset`` is true when the field varies across
     datasets but every dataset with values is constant, so its effect cannot be
     separated from the dataset's (for example, one CGM device per dataset).
@@ -1210,7 +1231,16 @@ def metadata_coverage(
         dtype="string",
     )
     frame["_episode_key"] = anchor.fillna(fallback)
-    frame = frame.drop_duplicates(["dataset", "patient_id", "_episode_key"])
+    # Coalesce rather than keep the first duplicate, so a run without a
+    # demographics sidecar does not hide values another run supplies.
+    key = ["dataset", "patient_id", "_episode_key"]
+    values = [name for name in names if name not in key]
+    frame = (
+        frame[[*key, *values]]
+        .groupby(key, sort=False, dropna=False)
+        .first()
+        .reset_index()
+    )
 
     rows: list[dict[str, Any]] = []
     for name in names:
@@ -1393,7 +1423,7 @@ def analyze_errors(
         regime_metrics=regimes,
         failure_modes=failures,
         systematic_failures=systematic_failure_summary(
-            failures, stats=data.stats, min_fraction=min_fraction
+            failures, episodes=data.episodes, min_fraction=min_fraction
         ),
         cohort=cohort,
         cohort_summary=fairness_summary(cohort),

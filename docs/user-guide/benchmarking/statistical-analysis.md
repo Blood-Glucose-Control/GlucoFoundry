@@ -337,8 +337,10 @@ sparse bands are reported as unassessed rather than as successes.
 `systematic_failures` counts a model as flagged only when every assessed run of
 that model flags the band, and marks the band `systematic` when at least two
 models were assessed and the flagged share reaches `min_fraction`.
-`same_episodes` says whether those runs used the same episodes; when it is
-false, case mix can explain disagreement. Intervals and flags are not adjusted
+`same_episodes` says whether those runs used the same episodes, compared by
+patient and anchor time because `episode_id` is numbered within each run; when
+it is false, case mix can explain disagreement, and it is empty when any run's
+anchors are unknown. Intervals and flags are not adjusted
 for the number of comparisons.
 
 **Patients.** `patient_summary` reports each patient's error per run.
@@ -359,9 +361,10 @@ per-dataset and cohort tables). When several runs share a model and dataset,
 those tables pool them
 (with a warning), while regime and patient tables keep runs apart by `run_id`.
 `metadata_coverage` reports, per dataset and field, coverage and distinct
-values; `confounded_with_dataset` marks fields that vary across datasets but
-are constant within each one (for example, one CGM device per dataset), whose
-effect cannot be separated from the dataset's.
+values, counting an episode shared by several runs once and taking any run's
+value for it; `confounded_with_dataset` marks fields that vary across datasets
+but are constant within each one (for example, one CGM device per dataset),
+whose effect cannot be separated from the dataset's.
 
 **Analysis settings.** Bands, references, `min_patients`, `min_steps`,
 `min_fraction` and the patient criteria are parameters with placeholder

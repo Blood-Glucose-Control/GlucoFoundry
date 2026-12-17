@@ -320,25 +320,38 @@ def test_systematic_summary_counts_models_not_runs() -> None:
             row("r5", "d", False, assessed=False),
         ]
     )
-    stats = pd.DataFrame(
+    # Same run-local episode ids everywhere; r4 evaluated a different night.
+    episodes = pd.DataFrame(
         {
             "run_id": ["r1", "r2", "r3", "r4"],
-            "axis": "overall",
-            "episode_id": ["e1", "e1", "e1", "e2"],
+            "patient_id": "p0",
+            "episode_id": "p0::ep000",
+            "anchor": ["t0", "t0", "t0", "t1"],
+            "n_valid_steps": 4,
         }
     )
 
-    table = systematic_failure_summary(failures, stats=stats)
+    table = systematic_failure_summary(failures, episodes=episodes)
 
     out = table.iloc[0]
     assert out["n_runs"] == 5
     assert out["n_models_assessed"] == 3
     assert out["models_flagged"] == "b, c"
     assert out["systematic"]
-    assert not out["same_episodes"]
+    assert out["same_episodes"] is not None and not out["same_episodes"]
+
+    same = systematic_failure_summary(
+        failures[failures["run_id"] != "r4"], episodes=episodes
+    )
+    assert same.iloc[0]["same_episodes"] is not None and same.iloc[0]["same_episodes"]
+
+    unknown_anchor = episodes.assign(anchor=["t0", "t0", None, "t1"])
+    unknown = systematic_failure_summary(failures, episodes=unknown_anchor)
+    assert unknown.iloc[0]["same_episodes"] is None
 
     single = systematic_failure_summary(failures[failures["model"] == "b"])
     assert not single.iloc[0]["systematic"]
+    assert single.iloc[0]["same_episodes"] is None
 
 
 def test_patient_summary_status_needs_thresholds_and_enough_episodes(tmp_path) -> None:
@@ -399,6 +412,27 @@ def test_metadata_coverage_detects_dataset_confounding() -> None:
     assert table.loc[("device", "d1"), "confounded_with_dataset"]
     assert not table.loc[("sex", "d1"), "confounded_with_dataset"]
     assert table.loc[("sex", "d2"), "coverage"] == pytest.approx(0.5)
+
+
+def test_metadata_coverage_coalesces_values_across_duplicate_runs() -> None:
+    # r1 has no demographics sidecar and comes first; r2 covers the same nights.
+    episodes = pd.DataFrame(
+        {
+            "run_id": ["r1", "r1", "r2", "r2", "r3"],
+            "dataset": ["d1", "d1", "d1", "d1", "d2"],
+            "patient_id": ["p0", "p1", "p0", "p1", "q0"],
+            "anchor": ["t0", "t1", "t0", "t1", "t0"],
+            "device": [None, None, "g6", "g6", "libre"],
+        }
+    )
+
+    table = metadata_coverage(episodes, fields=["device"]).set_index(
+        ["field", "dataset"]
+    )
+
+    assert table.loc[("device", "d1"), "n_episodes"] == 2
+    assert table.loc[("device", "d1"), "coverage"] == pytest.approx(1.0)
+    assert table.loc[("device", "d1"), "confounded_with_dataset"]
 
 
 def test_analyze_errors_end_to_end_is_reproducible(tmp_path) -> None:
