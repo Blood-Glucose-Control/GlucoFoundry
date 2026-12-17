@@ -47,5 +47,8 @@ When changes touch `.github/workflows/**`, `.github/agents/**`,
 
 ## Addressing review feedback
 
-- Batch all fixes for a review round into one push, then request a single
-  re-review. Don't request review after every individual fix.
+- Batch all fixes for a review round into one push.
+- Never request or re-request a Copilot code review without the developer's
+  explicit approval in the current conversation; reviews consume their
+  credits. When approved, use only the Lite or Balanced effort, never Max or
+  Adaptive. Ask once per round, not after every individual fix.
