@@ -43,12 +43,17 @@ def test_hpo_sweep_syncs_parent_and_nested_trial_runs(tmp_path, monkeypatch) -> 
             "journal",
             "--study-name",
             "example_ridge_track",
+            "--output-root",
+            str(tmp_path / "models"),
         ],
     )
     assert rc == 0
 
     mlflow.set_tracking_uri(tracking_uri)
     study_name = policy_qualified_study_name("example_ridge_track")
+    assert (
+        tmp_path / "models" / study_name / "trial_0" / "training_metadata.json"
+    ).is_file()
     runs = mlflow.search_runs(experiment_names=[study_name], output_format="list")
     by_gf_id = {r.data.tags["glucofoundry_run_id"]: r for r in runs}
 
@@ -91,6 +96,8 @@ def test_hpo_sweep_is_noop_without_flag(tmp_path, monkeypatch) -> None:
             "journal",
             "--study-name",
             "example_ridge_noflag",
+            "--output-root",
+            str(tmp_path / "models"),
         ],
     )
     assert rc == 0

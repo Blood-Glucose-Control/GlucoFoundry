@@ -10,13 +10,13 @@ split. It also exposes :func:`write_submission_parquet` to emit the challenge's
 ``pred_30/60/90/120`` columns for a template.
 
 Requires the study to have been run with ``keep_models: true`` so each trial's
-predictor still exists under ``<models_root>/trial_XXXXX``.
+predictor still exists under ``<models_root>/<study_name>/trial_XXXXX``.
 
 Example::
 
     python -m experiments.metabonet_2026.hpo.chronos2.ensemble_submit \\
         --storage sqlite:///results/optuna/chronos2_metabonet_18h.db \\
-        --study-name chronos2_metabonet_18h \\
+        --study-name chronos2_metabonet_18h__glucose-v1 \\
         --models-root results/optuna/chronos2_metabonet_18h_models \\
         --config path/to/study_config.yaml \\
         --top-k 10 --patient-limit 60 --out results/optuna/ensemble_top10
@@ -34,7 +34,11 @@ import numpy as np
 import optuna
 import pandas as pd
 
-from src.workflows.hpo.engine import load_config
+from src.workflows.hpo.engine import (
+    load_config,
+    require_glucose_policy,
+    study_artifact_root,
+)
 
 from .._shared.data import MetabonetData
 from .._shared.metrics import HORIZON_MINUTES, HORIZON_STEPS, evaluate_horizons
@@ -170,7 +174,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--storage", required=True)
     parser.add_argument("--study-name", required=True)
-    parser.add_argument("--models-root", required=True)
+    parser.add_argument("--models-root", required=True, help="Base sweep output_root.")
     parser.add_argument(
         "--config",
         required=True,
@@ -186,18 +190,21 @@ def main() -> int:
     parser.add_argument("--out", default=None, help="Optional CSV summary path stem.")
     args = parser.parse_args()
 
+    study = optuna.load_study(study_name=args.study_name, storage=args.storage)
+    require_glucose_policy(study, "Ensemble study")
     config = load_config(SPEC, args.config)
     if args.patient_limit is not None:
         config["data"]["patient_limit"] = args.patient_limit
     data = MetabonetData(config["processed_path"], **config["data"]).load()
 
-    study = optuna.load_study(study_name=args.study_name, storage=args.storage)
     trials = select_top_trials(study, args.top_k)
     if not trials:
         print("No completed trials to ensemble.")
         return 1
 
-    result = ensemble_forecasts(data, trials, Path(args.models_root))
+    result = ensemble_forecasts(
+        data, trials, study_artifact_root(args.models_root, study.study_name)
+    )
     true_matrix = result["true_matrix"]
     trial_numbers = list(result["trial_numbers"])  # type: ignore[call-overload]
     ensemble_metrics = evaluate_horizons(result["ensemble"], true_matrix)  # type: ignore[arg-type]

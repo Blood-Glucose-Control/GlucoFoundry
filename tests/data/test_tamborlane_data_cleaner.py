@@ -80,12 +80,14 @@ def test_device_dttm_keeps_real_timestamps_and_gaps():
 def test_mixed_timestamp_sources_are_filled_row_by_row():
     raw = pd.DataFrame(
         {
-            "PtID": [221, 221, 221],
-            "DeviceDtTm": ["2000-04-28 18:20:14", None, None],
-            "DeviceDate": ["2000-04-28"] * 3,
-            "DeviceTime": ["18:20:14", "18:25:14", "18:30:14"],
-            "Timestamp": [None, None, "2000-04-28 18:30:14"],
-            "Glucose": [129, 131, 133],
+            "PtID": 221,
+            "DeviceDtTm": ["2000-04-28 18:20:14", None, None, None],
+            "DeviceDate": [None, "2000-04-28", None, None],
+            "DeviceTime": [None, "18:25:14", None, None],
+            "Timestamp": [None, None, None, "2000-04-28 18:35:14"],
+            "timestamp": [None, None, "2000-04-28 18:30:14", None],
+            "Glucose": [129, None, 133, None],
+            "GlucoseValue": [None, 131, None, 135],
         }
     )
 
@@ -97,9 +99,11 @@ def test_mixed_timestamp_sources_are_filled_row_by_row():
                 "2000-04-28 18:20:14",
                 "2000-04-28 18:25:14",
                 "2000-04-28 18:30:14",
+                "2000-04-28 18:35:14",
             ]
         )
     )
+    assert cleaned["bg_mg_dl"].tolist() == [129, 131, 133, 135]
 
 
 def test_tamborlane_uses_known_cadence_for_drifting_and_duplicate_timestamps():

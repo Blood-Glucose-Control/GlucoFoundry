@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from src.cli import main as cli_main
+from src.utils.unit import GLUCOSE_CONVERSION_POLICY
 from src.workflows.runtime.manifest import (
     build_run_manifest,
     utc_now,
@@ -108,6 +109,40 @@ def test_runs_best_minimizes_by_default(tmp_path, capsys) -> None:
     assert rc == 0
     assert "lo" in out
     assert "hi" not in out
+
+
+def test_runs_best_requires_one_policy_and_lists_unknown_provenance(
+    tmp_path, capsys
+) -> None:
+    _write(tmp_path, "current", key_metrics={"rmse": 1.0})
+    legacy = tmp_path / "legacy"
+    legacy.mkdir()
+    (legacy / "run_manifest.json").write_text(
+        json.dumps({"run_id": "legacy", "key_metrics": {"rmse": 0.5}}),
+        encoding="utf-8",
+    )
+    best = ["runs", "best", "--root", str(tmp_path), "--metric", "rmse"]
+
+    assert cli_main.main([*best, "--format", "json"]) == 1
+    captured = capsys.readouterr()
+    assert "--glucose-policy" in captured.err
+    assert not captured.out
+
+    for policy, run_id in (
+        (GLUCOSE_CONVERSION_POLICY, "current"),
+        ("unknown", "legacy"),
+    ):
+        assert (
+            cli_main.main([*best, "--glucose-policy", policy, "--format", "json"]) == 0
+        )
+        row = json.loads(capsys.readouterr().out)
+        assert row["run_id"] == run_id
+        assert row["loader_glucose_conversion_policy"] == policy
+
+    assert (
+        cli_main.main(["runs", "list", "--root", str(tmp_path), "--format", "csv"]) == 0
+    )
+    assert "loader_glucose_conversion_policy" in capsys.readouterr().out.splitlines()[0]
 
 
 def test_runs_best_maximize_flag(tmp_path, capsys) -> None:

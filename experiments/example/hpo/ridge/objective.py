@@ -37,7 +37,7 @@ def build_objective(
     forecast_length = int(data["forecast_length"])
     train_df = data["train_df"]
     test_df = data["test_df"]
-    train_output_dir = str(data["train_output_dir"])
+    train_output_dir = str(config["output_root"])
 
     def objective(trial: optuna.Trial) -> float:
         params = bounds.suggest(trial)

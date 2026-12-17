@@ -67,8 +67,15 @@ def clean_tamborlane_2008_data(df: pd.DataFrame) -> pd.DataFrame:
         "bg": "bg_mg_dl",
     }
 
-    # Apply column name mapping
-    data.rename(columns=column_mapping, inplace=True)
+    # Coalesce aliases before renaming to avoid duplicate columns after concat.
+    for source, target in column_mapping.items():
+        if source == target or source not in data.columns:
+            continue
+        if target in data.columns:
+            data[target] = data[target].fillna(data[source])
+            data.drop(columns=source, inplace=True)
+        else:
+            data.rename(columns={source: target}, inplace=True)
 
     # Prefer the source-specific timestamp, then fill missing rows from other
     # supported timestamp formats in case concatenated files have mixed schemas.

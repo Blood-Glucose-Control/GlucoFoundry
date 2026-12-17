@@ -4,6 +4,7 @@
 """Unit tests for Optuna storage-backend selection in the HPO engine."""
 
 from collections.abc import Callable, Sequence
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -18,9 +19,10 @@ from src.workflows.hpo.engine import (  # noqa: E402
     GLUCOSE_POLICY_ATTR,
     StudySpec,
     _build_storage,
-    _require_glucose_policy,
+    _initialize_glucose_policy,
     _resolve_journal_path,
     _warm_start,
+    cmd_run,
     create_study,
     policy_qualified_study_name,
 )
@@ -92,14 +94,14 @@ def _trial(value: float):
 def test_glucose_policy_stamped_on_new_study_and_legacy_rejected(tmp_path):
     storage = _build_storage({"storage": str(tmp_path / "s.journal")})
     fresh = optuna.create_study(study_name="fresh", storage=storage)
-    _require_glucose_policy(fresh, "study")
+    _initialize_glucose_policy(fresh)
     assert fresh.user_attrs[GLUCOSE_POLICY_ATTR] == GLUCOSE_CONVERSION_POLICY
-    _require_glucose_policy(fresh, "study")  # idempotent on resume
+    _initialize_glucose_policy(fresh)  # idempotent on resume
 
     legacy = optuna.create_study(study_name="legacy", storage=storage)
     legacy.add_trial(_trial(1.0))
     with pytest.raises(ValueError, match="glucose conversion policy None"):
-        _require_glucose_policy(legacy, "study")
+        _initialize_glucose_policy(legacy)
 
 
 def test_warm_start_rejects_source_from_other_policy(tmp_path):
@@ -114,7 +116,7 @@ def test_warm_start_rejects_source_from_other_policy(tmp_path):
     assert len(new.trials) == 0
 
 
-def test_study_identity_is_qualified_by_glucose_policy(tmp_path, monkeypatch):
+def test_study_identity_and_artifacts_are_qualified_by_policy(tmp_path, monkeypatch):
     def build_objective(
         config: dict[str, Any],
         data: Any,
@@ -123,7 +125,13 @@ def test_study_identity_is_qualified_by_glucose_policy(tmp_path, monkeypatch):
         metric_names: Sequence[str],
         is_multi: bool,
     ) -> Callable[[Trial], float]:
-        return lambda _trial: 0.0
+        def objective(trial: Trial) -> float:
+            path = Path(config["output_root"]) / f"trial_{trial.number:05d}"
+            path.mkdir(parents=True)
+            (path / "checkpoint").write_text(trial.study.study_name, encoding="utf-8")
+            return 0.0
+
+        return objective
 
     spec = StudySpec(
         default_config={},
@@ -134,8 +142,10 @@ def test_study_identity_is_qualified_by_glucose_policy(tmp_path, monkeypatch):
     config = {
         "study_name": "same-configured-name",
         "storage": str(tmp_path / "studies.journal"),
+        "output_root": str(tmp_path / "models"),
     }
 
+    assert cmd_run(spec, config, n_trials=1, gpu_label="") == 0
     current = create_study(spec, config)
     assert current.study_name == (f"same-configured-name__{GLUCOSE_CONVERSION_POLICY}")
     assert policy_qualified_study_name(current.study_name) == current.study_name
@@ -145,8 +155,14 @@ def test_study_identity_is_qualified_by_glucose_policy(tmp_path, monkeypatch):
     monkeypatch.setattr(
         "src.workflows.hpo.engine.GLUCOSE_CONVERSION_POLICY", "glucose-v2"
     )
+    assert cmd_run(spec, config, n_trials=1, gpu_label="") == 0
     next_policy = create_study(spec, config)
 
     assert next_policy.study_name == "same-configured-name__glucose-v2"
     assert next_policy.study_name != current.study_name
     assert current.user_attrs[GLUCOSE_POLICY_ATTR] == GLUCOSE_CONVERSION_POLICY
+    for study in (current, next_policy):
+        checkpoint = (
+            tmp_path / "models" / study.study_name / "trial_00000" / "checkpoint"
+        )
+        assert checkpoint.read_text(encoding="utf-8") == study.study_name

@@ -135,8 +135,8 @@ def ensure_regular_time_intervals_with_aggregation(
 
     Args:
         df: Input dataframe with datetime index
-            freq_mins: Known sampling interval in minutes. If omitted, infer it from
-                consecutive timestamps.
+        freq_mins: Known sampling interval in minutes. If omitted, infer it from
+            consecutive timestamps.
 
     Returns:
         Tuple[pd.DataFrame, int]: (DataFrame with regular intervals, frequency in minutes)
@@ -160,7 +160,7 @@ def ensure_regular_time_intervals_with_aggregation(
 
     datetime_index = pd.DatetimeIndex(df.index)
     freq = freq_mins if freq_mins is not None else get_most_common_time_interval(df)
-    if freq <= 0:
+    if freq_mins is not None and freq_mins <= 0:
         raise ValueError("freq_mins must be a positive number of minutes")
     # This is possible when there are only a few rows (new users who start and quit. They would only have system messages that are very close to each other)
     if freq == 0:

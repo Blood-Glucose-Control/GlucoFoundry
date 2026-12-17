@@ -35,6 +35,9 @@ DEFAULT_MANIFEST_FILENAME = "run_manifest.json"
 #: Environment variable that redirects run artifacts to external/scratch storage.
 ARTIFACTS_ROOT_ENV = "GLUCOFOUNDRY_ARTIFACTS_ROOT"
 
+GLUCOSE_POLICY_FIELD = "loader_glucose_conversion_policy"
+UNKNOWN_GLUCOSE_POLICY = "unknown"
+
 #: Flat provenance/status columns surfaced in a run summary row (metrics are
 #: merged in separately under their own names).
 SUMMARY_FIELDS: tuple[str, ...] = (
@@ -49,6 +52,7 @@ SUMMARY_FIELDS: tuple[str, ...] = (
     "git_commit",
     "git_branch",
     "seed",
+    GLUCOSE_POLICY_FIELD,
 )
 
 
@@ -104,6 +108,11 @@ class RunRecord:
         return str(value) if value is not None else None
 
     @property
+    def glucose_policy(self) -> str:
+        value = self.manifest.get(GLUCOSE_POLICY_FIELD)
+        return value if isinstance(value, str) and value else UNKNOWN_GLUCOSE_POLICY
+
+    @property
     def key_metrics(self) -> dict[str, float]:
         """Numeric, finite ``key_metrics`` only (strings/bools/NaN dropped).
 
@@ -127,6 +136,7 @@ class RunRecord:
             field: self.manifest.get(field) for field in SUMMARY_FIELDS
         }
         row.update(self.key_metrics)
+        row[GLUCOSE_POLICY_FIELD] = self.glucose_policy
         return row
 
 
@@ -192,13 +202,16 @@ def filter_runs(
     *,
     status: str | None = None,
     workflow_name: str | None = None,
+    glucose_policy: str | None = None,
 ) -> list[RunRecord]:
-    """Return records matching the given ``status`` / ``workflow_name``."""
+    """Return records matching all supplied filters."""
     result = list(records)
     if status is not None:
         result = [r for r in result if r.status == status]
     if workflow_name is not None:
         result = [r for r in result if r.workflow_name == workflow_name]
+    if glucose_policy is not None:
+        result = [r for r in result if r.glucose_policy == glucose_policy]
     return result
 
 
@@ -240,13 +253,19 @@ def best_run(
 
     ``maximize`` defaults to ``False`` because forecasting key metrics are
     error metrics (lower is better). Runs lacking the metric are ignored;
-    returns ``None`` when no run reports it.
+    returns ``None`` when no run reports it. Raises ``ValueError`` if
+    candidates span multiple glucose policies (including unknown).
     """
     candidates = [
         (r.key_metrics[metric], r) for r in records if metric in r.key_metrics
     ]
     if not candidates:
         return None
+    policies = sorted({record.glucose_policy for _, record in candidates})
+    if len(policies) > 1:
+        raise ValueError(
+            f"Cannot rank '{metric}' across glucose policies: {', '.join(policies)}."
+        )
     chosen = (max if maximize else min)(candidates, key=lambda pair: pair[0])
     return chosen[1]
 

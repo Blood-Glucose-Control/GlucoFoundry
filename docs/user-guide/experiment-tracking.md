@@ -51,22 +51,25 @@ glucofoundry runs list --root path/to/experiments --format json
 glucofoundry runs list --status success --sort-by rmse --metrics rmse,mae
 
 # Find the best run for a metric (error metrics: lower is better)
-glucofoundry runs best --metric rmse
+glucofoundry runs best --metric rmse --glucose-policy glucose-v1
 glucofoundry runs best --metric auroc --maximize
 ```
 
 By default it scans `GLUCOFOUNDRY_ARTIFACTS_ROOT` (or the repository
 `experiments/` directory). Malformed manifests are skipped with a warning, so
-one bad file never breaks enumeration.
+one bad file never breaks enumeration. Summaries include the loader glucose
+policy; manifests without one show `unknown`. `runs best` refuses to rank
+metric candidates across policies. Use `--glucose-policy` to select one
+(including `unknown` for legacy manifests); both `list` and `best` support it.
 
 The same helpers are importable for programmatic use:
 
 ```python
-from src.workflows.runtime.manifest_reader import load_runs, best_run, to_dataframe
+from src.workflows.runtime.manifest_reader import best_run, filter_runs, load_runs, to_dataframe
 
 runs = load_runs()                 # list[RunRecord], ordered chronologically
 frame = to_dataframe(runs)         # one row per run (pandas DataFrame)
-winner = best_run(runs, "rmse")    # lower is better; pass maximize=True to flip
+winner = best_run(filter_runs(runs, glucose_policy="glucose-v1"), "rmse")
 ```
 
 ## Optional: sync to MLflow
@@ -121,3 +124,10 @@ use different processed-data policies. The `create` command prints the actual
 study name. Pass that full name to direct Optuna readers and `warm_start_from`;
 the configured base name is still used when starting or resuming a sweep
 through the shared HPO engine.
+
+Trial artifacts are written beneath `<output_root>/<full-study-name>/`, not
+directly under `output_root`. The Chronos-2 submission tools take the base
+`output_root` as `--models-root` and resolve the study subdirectory. TimesFM3's
+optional `fine_tune.adapters_dir` is likewise a base directory. Use separate
+base roots for independent storages that reuse the same study name. Checkpoints
+from before study-qualified paths are not picked up automatically.

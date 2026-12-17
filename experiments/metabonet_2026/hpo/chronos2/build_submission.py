@@ -17,7 +17,7 @@ Example (quick subset estimate)::
 
     python -m experiments.metabonet_2026.hpo.chronos2.build_submission \\
         --storage sqlite:///results/optuna/chronos2_metabonet_18h_v3.db \\
-        --study-name chronos2_metabonet_18h_v3 \\
+        --study-name chronos2_metabonet_18h_v3__glucose-v1 \\
         --models-root results/optuna/chronos2_metabonet_18h_v3_models \\
         --template /tmp/gpst/data/live_leaderboard/template.parquet \\
         --targets /tmp/gpst/data/live_leaderboard/targets.parquet \\
@@ -36,6 +36,8 @@ from typing import Dict, List, Optional
 import numpy as np
 import optuna
 import pandas as pd
+
+from src.workflows.hpo.engine import study_artifact_root
 
 from .._shared.features import (
     DEMOGRAPHIC_KNOWN_COLS,
@@ -416,7 +418,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--storage", required=True)
     parser.add_argument("--study-name", required=True)
-    parser.add_argument("--models-root", required=True)
+    parser.add_argument("--models-root", required=True, help="Base sweep output_root.")
     parser.add_argument("--template", required=True)
     parser.add_argument(
         "--test-parquet", default="cache/data/metabonet/raw/test.parquet"
@@ -441,7 +443,10 @@ def main() -> int:
     known_cols = list(trial.user_attrs.get("known_cols", []))
     static_cols = list(trial.user_attrs.get("static_cols", []))
     context_length = args.context_length or int(trial.params.get("context_length", 288))
-    model_dir = Path(args.models_root) / f"trial_{trial.number:05d}"
+    model_dir = (
+        study_artifact_root(args.models_root, study.study_name)
+        / f"trial_{trial.number:05d}"
+    )
     print(
         f"Using trial {trial.number} ({study.metric_names or ['value']}"
         f"={trial.value:.3f}) context={context_length}\n"

@@ -19,7 +19,13 @@ from typing import Any, Dict, Optional, Sequence
 
 import optuna
 
-from src.workflows.hpo.engine import StudySpec, _parse_objectives, run_main
+from src.workflows.hpo.engine import (
+    StudySpec,
+    _parse_objectives,
+    policy_qualified_study_name,
+    run_main,
+    study_artifact_root,
+)
 
 from .._shared.data import build_data
 from .._shared.paths import family_output_root, family_storage
@@ -200,6 +206,13 @@ def build_objective(
     is_multi: bool,
 ) -> Any:
     fine_tune = dict(config.get("fine_tune", {}))
+    if fine_tune.get("adapters_dir"):
+        fine_tune["adapters_dir"] = str(
+            study_artifact_root(
+                fine_tune["adapters_dir"],
+                policy_qualified_study_name(config["study_name"]),
+            )
+        )
     return TimesFM3Objective(
         data,
         config["output_root"],

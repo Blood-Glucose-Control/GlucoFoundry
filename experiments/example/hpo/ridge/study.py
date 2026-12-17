@@ -38,6 +38,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "study_name": "example_ridge",
     "storage": str(_paths().results / "optuna" / "example_ridge_hpo.journal"),
     "storage_backend": "journal",
+    # The summarizer skips reserved output directories.
+    "output_root": str(_paths().results / _EXPERIMENT_TYPE / "_hpo_train"),
     "primary_metric": "rmse",
     "direction": "minimize",
     "timeout": None,
@@ -72,13 +74,9 @@ def build_data(config: Dict[str, Any]) -> Dict[str, Any]:
         seed=int(data_cfg["seed"]),
     )
     train_df, test_df = temporal_split(frame, float(data_cfg["train_frac"]))
-    # Throwaway training metadata for the per-trial Ridge fit lands in a
-    # reserved (``_``-prefixed) results subdir the summarizer skips.
-    train_output_dir = _paths().results / _EXPERIMENT_TYPE / "_hpo_train"
     return {
         "train_df": train_df,
         "test_df": test_df,
-        "train_output_dir": str(train_output_dir),
         "context_length": context_length,
         "forecast_length": forecast_length,
     }
