@@ -82,6 +82,7 @@ def preprocessing_pipeline(
     df: pd.DataFrame,
     use_aggregation: bool = False,
     basal_delivery_type: Literal["temp", "automated"] | None = None,
+    freq_mins: int | None = None,
 ) -> pd.DataFrame:
     """
     Preprocesses patient data through feature engineering pipeline.
@@ -101,6 +102,8 @@ def preprocessing_pipeline(
                             Required if 'rate' column is present. Options:
                             - "temp": User-initiated temp basal with explicit duration
                             - "automated": Algorithm-driven basal (Control-IQ, Loop, OpenAPS)
+        freq_mins: Known sampling interval in minutes for aggregation. If omitted,
+                   infer it from consecutive timestamps.
 
     Returns:
         pd.DataFrame: Processed DataFrame with original data plus derived features
@@ -133,6 +136,7 @@ def preprocessing_pipeline(
             patient_df,
             use_aggregation=use_aggregation,
             basal_delivery_type=basal_delivery_type,
+            freq_mins=freq_mins,
         )
     except Exception as e:
         logger.error(f"Error preprocessing patient {patient_id}: {e}")

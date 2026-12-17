@@ -82,7 +82,7 @@ def test_data_translation_maps_columns_and_units():
     assert isinstance(out.index, pd.DatetimeIndex)
     assert out["patient_id"].unique().tolist() == [140]
     # bgMgdl is converted from mg/dL to mmol/L.
-    assert out["bg_mM"].iloc[0] == pytest.approx(90.0 / 18.018, abs=0.01)
+    assert out["bg_mM"].iloc[0] == pytest.approx(4.995673191941, abs=1e-12)
     assert out["carbohydrate_g"].max() == 45.0
     assert out["dose_units"].max() == 4.5
     assert set(out["msg_type"]) == {"cgm", "wizard", "bolus", "basal"}

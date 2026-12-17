@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from ...utils import get_git_branch, get_git_commit_hash, is_git_dirty
+from ...utils.unit import GLUCOSE_CONVERSION_POLICY
 
 #: Version of the run-manifest schema this module emits.
 MANIFEST_SCHEMA_VERSION = "2.0"
@@ -247,6 +248,7 @@ def build_run_manifest(
         **context,
         "data_config_paths": data_config_paths or [],
         "data_snapshot_ids": snapshot_ids,
+        "loader_glucose_conversion_policy": GLUCOSE_CONVERSION_POLICY,
         "model_config_path": model_config_path,
         "experiment_config_path": experiment_config_path,
         "seed": seed,

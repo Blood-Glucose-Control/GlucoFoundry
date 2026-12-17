@@ -72,7 +72,7 @@ def test_clean_dataset_data_maps_columns_and_units():
 
     pump = out[out["patient_id"] == "bro_92"]
     # CGM is converted from mg/dL to mmol/L.
-    assert pump["bg_mM"].iloc[0] == pytest.approx(100.0 / 18.018, abs=0.01)
+    assert pump["bg_mM"].iloc[0] == pytest.approx(5.550747991046, abs=1e-12)
     assert pump["rate"].iloc[0] == 0.8
     meal_bin = START + pd.Timedelta(minutes=60)
     assert pump.loc[meal_bin, "dose_units"] == 3.5  # same-bin boluses summed
@@ -113,14 +113,26 @@ def test_loader_processes_and_reloads_cache(
     monkeypatch.setattr(brown_module, "get_cache_manager", lambda: cm)
     monkeypatch.setattr(brown_module, "DATA_DIR", data_dir)
 
-    loader = Brown2019DataLoader(use_cached=False, parallel=False)
+    legacy = tmp_path / "brown_2019" / "processed" / "bro_92_full.csv"
+    legacy.parent.mkdir(parents=True)
+    legacy.write_text("datetime,patient_id,bg_mM\n2020-01-01,bro_92,5.55\n")
+    loader = Brown2019DataLoader(use_cached=True, parallel=False)
     assert loader.processed_data is not None
     assert sorted(loader.processed_data) == ["bro_92", "bro_93"]
     df = loader.processed_data["bro_92"]
-    assert df["bg_mM"].notna().any()
+    assert df["bg_mM"].dropna().iloc[0] == pytest.approx(5.550747991046, abs=1e-12)
+    assert legacy.read_text().endswith(",5.55\n")
     assert df["dose_units"].max() >= 3.5  # bolus plus rolled-over basal
     assert df["iob"].max() > 0
 
+    (data_dir / "cgm.txt").unlink()
     cached = Brown2019DataLoader(use_cached=True, parallel=False)
     assert cached.processed_data is not None
     assert sorted(cached.processed_data) == ["bro_92", "bro_93"]
+    pd.testing.assert_series_equal(
+        cached.processed_data["bro_92"]["bg_mM"],
+        df["bg_mM"],
+        check_freq=False,
+        atol=1e-12,
+        rtol=0,
+    )

@@ -80,10 +80,10 @@ def test_cleaner_maps_columns_and_units(
     assert sorted(out["patient_id"].unique()) == ["lyn_270", "lyn_271"]
     patient = out[out["patient_id"] == "lyn_270"].set_index("datetime")
     # CGMVal is converted from mg/dL to mmol/L.
-    assert patient["bg_mM"].iloc[0] == pytest.approx(100.0 / 18.0)
+    assert patient["bg_mM"].iloc[0] == pytest.approx(5.550747991046, abs=1e-12)
     # Sentinel readings are clamped to 40 and 400 mg/dL before conversion.
-    assert patient["bg_mM"].min() == pytest.approx(40.0 / 18.0)
-    assert patient["bg_mM"].max() == pytest.approx(400.0 / 18.0)
+    assert patient["bg_mM"].min() == pytest.approx(2.220299196418, abs=1e-12)
+    assert patient["bg_mM"].max() == pytest.approx(22.202991964182, abs=1e-12)
     # Meal bolus plus that step's basal delivery.
     assert patient.loc[MEAL_TIME, "dose_units"] == pytest.approx(3.07)
     assert patient.loc[MEAL_TIME, "meal_size_text"] == "Usual"

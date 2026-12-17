@@ -13,7 +13,7 @@ It handles:
 
 The cache structure follows:
 Root_dir/cache/data/{DatasetName}/raw
-Root_dir/cache/data/{DatasetName}/processed
+Root_dir/cache/data/{DatasetName}/processed/{glucose_policy}
 """
 
 import json
@@ -29,6 +29,7 @@ import pandas as pd
 import pyarrow as pa
 
 from ..utils.os_helper import get_project_root
+from ..utils.unit import GLUCOSE_CONVERSION_POLICY
 from .dataset_configs import (
     DatasetConfig,
     DatasetSourceType,
@@ -102,7 +103,9 @@ class CacheManager:
         relative_cache_path = config.cache_path
         if relative_cache_path is None:
             raise ValueError(f"Cache path not specified for dataset {dataset_name}")
-        return self.get_dataset_cache_path(relative_cache_path) / data_type
+        path = self.get_dataset_cache_path(relative_cache_path) / data_type
+        # Scope every processed reader and writer, including derived splits and tables.
+        return path / GLUCOSE_CONVERSION_POLICY if data_type == "processed" else path
 
     def ensure_raw_data(self, dataset_name: str, dataset_config: DatasetConfig) -> Path:
         """

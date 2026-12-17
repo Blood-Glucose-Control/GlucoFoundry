@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from ....utils.unit import mg_dl_to_mmol_l
 from ..dataset_base import ProcessedPatientDataFrames
 
 PATIENT_ID_ALIASES = ("patient_id", "id")
@@ -46,8 +47,8 @@ def normalize_metabonet_dataframe(
     if "bg_mM" not in normalized.columns:
         bg_mgdl_column = _resolve_optional_column(normalized.columns, BG_MGDL_ALIASES)
         if bg_mgdl_column is not None:
-            normalized["bg_mM"] = (
-                pd.to_numeric(normalized[bg_mgdl_column], errors="coerce") / 18.0
+            normalized["bg_mM"] = mg_dl_to_mmol_l(
+                pd.to_numeric(normalized[bg_mgdl_column], errors="coerce")
             )
 
     if require_bg and "bg_mM" not in normalized.columns:

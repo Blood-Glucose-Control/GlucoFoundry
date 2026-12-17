@@ -13,8 +13,19 @@ cache/
 └── data/
     └── <dataset_name>/
         ├── raw/          # original downloaded or copied files
-        └── processed/    # cleaned, standardized, cached outputs
+        └── processed/
+            └── glucose-v1/  # cleaned outputs and derived tables
 ```
+
+## Processed-cache versioning
+
+Processed outputs live under `processed/<policy>/`, where `<policy>` is
+`src.utils.unit.GLUCOSE_CONVERSION_POLICY`. Loaders only read the current
+policy directory, so `use_cached=True` never loads processed data written
+under a different glucose conversion or stored precision; the dataset is
+rebuilt from raw instead. Bump the policy whenever conversion or stored
+glucose precision changes. Metabonet sweeps take the parent `processed/` as
+`processed_path` and append the policy to it and to the feature-cache root.
 
 ## How raw data is resolved
 
@@ -37,7 +48,7 @@ manager internally:
 from src.data.diabetes_datasets.data_loader import get_loader
 
 loader = get_loader(data_source_name="aleppo_2017", use_cached=True)
-data = loader.load_data()
+data = loader.processed_data
 ```
 
 ### Cache management

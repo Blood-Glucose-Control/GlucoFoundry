@@ -75,7 +75,7 @@ def test_clean_participant_data(tmp_path: Path):
     # Both sensors kept; bg_mM comes from Dexcom
     assert out["bg_mgdL_dexcom"].iloc[0] == 100.0
     assert out["bg_mgdL_libre"].iloc[0] == 95.0
-    assert out["bg_mM"].iloc[0] == pytest.approx(100.0 / 18.018, abs=0.01)
+    assert out["bg_mM"].iloc[0] == pytest.approx(5.550747991046, abs=1e-12)
 
     meal_bin = MEAL_TIME.floor("5min")
     meal = out.loc[meal_bin]

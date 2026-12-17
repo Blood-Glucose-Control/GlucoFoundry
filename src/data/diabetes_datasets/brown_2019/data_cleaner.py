@@ -307,7 +307,7 @@ def clean_brown_2019_data(
     # ========== STEP 8: Final rename to standard schema ==========
     # Convert BG from mg/dL to mmol/L
     merged["bg_mgdL"] = merged[RAW_COLS["cgm_value"]]
-    merged[ColumnNames.BG.value] = mg_dl_to_mmol_l(merged, "bg_mgdL")
+    merged[ColumnNames.BG.value] = mg_dl_to_mmol_l(merged["bg_mgdL"])
 
     # Rename to standard column names
     merged = merged.rename(

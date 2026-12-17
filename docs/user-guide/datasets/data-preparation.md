@@ -23,6 +23,27 @@ Our benchmark pipeline was originally built on the Kaggle Bristol Type 1 Diabete
 - Missing data must be either filled or imputed to ensure data quality
 - These requirements apply across all supported datasets
 
+## Glucose units
+
+Store `bg_mM` in mmol/L without rounding. For glucose, the
+[NIST molar mass](https://webbook.nist.gov/cgi/cbook.cgi?ID=C50997) of
+180.1559 g/mol gives 18.01559 mg/dL per mmol/L. Use
+`src.utils.unit.mg_dl_to_mmol_l(values)` to divide by that factor and
+`mmol_l_to_mg_dl(values)` to multiply. Pass a scalar, array or Series (select
+the column first), and leave native mmol/L unchanged. Round only for display.
+
+Physical conversion does not define event labels. The conventional pairs
+54 mg/dL and 3.0 mmol/L, and 70 mg/dL and 3.9 mmol/L, are not equal:
+54 and 70 convert to approximately 2.997404 and 3.885524 mmol/L. Nocturnal
+alarm and Brier observations use strict `<` in mmol/L (default 3.9), over
+any step in an episode and per step, respectively. Equality is excluded;
+`<=` would include it. Do not substitute an mg/dL cutoff for an mmol/L cutoff.
+
+CGM-JEPA retains its existing adapter convention: multiply DataFrame mmol/L
+by 18.018 for the mg/dL array interface and divide predictions by 18.018.
+This preserves model compatibility; the pretrained checkpoint's dependence
+on that exact factor has not been established. Do not use it for ingestion.
+
 ## Supported Datasets
 
 The pipeline ships loaders for the datasets registered in
@@ -107,7 +128,7 @@ continuous) and a `temporality`:
 Both tables are derived from per-row columns after `load_data()`, built on
 first access, and cached on the loader. When the data was loaded from the
 processed cache, they are also saved as Parquet under the dataset's
-`processed/patient_tables/` directory and read back on later loads instead of
+`processed/<policy>/patient_tables/` directory and read back on later loads instead of
 being rebuilt. Reprocessing the dataset discards them. Reprocess a dataset
 only while no other process is loading it: the processed cache is rewritten in
 place, so a concurrent load can read a mix of old and new patient files. A
@@ -217,7 +238,7 @@ src/data/diabetes_datasets/<name>/
 The loader reads raw files from `cache/data/<name>/raw/`, maps them onto the
 columns above, runs each patient through `preprocessing_pipeline`
 (`src/data/preprocessing/pipeline.py`), and caches the result under
-`cache/data/<name>/processed/`. Once registered, the dataset is available by
+`cache/data/<name>/processed/<policy>/`. Once registered, the dataset is available by
 name:
 
 ```python

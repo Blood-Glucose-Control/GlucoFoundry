@@ -20,6 +20,7 @@ from src.data.dataset_configs import (
     register_dataset,
 )
 from src.data.models import DatasetConfig, DatasetSourceType
+from src.utils.unit import GLUCOSE_CONVERSION_POLICY
 
 
 class TestCacheManager:
@@ -68,7 +69,12 @@ class TestCacheManager:
         path = self.cache_manager.get_absolute_path_by_type(
             self.test_dataset, "processed"
         )
-        expected = Path(self.temp_dir) / self.test_dataset / "processed"
+        expected = (
+            Path(self.temp_dir)
+            / self.test_dataset
+            / "processed"
+            / GLUCOSE_CONVERSION_POLICY
+        )
         assert path == expected
 
     def test_save_and_load_full_processed_data(self):
@@ -255,11 +261,18 @@ class TestCacheManager:
         with pytest.raises(ValueError, match="Configuration not found"):
             self.cache_manager.load_split_data("nonexistent_dataset", split_params)
 
-    def test_get_processed_data_path_for_type(self):
-        """Test getting processed data path for specific type."""
-        path = self.cache_manager.get_absolute_path_by_type("test_dataset", "processed")
-        expected = Path(self.temp_dir) / "test_dataset" / "processed"
-        assert path == expected
+    def test_policy_change_invalidates_processed_csv(self, monkeypatch):
+        manager = self.cache_manager
+        frame = pd.DataFrame(
+            {"bg_mM": [3.89]},
+            index=pd.DatetimeIndex(["2024-01-01"], name="datetime"),
+        )
+        with monkeypatch.context() as old:
+            old.setattr("src.data.cache_manager.GLUCOSE_CONVERSION_POLICY", "old")
+            manager.save_full_processed_data(self.test_dataset, {"p1": frame})
+            assert manager.load_processed_data(self.test_dataset) is not None
+        assert manager.load_processed_data(self.test_dataset) is None
+        assert manager.load_full_processed_data(self.test_dataset) is None
 
     def test_raw_data_exists_with_files(self):
         """Test raw data existence check with required files."""
@@ -409,18 +422,20 @@ class TestGlobalCacheManager:
 class TestCacheIntegration:
     """Test integration with the data loader."""
 
-    def test_cache_manager_with_data_loader(self):
+    def test_cache_manager_with_data_loader(self, tmp_path, monkeypatch):
         """Test that cache manager works with data loader."""
+        from src.data.diabetes_datasets.aleppo_2017 import aleppo_2017
         from src.data.diabetes_datasets.data_loader import get_loader
 
-        try:
-            loader = get_loader(
-                data_source_name="aleppo_2017",
-                use_cached=True,
-            )
-            assert loader is not None
-            # The loader should have a cache manager
-            assert hasattr(loader, "cache_manager")
-            assert hasattr(loader, "dataset_config")
-        except Exception as e:
-            pytest.skip(f"Data loader test skipped: {e}")
+        manager = CacheManager(cache_root=str(tmp_path))
+        monkeypatch.setattr(aleppo_2017, "get_cache_manager", lambda: manager)
+        frame = pd.DataFrame(
+            {"patient_id": ["ale_1"], "bg_mM": [5.123456]},
+            index=pd.DatetimeIndex(["2024-01-01"], name="datetime"),
+        )
+        manager.save_full_processed_data("aleppo_2017", {"ale_1": frame})
+        loader = get_loader(data_source_name="aleppo_2017", use_cached=True)
+        assert isinstance(loader, aleppo_2017.Aleppo2017DataLoader)
+        assert loader.cache_manager is manager
+        assert loader.processed_data is not None
+        assert loader.processed_data["ale_1"]["bg_mM"].iloc[0] == 5.123456

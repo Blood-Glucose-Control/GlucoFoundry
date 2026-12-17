@@ -62,7 +62,7 @@ LYNCH_2022_CONFIG: DatasetConfig = DatasetConfig(
     description="Lynch 2022 IOBP2 RCT dataset",
     citation="Lynch et al. 2022",
     required_files=["IOBP2 RCT Public Dataset"],
-    url="https://github.com/IrinaStatsLab/Awesome-CGM/wiki/Lynch-2022",
+    url="https://github.com/IrinaStatsLab/Awesome-CGM/wiki/Lynch-(2022)",
     cache_path="lynch_2022",
 )
 
@@ -71,7 +71,7 @@ TAMBORLANE_2008_CONFIG: DatasetConfig = DatasetConfig(
     source=DatasetSourceType.MANUAL,
     description="Tamborlane 2008 dataset",
     citation="Tamborlane et al. 2008",
-    required_files=["JDRF Continuous Glucose Monitoring (JDRF CGM RCT)"],
+    required_files=["RT-CGM Randomized Clinical Trial"],
     url="https://github.com/IrinaStatsLab/Awesome-CGM/wiki/Tamborlane-(2008)",
     cache_path="tamborlane_2008",
 )
