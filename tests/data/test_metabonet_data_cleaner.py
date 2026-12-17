@@ -17,7 +17,8 @@ def test_normalize_metabonet_dataframe_renames_id_and_date_columns():
                 "2024-01-01 00:00:00",
                 "2024-01-01 00:00:00",
             ],
-            "bg_mM": [6.0, 5.8, 7.1],
+            "bg_mM": [6.012345, 5.8, 7.1],
+            "CGM": [70, 80, 90],
             "dose_units": [0.0, 0.5, 0.2],
             "source_file": ["cohort_a.csv", "cohort_a.csv", "cohort_b.csv"],
         }
@@ -31,6 +32,7 @@ def test_normalize_metabonet_dataframe_renames_id_and_date_columns():
 
     assert isinstance(normalized_df.index, pd.DatetimeIndex)
     assert normalized_df.index.name == "datetime"
+    assert sorted(normalized_df["bg_mM"]) == [5.8, 6.012345, 7.1]
     patient_id_prefixes = sorted(
         {
             patient_id.split("_", 1)[0]
@@ -57,7 +59,7 @@ def test_normalize_metabonet_dataframe_converts_bg_mgdl_to_mmol():
         require_bg=True,
     )
 
-    assert normalized_df["bg_mM"].iloc[0] == pytest.approx(10.0)
+    assert normalized_df["bg_mM"].iloc[0] == pytest.approx(9.991346383882, abs=1e-12)
 
 
 def test_normalize_metabonet_dataframe_converts_cgm_to_mmol():
@@ -76,7 +78,7 @@ def test_normalize_metabonet_dataframe_converts_cgm_to_mmol():
         require_bg=True,
     )
 
-    assert normalized_df["bg_mM"].iloc[0] == pytest.approx(10.0)
+    assert normalized_df["bg_mM"].iloc[0] == pytest.approx(9.991346383882, abs=1e-12)
 
 
 def test_normalize_metabonet_dataframe_requires_bg_for_train_split():

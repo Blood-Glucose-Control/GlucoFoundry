@@ -72,10 +72,9 @@ def erase_consecutive_nan_values(
 
 def reduce_fp_precision(df: pd.DataFrame) -> pd.DataFrame:
     """
-    Reduce the precision of the floating point columns to 2 decimal places to save space.
+    Round selected non-glucose features, preserving glucose for evaluation.
     """
     columns_to_reduce_precision = [
-        ColumnNames.BG.value,
         ColumnNames.FOOD_G.value,
         ColumnNames.DOSE_UNITS.value,
         ColumnNames.IOB.value,

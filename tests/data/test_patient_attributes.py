@@ -180,6 +180,20 @@ def test_dataset_info_reports_demographics_coverage() -> None:
     }
 
 
+def test_dataset_info_converts_only_missing_mmol_columns() -> None:
+    idx = pd.date_range("2024-01-01", periods=1)
+    info = _loader(
+        {
+            "mg": _frame(idx, bg_mg_dl=["70"]),
+            "mmol": _frame(idx, bg_mM=[3.9], bg_mg_dl=[70]),
+        }
+    ).dataset_info
+    summary = info["glucose_summary_mmol_l"]
+    assert isinstance(summary, dict)
+    assert summary["min"] == pytest.approx(3.885523593732, abs=1e-12)
+    assert summary["max"] == 3.9
+
+
 def test_dataset_info_date_span_covers_all_patients() -> None:
     early = pd.date_range("2024-01-03 06:00", periods=3, freq="h")
     late = pd.date_range("2024-01-10 22:00", periods=3, freq="h")

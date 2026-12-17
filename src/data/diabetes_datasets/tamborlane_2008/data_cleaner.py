@@ -10,9 +10,13 @@ from typing import Any, Dict, Tuple
 
 import pandas as pd
 
+from ....utils.unit import mg_dl_to_mmol_l, mmol_l_to_mg_dl
 from ...utils.patient_id import format_patient_id
 
 logger = logging.getLogger(__name__)
+
+BG_MIN_MGDL = 20
+BG_MAX_MGDL = 600
 
 
 def clean_tamborlane_2008_data(df: pd.DataFrame) -> pd.DataFrame:
@@ -63,32 +67,61 @@ def clean_tamborlane_2008_data(df: pd.DataFrame) -> pd.DataFrame:
         "bg": "bg_mg_dl",
     }
 
-    # Apply column name mapping
-    data.rename(columns=column_mapping, inplace=True)
+    # Coalesce aliases before renaming to avoid duplicate columns after concat.
+    # Parse first so an unparseable preferred value doesn't mask a valid alias.
+    alias_parsers = {
+        "datetime": lambda s: pd.to_datetime(s, format="mixed", errors="coerce"),
+        "bg_mg_dl": lambda s: pd.to_numeric(s, errors="coerce"),
+    }
+    for source, target in column_mapping.items():
+        if source == target or source not in data.columns:
+            continue
+        if target in data.columns:
+            parse = alias_parsers.get(target, lambda s: s)
+            data[target] = parse(data[target]).fillna(parse(data[source]))
+            data.drop(columns=source, inplace=True)
+        else:
+            data.rename(columns={source: target}, inplace=True)
 
-    # Create datetime column from DeviceDate and DeviceTime if available
+    # Prefer the source-specific timestamp, then fill missing rows from other
+    # supported timestamp formats in case concatenated files have mixed schemas.
+    datetime_candidates = []
+    if "DeviceDtTm" in data.columns:
+        datetime_candidates.append(
+            pd.to_datetime(data["DeviceDtTm"], format="mixed", errors="coerce")
+        )
+    if "datetime" in data.columns:
+        datetime_candidates.append(
+            pd.to_datetime(data["datetime"], format="mixed", errors="coerce")
+        )
     if "device_date" in data.columns and "device_time" in data.columns:
-        # Combine date and time - use infer_datetime_format for flexibility
-        # errors="coerce" ensures unparseable values become NaT instead of raising
         datetime_str = (
             data["device_date"]
             .astype("string")
             .str.cat(data["device_time"].astype("string"), sep=" ")
         )
-        data["datetime"] = pd.to_datetime(datetime_str, errors="coerce")
-        logger.info("Created datetime column from device_date and device_time")
-    elif "display_time" in data.columns:
-        # Use display time if available
-        data["datetime"] = pd.to_datetime(data["display_time"], errors="coerce")
-        logger.info("Created datetime column from display_time")
-    elif "date" in data.columns and "time" in data.columns:
-        # Combine date and time columns (legacy format)
+        datetime_candidates.append(
+            pd.to_datetime(datetime_str, format="mixed", errors="coerce")
+        )
+    if "display_time" in data.columns:
+        datetime_candidates.append(
+            pd.to_datetime(data["display_time"], format="mixed", errors="coerce")
+        )
+    if "date" in data.columns and "time" in data.columns:
         datetime_str = (
             data["date"]
             .astype("string")
             .str.cat(data["time"].astype("string"), sep=" ")
         )
-        data["datetime"] = pd.to_datetime(datetime_str, errors="coerce")
+        datetime_candidates.append(
+            pd.to_datetime(datetime_str, format="mixed", errors="coerce")
+        )
+    if datetime_candidates:
+        parsed_datetime = datetime_candidates[0]
+        for candidate in datetime_candidates[1:]:
+            parsed_datetime = parsed_datetime.fillna(candidate)
+        data["datetime"] = parsed_datetime
+        logger.info("Created datetime column from available timestamp sources")
 
     # Ensure patient ID column exists and apply standardized format: tam_###
     if "patient_id" in data.columns:
@@ -99,14 +132,17 @@ def clean_tamborlane_2008_data(df: pd.DataFrame) -> pd.DataFrame:
         logger.warning("No patient ID column found, will assign generic ID")
         data["patient_id"] = "tam_1"
 
-    # Convert glucose from mg/dL to mmol/L for consistency
+    # Native mmol/L readings take precedence; fill only the missing rows from
+    # mg/dL so concatenated files with mixed units keep every reading.
     if "bg_mg_dl" in data.columns:
-        # Handle potential string values and convert to numeric
         data["bg_mg_dl"] = pd.to_numeric(data["bg_mg_dl"], errors="coerce")
-        data["bg_mM"] = (
-            data["bg_mg_dl"] / 18.0182
-        )  # Conversion factor from mg/dL to mmol/L
-        logger.info("Converted glucose values from mg/dL to mmol/L")
+        converted = mg_dl_to_mmol_l(data["bg_mg_dl"])
+        if "bg_mM" in data.columns:
+            native = pd.Series(pd.to_numeric(data["bg_mM"], errors="coerce"))
+            data["bg_mM"] = native.fillna(converted)
+        else:
+            data["bg_mM"] = converted
+        logger.info("Converted missing glucose values from mg/dL to mmol/L")
 
     # Handle missing values
     # Remove rows where glucose is NaN or 0 (invalid readings)
@@ -119,13 +155,17 @@ def clean_tamborlane_2008_data(df: pd.DataFrame) -> pd.DataFrame:
     if removed_rows > 0:
         logger.info(f"Removed {removed_rows} rows with invalid glucose readings")
 
-    # Remove outliers (glucose values outside physiological range)
-    # Normal range: 1.1 - 33.3 mmol/L (20 - 600 mg/dL)
+    # Remove outliers outside the 20-600 mg/dL sensor range. Bounds are defined
+    # in mg/dL and converted exactly so a 600 mg/dL reading is not dropped by a
+    # rounded mmol/L literal.
     outliers_before = len(data)
     if "bg_mM" in data.columns:
-        data = data[(data["bg_mM"] >= 1.1) & (data["bg_mM"] <= 33.3)]
+        low, high = mg_dl_to_mmol_l(BG_MIN_MGDL), mg_dl_to_mmol_l(BG_MAX_MGDL)
+        data = data[(data["bg_mM"] >= low) & (data["bg_mM"] <= high)]
     elif "bg_mg_dl" in data.columns:
-        data = data[(data["bg_mg_dl"] >= 20) & (data["bg_mg_dl"] <= 600)]
+        data = data[
+            (data["bg_mg_dl"] >= BG_MIN_MGDL) & (data["bg_mg_dl"] <= BG_MAX_MGDL)
+        ]
     outliers_removed = outliers_before - len(data)
     if outliers_removed > 0:
         logger.info(f"Removed {outliers_removed} outlier glucose readings")
@@ -215,7 +255,17 @@ def process_single_patient_tamborlane(
     try:
         from ...preprocessing.pipeline import preprocessing_pipeline
 
-        processed_data = preprocessing_pipeline(patient_id, data_copy)
+        # Device clocks drift in phase, so bin readings to the 5-minute grid and
+        # average rather than keeping one reading per slot (which drops readings).
+        # Aggregation sums non-glucose numeric columns: keep the first record ID
+        # and derive mg/dL from the averaged mmol/L value.
+        if "record_id" in data_copy.columns:
+            data_copy["record_id"] = data_copy["record_id"].astype("string")
+        processed_data = preprocessing_pipeline(
+            patient_id, data_copy, use_aggregation=True, freq_mins=5
+        )
+        if "bg_mg_dl" in processed_data.columns:
+            processed_data["bg_mg_dl"] = mmol_l_to_mg_dl(processed_data["bg_mM"])
     except ImportError:
         logger.warning("Preprocessing pipeline not available, returning data as-is")
         processed_data = data_copy
@@ -264,16 +314,20 @@ def extract_cgm_features(df: pd.DataFrame) -> pd.DataFrame:
             df["glucose_3h_mean"] = df["bg_mM"].rolling(36, center=True).mean()
             df["glucose_3h_std"] = df["bg_mM"].rolling(36, center=True).std()
 
-        # Time in range calculations (3.9 - 10.0 mmol/L is typical target range)
-        df["in_range"] = ((df["bg_mM"] >= 3.9) & (df["bg_mM"] <= 10.0)).astype(int)
-        df["below_range"] = (df["bg_mM"] < 3.9).astype(int)
-        df["above_range"] = (df["bg_mM"] > 10.0).astype(int)
-
-        # Hypoglycemia and hyperglycemia flags
-        df["hypo_mild"] = (df["bg_mM"] < 3.9).astype(int)  # < 70 mg/dL
-        df["hypo_severe"] = (df["bg_mM"] < 3.0).astype(int)  # < 54 mg/dL
-        df["hyper_mild"] = (df["bg_mM"] > 10.0).astype(int)  # > 180 mg/dL
-        df["hyper_severe"] = (df["bg_mM"] > 13.9).astype(int)  # > 250 mg/dL
+        # Missing glucose bins are unobserved, not out-of-range readings.
+        observed = df["bg_mM"].notna()
+        flags = {
+            "in_range": (df["bg_mM"] >= 3.9) & (df["bg_mM"] <= 10.0),
+            "below_range": df["bg_mM"] < 3.9,
+            "above_range": df["bg_mM"] > 10.0,
+            # Non-overlapping consensus levels: mild + severe == below/above.
+            "hypo_mild": (df["bg_mM"] >= 3.0) & (df["bg_mM"] < 3.9),
+            "hypo_severe": df["bg_mM"] < 3.0,
+            "hyper_mild": (df["bg_mM"] > 10.0) & (df["bg_mM"] <= 13.9),
+            "hyper_severe": df["bg_mM"] > 13.9,
+        }
+        for column, flag in flags.items():
+            df[column] = flag.astype("Int8").where(observed)
 
         # Glucose variability metrics
         df["glucose_cv"] = (

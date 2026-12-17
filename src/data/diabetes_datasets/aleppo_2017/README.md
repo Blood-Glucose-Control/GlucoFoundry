@@ -26,7 +26,7 @@ cache/data/aleppo_2017/raw/
         ...            (other pipe-separated tables)
 ```
 
-The loader imports every `*.txt` table in `Data Tables/` into `cache/data/aleppo_2017/aleppo.db` (SQLite), writes one CSV per patient to `cache/data/aleppo_2017/interim/`, then processes those into `cache/data/aleppo_2017/processed/ale_<id>_full.csv`. Only the bolus, wizard, CGM and basal tables feed the output.
+The loader imports every `*.txt` table in `Data Tables/` into `cache/data/aleppo_2017/aleppo.db` (SQLite), writes one CSV per patient to `cache/data/aleppo_2017/interim/`, then processes those into `cache/data/aleppo_2017/processed/<policy>/ale_<id>_full.csv`. Only the bolus, wizard, CGM and basal tables feed the output.
 
 ## Usage
 

@@ -122,7 +122,12 @@ def test_dataframe_api_uses_mmol_units(tmp_path):
     x, y = _synthetic(64)
     model.fit((x, y), output_dir=str(tmp_path))
     frame = pd.DataFrame({"bg_mM": x[0] / 18.018})
+    # Preserve the existing adapter convention independently in each direction.
+    np.testing.assert_allclose(model._frame_to_series(frame)[0], x[0], rtol=1e-6)
     pred = model.predict(frame)
+    np.testing.assert_allclose(
+        pred, model.predict_arrays([x[0]])[0, 0] / 18.018, rtol=1e-6
+    )
     assert pred.shape == (HOR,)
     assert 2.0 < float(np.mean(pred)) < 20.0  # plausible mmol/L, not mg/dL
     q = model.predict(frame, quantile_levels=[0.1, 0.5, 0.9])

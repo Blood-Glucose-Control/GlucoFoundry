@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from src.utils.unit import GLUCOSE_CONVERSION_POLICY
 from src.workflows.runtime.manifest import (
     MANIFEST_SCHEMA_VERSION,
     build_run_manifest,
@@ -41,6 +42,7 @@ _REQUIRED_FIELDS = {
     "cuda_visible_devices",
     "data_config_paths",
     "data_snapshot_ids",
+    "loader_glucose_conversion_policy",
     "model_config_path",
     "experiment_config_path",
     "seed",
@@ -109,6 +111,7 @@ def test_manifest_auto_computes_snapshot_ids(tmp_path: Path) -> None:
     cfg.write_text("x: 1\n", encoding="utf-8")
     manifest = _manifest(data_config_paths=[str(cfg)])
     assert manifest["data_snapshot_ids"] == compute_data_snapshot_ids([str(cfg)])
+    assert manifest["loader_glucose_conversion_policy"] == GLUCOSE_CONVERSION_POLICY
 
 
 def test_normalize_metrics_history_log_history_shape() -> None:

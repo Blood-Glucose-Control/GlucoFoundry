@@ -42,7 +42,7 @@ data = loader.processed_data  # dict[patient_id, DataFrame]
 |--------|-------------|
 | datetime (index) | Device timestamp (`DeviceDtTm`), regular 5-minute grid |
 | patient_id | `lyn_<PtID>` (e.g. `lyn_270`) |
-| bg_mM | CGM glucose (mmol/L), `CGMVal / 18.0`; sensor-low values (<= 39 mg/dL) set to 40 and sensor-high values (>= 401 mg/dL) set to 400 before conversion |
+| bg_mM | CGM glucose (mmol/L), `CGMVal / 18.01559` without rounding; sensor-low values (<= 39 mg/dL) set to 40 and sensor-high values (>= 401 mg/dL) set to 400 before conversion |
 | dose_units | Insulin delivered (U): `BasalDelivPrev + BolusDelivPrev + MealBolusDelivPrev`, summed per 5-minute bin, including log rows without a CGM value |
 | carbohydrate_g | Always 0 (no gram carb data) |
 | meal_size_text | iLet meal announcement size (`MealSize`) as text, empty when none |

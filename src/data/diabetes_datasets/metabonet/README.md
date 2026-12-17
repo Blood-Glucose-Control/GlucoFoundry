@@ -36,9 +36,9 @@ piecewise = loader.piecewise_static_covariates # time-varying covariate interval
 test = loader.load_test_data()                 # {patient_id: {segment_id: DataFrame}}
 ```
 
-- The train split is processed once into `cache/data/metabonet/processed/patient_timeseries_parquet/` and reused when `use_cached=True`.
+- Processed paths below are relative to `cache/data/metabonet/processed/<policy>/`. The train split is processed once into `patient_timeseries_parquet/` and reused when `use_cached=True`.
 - With `load_all=False` (the `get_loader` default) the train data is processed and cached but `processed_data` is left empty (`{}`); only the covariate tables are loaded. Use `load_all=True` to load the per-patient frames.
-- `load_test_data()` splits each test patient into segments by `row_id`, `segment_id` or `window_id` when present, otherwise returns one `full` segment. The result is cached in `processed/nested_test_data.pkl.gz`.
+- `load_test_data()` splits each test patient into segments by `row_id`, `segment_id` or `window_id` when present, otherwise returns one `full` segment. The result is cached in `nested_test_data.pkl.gz`.
 
 ## Output Columns
 
@@ -46,13 +46,13 @@ test = loader.load_test_data()                 # {patient_id: {segment_id: DataF
 |--------|-------------|
 | datetime (index) | Timestamp from the raw `datetime`, `date` or `timestamp` column |
 | patient_id | `<raw id>_<source key>`, where the source key is the cleaned `source_file` stem plus a 10-character hash; no three-letter prefix |
-| bg_mM | Glucose (mmol/L): `bg_mM` as provided, or mg/dL `bg_mg_dl` / `CGM` / `cgm` divided by 18.0 |
+| bg_mM | Glucose (mmol/L): `bg_mM` as provided, or mg/dL `bg_mg_dl` / `CGM` / `cgm` divided by 18.01559 without rounding |
 | other raw columns | Passed through unchanged, including the mg/dL source column |
 
 No derived features (COB, IOB, time-of-day) are added. Static covariates are split off the train time series (the default):
 
-- `age`, `age_of_diagnosis`, `ethnicity`, `extension_date`, `gender`, `is_test`, `is_pregnant`, `randomization_date`, `source_file` and `treatment_group` are removed and stored one row per patient in `loader.static_covariates` (`processed/static_covariates.csv`).
-- `height`, `weight`, `cgm_device`, `insulin_delivery_algorithm`, `insulin_delivery_device`, `insulin_delivery_modality`, `insulin_type_basal`, `insulin_type_bolus` and `subject_split_across_traintest` are removed and stored as value intervals in `loader.piecewise_static_covariates` (`processed/piecewise_static_covariates.parquet`; columns `patient_id`, `covariate`, `start_datetime`, `end_datetime`, `value`, `value_type`).
+- `age`, `age_of_diagnosis`, `ethnicity`, `extension_date`, `gender`, `is_test`, `is_pregnant`, `randomization_date`, `source_file` and `treatment_group` are removed and stored one row per patient in `loader.static_covariates` (`static_covariates.csv`).
+- `height`, `weight`, `cgm_device`, `insulin_delivery_algorithm`, `insulin_delivery_device`, `insulin_delivery_modality`, `insulin_type_basal`, `insulin_type_bolus` and `subject_split_across_traintest` are removed and stored as value intervals in `loader.piecewise_static_covariates` (`piecewise_static_covariates.parquet`; columns `patient_id`, `covariate`, `start_datetime`, `end_datetime`, `value`, `value_type`).
 
 Test segments keep all columns. Passing `keep_columns` limits train and test frames to those columns plus `patient_id` and `bg_mM`.
 
