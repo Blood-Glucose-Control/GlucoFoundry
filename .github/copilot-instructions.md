@@ -27,8 +27,12 @@ These instructions apply to Copilot work in this repository.
 
 - PR descriptions include: what changed, validation commands and results, and
   intentionally deferred follow-ups.
-- Request Copilot review once, when the PR is ready; batch review fixes before
-  requesting a re-review.
+- Never request or re-request a Copilot code review (via editor tools, `gh`,
+  or the GitHub API) without the developer's explicit approval in the current
+  conversation; reviews consume the developer's credits. When approved, use
+  only the Lite or Balanced review effort, never Max or Adaptive.
+- Batch all review fixes for a round into one push, then ask the developer
+  whether to request a re-review.
 - If editor PR/review tools fail, use the `github-api-fallback` skill.
 
 ## Python environment
