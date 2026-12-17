@@ -352,7 +352,11 @@ should be handled as sensitive.
 
 **Cohorts and metadata.** Per-dataset and cohort tables use each run's
 `episodes.parquet` metric, so runs without saved forecasts still contribute to
-them. When several runs share a model and dataset, those tables pool them
+them. `skipped_runs` lists every excluded run with a `reason`; a run can be
+listed once per table source (for example, `missing_artifacts` drops it only
+from the forecast-based tables, `missing_episode_columns` only from the
+per-dataset and cohort tables). When several runs share a model and dataset,
+those tables pool them
 (with a warning), while regime and patient tables keep runs apart by `run_id`.
 `metadata_coverage` reports, per dataset and field, coverage and distinct
 values; `confounded_with_dataset` marks fields that vary across datasets but

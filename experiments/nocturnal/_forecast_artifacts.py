@@ -67,7 +67,8 @@ def read_forecast_run(
 
     Raises:
         ForecastArtifactError: When a file is missing or unreadable, the summary
-            lacks ``model``/``dataset``, or the arrays have incompatible shapes.
+            lacks ``model``/``dataset``, or the arrays have incompatible shapes
+            or non-numeric dtypes.
     """
     run_dir = Path(run_dir)
     summary_path = run_dir / SUMMARY_FILENAME
@@ -116,6 +117,8 @@ def read_forecast_run(
         raise ForecastArtifactError(
             "invalid_forecasts", "forecast arrays have incompatible shapes"
         )
+    predictions = _numeric(predictions, "predictions")
+    actuals = _numeric(actuals, "actuals")
 
     quantile_array: np.ndarray | None = None
     levels_list: list[float] = []
@@ -132,8 +135,8 @@ def read_forecast_run(
                 "invalid_forecasts",
                 "quantile forecast arrays have incompatible shapes",
             )
-        quantile_array = quantiles
-        levels_list = [float(level) for level in levels.tolist()]
+        quantile_array = _numeric(quantiles, "quantile_forecasts")
+        levels_list = [float(level) for level in _numeric(levels, "quantile_levels")]
 
     ids = [str(value) for value in episode_ids.tolist()]
     return ForecastRun(
@@ -150,6 +153,15 @@ def read_forecast_run(
         quantiles=quantile_array,
         quantile_levels=levels_list,
     )
+
+
+def _numeric(array: np.ndarray, name: str) -> np.ndarray:
+    """Float64 view of a numeric array; non-finite values are kept for masking."""
+    if array.dtype.kind not in "biuf":
+        raise ForecastArtifactError(
+            "invalid_forecasts", f"{name} has non-numeric dtype {array.dtype}"
+        )
+    return array.astype(np.float64, copy=False)
 
 
 def _records(frame: Any) -> list[dict[str, Any]]:

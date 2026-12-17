@@ -484,3 +484,37 @@ def test_regime_axis_validation() -> None:
         )
     with pytest.raises(ValueError, match="unit"):
         RegimeAxis("x", "lead_time", "mg/dL", (Band("a"),))
+
+
+def test_non_numeric_forecasts_skip_the_run(tmp_path) -> None:
+    actual = np.full((1, 3), 6.0)
+    good = _write_run(tmp_path, "good", actual + 1, actual, ["p0::ep0"])
+    text = _write_run(tmp_path, "text", actual + 1, actual, ["p0::ep0"])
+    np.savez_compressed(
+        text / "forecasts.npz",
+        predictions=np.array([["a", "b", "c"]]),
+        actuals=actual,
+        episode_ids=np.array(["p0::ep0"]),
+    )
+
+    data = load_regime_stats([good, text])
+
+    assert data.skipped_runs["reason"].tolist() == ["invalid_forecasts"]
+    assert set(data.stats["run_id"]) == {str(good.resolve())}
+
+
+def test_analyze_errors_lists_runs_dropped_from_episode_tables(tmp_path) -> None:
+    preds, acts, ids = _cohort(6, 2, low_error=1.0)
+    kept = _write_run(tmp_path, "kept", preds, acts, ids)
+    no_metric = _write_run(tmp_path, "no_metric", preds, acts, ids, model="model_b")
+    pd.read_parquet(no_metric / "episodes.parquet").drop(columns="rmse").to_parquet(
+        no_metric / "episodes.parquet", index=False
+    )
+
+    report = analyze_errors([kept, no_metric], n_boot=50, random_state=0)
+
+    assert report.skipped_runs.to_dict("records") == [
+        {"run_id": str(no_metric.resolve()), "reason": "missing_episode_columns"}
+    ]
+    assert set(report.dataset_metrics["model"]) == {"model_a"}
+    assert set(report.regime_metrics["model"]) == {"model_a", "model_b"}

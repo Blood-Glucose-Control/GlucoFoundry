@@ -43,9 +43,9 @@ from experiments.nocturnal._forecast_artifacts import (
 from experiments.nocturnal.episodes import CONTEXT_ROC_WINDOW_MINUTES
 from experiments.nocturnal.significance import (
     SubgroupReport,
+    _load_episode_metrics_with_skips,
     clustered_metric_cis,
     fairness_summary,
-    load_episode_metrics,
     subgroup_report,
 )
 from src.data.demographics import CANONICAL_DEMOGRAPHICS
@@ -1281,7 +1281,11 @@ def analyze_errors(
     without ``forecasts.npz`` still contribute to them. Regime, failure and
     patient tables use the forecast arrays (:func:`load_regime_stats`). Runs
     whose manifest does not record ``conversion_policy`` are left out of every
-    table and listed in ``skipped_runs``.
+    table. ``skipped_runs`` lists every exclusion with a ``reason``; a run can
+    appear once per table source, for example ``missing_artifacts`` (no
+    forecasts, so no regime or patient rows) without being dropped from the
+    per-dataset tables, or ``missing_episode_columns`` (dropped from the
+    per-dataset and cohort tables only).
 
     The defaults for bands, references, ``min_patients``, ``min_steps``,
     ``min_fraction`` and the patient criteria are placeholders, not validated
@@ -1298,7 +1302,7 @@ def analyze_errors(
     rng = np.random.default_rng(random_state)
     eligible, skipped = _policy_gate(run_dirs, conversion_policy)
 
-    episode_metrics = load_episode_metrics(
+    episode_metrics, episode_skips = _load_episode_metrics_with_skips(
         eligible, metric=episode_metric, include_demographics=True
     )
     labels = [_summary_labels(path) for path in eligible]
@@ -1397,7 +1401,7 @@ def analyze_errors(
         patient_summary=patients,
         patient_consistency=patient_consistency(patients),
         skipped_runs=pd.DataFrame(
-            [*skipped, *data.skipped_runs.to_dict("records")],
+            [*skipped, *episode_skips, *data.skipped_runs.to_dict("records")],
             columns=pd.Index(list(_SKIPPED_COLUMNS)),
         ),
         notes=(
