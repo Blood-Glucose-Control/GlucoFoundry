@@ -31,11 +31,7 @@ import numpy as np
 import optuna
 import yaml
 
-from src.utils.unit import GLUCOSE_CONVERSION_POLICY
-
 logger = logging.getLogger(__name__)
-
-GLUCOSE_POLICY_ATTR = "glucose_conversion_policy"
 
 
 # A family-provided objective factory:
@@ -381,40 +377,6 @@ def build_pruner(config: dict):
     )
 
 
-def require_glucose_policy(study: optuna.Study, role: str) -> None:
-    """Reject studies with unknown or incompatible glucose policy provenance."""
-    found = study.user_attrs.get(GLUCOSE_POLICY_ATTR)
-    if found != GLUCOSE_CONVERSION_POLICY:
-        raise ValueError(
-            f"{role} '{study.study_name}' has glucose conversion policy {found!r}, "
-            f"but the current policy is {GLUCOSE_CONVERSION_POLICY!r}."
-        )
-
-
-def _initialize_glucose_policy(study: optuna.Study) -> None:
-    if study.user_attrs.get(GLUCOSE_POLICY_ATTR) is None and not study.trials:
-        study.set_user_attr(GLUCOSE_POLICY_ATTR, GLUCOSE_CONVERSION_POLICY)
-    require_glucose_policy(study, "Study")
-
-
-def policy_qualified_study_name(study_name: str) -> str:
-    """Keep trials from different glucose policies in distinct Optuna studies."""
-    suffix = f"__{GLUCOSE_CONVERSION_POLICY}"
-    return study_name if study_name.endswith(suffix) else f"{study_name}{suffix}"
-
-
-def study_artifact_root(base: str | Path, study_name: str) -> Path:
-    """Resolve a trial artifact root using the actual Optuna study name."""
-    if (
-        not study_name
-        or study_name in {".", ".."}
-        or Path(study_name).name != study_name
-        or "\\" in study_name
-    ):
-        raise ValueError(f"Study name must be a single path component: {study_name!r}")
-    return Path(base) / study_name
-
-
 def _warm_start(study: optuna.Study, config: Dict[str, Any]) -> None:
     """Seed a fresh single-objective study with a prior study's trials."""
     source = config.get("warm_start_from")
@@ -422,7 +384,6 @@ def _warm_start(study: optuna.Study, config: Dict[str, Any]) -> None:
         return
     primary = _parse_objectives(config)[0][0]
     src = optuna.load_study(study_name=str(source), storage=_build_storage(config))
-    require_glucose_policy(src, "Warm-start source")
     added = 0
     for t in src.trials:
         if t.state != optuna.trial.TrialState.COMPLETE:
@@ -460,7 +421,7 @@ def create_study(spec: StudySpec, config: Dict[str, Any]) -> optuna.Study:
     metric_names, directions = _parse_objectives(config)
     is_multi = len(metric_names) > 1
     create_kwargs: Dict[str, Any] = dict(
-        study_name=policy_qualified_study_name(config["study_name"]),
+        study_name=config["study_name"],
         storage=_build_storage(config),
         load_if_exists=True,
         sampler=_build_sampler(config),
@@ -472,7 +433,6 @@ def create_study(spec: StudySpec, config: Dict[str, Any]) -> optuna.Study:
         create_kwargs["direction"] = directions[0]
         create_kwargs["pruner"] = build_pruner(config)
     study = optuna.create_study(**create_kwargs)
-    _initialize_glucose_policy(study)
     try:
         study.set_metric_names(list(metric_names))
     except Exception:  # noqa: BLE001 - older storages may not support it
@@ -499,12 +459,6 @@ def cmd_create(spec: StudySpec, config: Dict[str, Any]) -> int:
 def cmd_run(
     spec: StudySpec, config: Dict[str, Any], n_trials: int, gpu_label: str
 ) -> int:
-    if config.get("output_root") is not None:
-        name = policy_qualified_study_name(config["study_name"])
-        config = {
-            **config,
-            "output_root": str(study_artifact_root(config["output_root"], name)),
-        }
     data = spec.build_data(config)
     bounds = spec.build_bounds(config)
     metric_names, _ = _parse_objectives(config)
@@ -533,7 +487,9 @@ def cmd_run(
         # study.best_value is undefined for multi-objective; skip the callback.
         callbacks.append(_make_early_stopping_callback(int(patience)))
 
-    tracking_callback = _maybe_tracking_callback(config, study.study_name, metric_names)
+    tracking_callback = _maybe_tracking_callback(
+        config, config["study_name"], metric_names
+    )
     if tracking_callback is not None:
         callbacks.append(tracking_callback)
 

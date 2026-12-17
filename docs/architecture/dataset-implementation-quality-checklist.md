@@ -200,8 +200,7 @@ reference example.
 - [ ] Synthetic-fixture tests added and passing.
 - [ ] Check numerical reference values after processing and cache reload.
       If conversion or storage precision changes, bump `GLUCOSE_CONVERSION_POLICY`
-      and prove an older cache cannot satisfy a current load. Follow the
-      [rebuild and comparison procedure](../cache-system.md#glucose-policy-migration).
+      (see [processed-cache versioning](../cache-system.md#processed-cache-versioning)).
 - [ ] `pytest -q tests/data/test_dataset_loader_contract_suite.py` passes.
 - [ ] Touched files pass lint and type checks.
 - [ ] PR description links this checklist and states which gates were

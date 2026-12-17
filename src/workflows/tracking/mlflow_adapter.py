@@ -141,9 +141,6 @@ def _build_tags(manifest: Mapping[str, Any], tag_limit: int) -> dict[str, str]:
         "python_version": manifest.get("python_version"),
         "cuda_visible_devices": manifest.get("cuda_visible_devices"),
         "status": manifest.get("status"),
-        "loader_glucose_conversion_policy": manifest.get(
-            "loader_glucose_conversion_policy"
-        ),
     }
     return {
         key: _stringify(value, tag_limit)

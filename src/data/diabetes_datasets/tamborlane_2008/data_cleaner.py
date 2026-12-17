@@ -68,11 +68,17 @@ def clean_tamborlane_2008_data(df: pd.DataFrame) -> pd.DataFrame:
     }
 
     # Coalesce aliases before renaming to avoid duplicate columns after concat.
+    # Parse first so an unparseable preferred value doesn't mask a valid alias.
+    alias_parsers = {
+        "datetime": lambda s: pd.to_datetime(s, format="mixed", errors="coerce"),
+        "bg_mg_dl": lambda s: pd.to_numeric(s, errors="coerce"),
+    }
     for source, target in column_mapping.items():
         if source == target or source not in data.columns:
             continue
         if target in data.columns:
-            data[target] = data[target].fillna(data[source])
+            parse = alias_parsers.get(target, lambda s: s)
+            data[target] = parse(data[target]).fillna(parse(data[source]))
             data.drop(columns=source, inplace=True)
         else:
             data.rename(columns={source: target}, inplace=True)
@@ -314,10 +320,11 @@ def extract_cgm_features(df: pd.DataFrame) -> pd.DataFrame:
             "in_range": (df["bg_mM"] >= 3.9) & (df["bg_mM"] <= 10.0),
             "below_range": df["bg_mM"] < 3.9,
             "above_range": df["bg_mM"] > 10.0,
-            "hypo_mild": df["bg_mM"] < 3.9,  # < 70 mg/dL
-            "hypo_severe": df["bg_mM"] < 3.0,  # < 54 mg/dL
-            "hyper_mild": df["bg_mM"] > 10.0,  # > 180 mg/dL
-            "hyper_severe": df["bg_mM"] > 13.9,  # > 250 mg/dL
+            # Non-overlapping consensus levels: mild + severe == below/above.
+            "hypo_mild": (df["bg_mM"] >= 3.0) & (df["bg_mM"] < 3.9),
+            "hypo_severe": df["bg_mM"] < 3.0,
+            "hyper_mild": (df["bg_mM"] > 10.0) & (df["bg_mM"] <= 13.9),
+            "hyper_severe": df["bg_mM"] > 13.9,
         }
         for column, flag in flags.items():
             df[column] = flag.astype("Int8").where(observed)

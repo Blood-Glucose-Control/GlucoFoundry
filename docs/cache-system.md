@@ -17,42 +17,15 @@ cache/
             └── glucose-v1/  # cleaned outputs and derived tables
 ```
 
-## Glucose policy migration
+## Processed-cache versioning
 
-`CacheManager.get_absolute_path_by_type(name, "processed")` includes
-`src.utils.unit.GLUCOSE_CONVERSION_POLICY`. Loaders ignore unversioned
-files and other versions, even with `use_cached=True`. Metabonet sweeps take
-the **parent** `processed/` as `processed_path` and append the policy to it
-and to the feature-cache root.
-
-1. Retain the raw sources and archive prior outputs separately. Never copy
-   old CSVs into the new directory or invert rounded values: lost precision
-   cannot be recovered. Run the loader from raw sources with an empty current
-   policy directory, without concurrent readers or writers. For Aleppo, use
-   a fresh raw-only workspace to regenerate the intermediate database and
-   patient CSVs too. If a rebuild is interrupted, set aside the incomplete
-   directory before retrying.
-2. Regenerate splits, features, episodes, trained checkpoints, predictions
-   and reports in new output locations. Record the source revision and
-   check `loader_glucose_conversion_policy` in each run manifest against
-   the processed directory. Config snapshots alone do not identify loader
-   changes. The field describes the loader, not arbitrary imported artifacts;
-   keep legacy and unknown-policy results separate.
-3. Before comparing benchmarks, run the previous and current pipelines from
-   the **same raw inputs**, matching patients, timestamps, splits, seeds,
-   thresholds and comparison operators. Compare event counts at each cutoff,
-   RMSE and Brier score on matched windows. Report any changes in eligible
-   windows separately. Do not treat old and rebuilt results as interchangeable.
-
-Some migrations also change timestamp provenance or resampling. For example,
-legacy Tamborlane processed data used a synthetic five-minute timeline beginning
-in 2008, while the rebuilt loader uses the device timestamps and averages
-readings into clock-aligned five-minute bins. Consequently, a legacy-versus-new
-event-count comparison over accepted readings is not a matched-time benchmark:
-timestamps, gaps, time-derived features, and same-bin reading counts can differ.
-For time-based metric comparisons, run both variants from the same raw files
-with the same timestamp source and cadence, then compare only matched patient-
-time windows.
+Processed outputs live under `processed/<policy>/`, where `<policy>` is
+`src.utils.unit.GLUCOSE_CONVERSION_POLICY`. Loaders only read the current
+policy directory, so `use_cached=True` never loads processed data written
+under a different glucose conversion or stored precision; the dataset is
+rebuilt from raw instead. Bump the policy whenever conversion or stored
+glucose precision changes. Metabonet sweeps take the parent `processed/` as
+`processed_path` and append the policy to it and to the feature-cache root.
 
 ## How raw data is resolved
 

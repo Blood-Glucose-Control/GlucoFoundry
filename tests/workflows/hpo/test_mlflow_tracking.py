@@ -18,10 +18,7 @@ pytest.importorskip("optuna")
 import mlflow  # noqa: E402
 
 from experiments.example.hpo.ridge.study import SPEC  # noqa: E402
-from src.workflows.hpo.engine import (  # noqa: E402
-    policy_qualified_study_name,
-    run_main,
-)
+from src.workflows.hpo.engine import run_main  # noqa: E402
 
 
 def test_hpo_sweep_syncs_parent_and_nested_trial_runs(tmp_path, monkeypatch) -> None:
@@ -43,22 +40,18 @@ def test_hpo_sweep_syncs_parent_and_nested_trial_runs(tmp_path, monkeypatch) -> 
             "journal",
             "--study-name",
             "example_ridge_track",
-            "--output-root",
-            str(tmp_path / "models"),
         ],
     )
     assert rc == 0
 
     mlflow.set_tracking_uri(tracking_uri)
-    study_name = policy_qualified_study_name("example_ridge_track")
-    assert (
-        tmp_path / "models" / study_name / "trial_0" / "training_metadata.json"
-    ).is_file()
-    runs = mlflow.search_runs(experiment_names=[study_name], output_format="list")
+    runs = mlflow.search_runs(
+        experiment_names=["example_ridge_track"], output_format="list"
+    )
     by_gf_id = {r.data.tags["glucofoundry_run_id"]: r for r in runs}
 
     # Exactly one study-level parent run, with no MLflow parent of its own.
-    parent = by_gf_id[study_name]
+    parent = by_gf_id["example_ridge_track"]
     assert "mlflow.parentRunId" not in parent.data.tags
 
     # Three trial runs, each nested under the parent run.
@@ -67,7 +60,7 @@ def test_hpo_sweep_syncs_parent_and_nested_trial_runs(tmp_path, monkeypatch) -> 
     ]
     assert len(nested) == 3
     assert {r.data.tags["glucofoundry_run_id"] for r in nested} == {
-        f"{study_name}_trial{i}" for i in range(3)
+        f"example_ridge_track_trial{i}" for i in range(3)
     }
 
     # Trial params + the primary metric are projected onto the nested runs.
@@ -96,8 +89,6 @@ def test_hpo_sweep_is_noop_without_flag(tmp_path, monkeypatch) -> None:
             "journal",
             "--study-name",
             "example_ridge_noflag",
-            "--output-root",
-            str(tmp_path / "models"),
         ],
     )
     assert rc == 0
@@ -105,8 +96,7 @@ def test_hpo_sweep_is_noop_without_flag(tmp_path, monkeypatch) -> None:
     mlflow.set_tracking_uri(tracking_uri)
     assert (
         mlflow.search_runs(
-            experiment_names=[policy_qualified_study_name("example_ridge_noflag")],
-            output_format="list",
+            experiment_names=["example_ridge_noflag"], output_format="list"
         )
         == []
     )

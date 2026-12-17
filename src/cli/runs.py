@@ -16,12 +16,10 @@ import argparse
 import csv
 import io
 import json
-import sys
 from pathlib import Path
 from typing import Any, Sequence
 
 from src.workflows.runtime.manifest_reader import (
-    GLUCOSE_POLICY_FIELD,
     RunRecord,
     best_run,
     filter_runs,
@@ -36,18 +34,12 @@ _DISPLAY_FIELDS: tuple[str, ...] = (
     "workflow_name",
     "status",
     "duration_seconds",
-    GLUCOSE_POLICY_FIELD,
 )
 
 
 def _load_filtered(args: argparse.Namespace) -> list[RunRecord]:
     records = load_runs(args.root)
-    return filter_runs(
-        records,
-        status=args.status,
-        workflow_name=args.workflow,
-        glucose_policy=args.glucose_policy,
-    )
+    return filter_runs(records, status=args.status, workflow_name=args.workflow)
 
 
 def _format_cell(value: Any) -> str:
@@ -123,11 +115,7 @@ def _run_list(args: argparse.Namespace) -> int:
 
 def _run_best(args: argparse.Namespace) -> int:
     records = _load_filtered(args)
-    try:
-        winner = best_run(records, args.metric, maximize=args.maximize)
-    except ValueError as exc:
-        print(f"{exc} Select one with --glucose-policy.", file=sys.stderr)
-        return 1
+    winner = best_run(records, args.metric, maximize=args.maximize)
     if winner is None:
         print(f"No run reports metric '{args.metric}'.")
         return 1
@@ -142,7 +130,6 @@ def _run_best(args: argparse.Namespace) -> int:
             f"{winner.run_id} = {winner.key_metrics[args.metric]:.6g}"
         )
         print(f"  workflow: {winner.workflow_name}  status: {winner.status}")
-        print(f"  glucose conversion policy: {winner.glucose_policy}")
         print(f"  manifest: {winner.path}")
     return 0
 
@@ -164,10 +151,6 @@ def _add_common(parser: argparse.ArgumentParser) -> None:
         "--workflow",
         default=None,
         help="Only include runs with this workflow_name.",
-    )
-    parser.add_argument(
-        "--glucose-policy",
-        help="Only include runs with this loader glucose policy (or 'unknown').",
     )
 
 

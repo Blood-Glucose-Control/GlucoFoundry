@@ -12,7 +12,7 @@ Example::
 
     python -m experiments.metabonet_2026.hpo.chronos2.export_results \\
         --storage sqlite:///results/optuna/chronos2_full.db \\
-        --study-name chronos2_metabonet_full__glucose-v1 \\
+        --study-name chronos2_metabonet_full \\
         --out results/optuna/chronos2_full_trials
 """
 

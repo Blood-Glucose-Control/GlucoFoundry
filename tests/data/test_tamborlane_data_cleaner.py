@@ -1,7 +1,11 @@
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
 
+from src.data.cache_manager import CacheManager
+from src.data.diabetes_datasets.tamborlane_2008 import tamborlane_2008 as tam_module
 from src.data.diabetes_datasets.tamborlane_2008.data_cleaner import (
     clean_tamborlane_2008_data,
     extract_cgm_features,
@@ -85,9 +89,10 @@ def test_mixed_timestamp_sources_are_filled_row_by_row():
             "DeviceDate": [None, "2000-04-28", None, None],
             "DeviceTime": [None, "18:25:14", None, None],
             "Timestamp": [None, None, None, "2000-04-28 18:35:14"],
-            "timestamp": [None, None, "2000-04-28 18:30:14", None],
-            "Glucose": [129, None, 133, None],
-            "GlucoseValue": [None, 131, None, 135],
+            # An unparseable preferred alias must not mask a valid fallback.
+            "timestamp": [None, None, "2000-04-28 18:30:14", "not-a-time"],
+            "Glucose": [129, None, 133, 135],
+            "GlucoseValue": ["n/a", 131, None, None],
         }
     )
 
@@ -149,3 +154,64 @@ def test_range_flags_and_time_in_range_exclude_missing_glucose_bins():
         assert featured[column].iloc[:5].notna().all()
         assert featured[column].iloc[5:].isna().all()
     assert validate_tamborlane_data(featured)["time_in_range"] == pytest.approx(100.0)
+
+
+def test_hypo_and_hyper_levels_do_not_overlap():
+    df = pd.DataFrame(
+        {"bg_mM": [2.9, 3.0, 3.89, 3.9, 10.0, 10.01, 13.9, 14.0]},
+        index=pd.date_range("2000-04-28 18:20", periods=8, freq="5min"),
+    )
+
+    featured = extract_cgm_features(df)
+
+    assert featured["hypo_severe"].tolist() == [1, 0, 0, 0, 0, 0, 0, 0]
+    assert featured["hypo_mild"].tolist() == [0, 1, 1, 0, 0, 0, 0, 0]
+    assert featured["hyper_mild"].tolist() == [0, 0, 0, 0, 0, 1, 1, 0]
+    assert featured["hyper_severe"].tolist() == [0, 0, 0, 0, 0, 0, 0, 1]
+    assert (featured["hypo_mild"] + featured["hypo_severe"]).equals(
+        featured["below_range"]
+    )
+    assert (featured["hyper_mild"] + featured["hyper_severe"]).equals(
+        featured["above_range"]
+    )
+
+
+def test_loader_rebuilds_from_raw_and_reloads_versioned_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    cm = CacheManager(cache_root=str(tmp_path))
+    monkeypatch.setattr(tam_module, "get_cache_manager", lambda: cm)
+    raw_dir = cm.get_absolute_path_by_type("tamborlane_2008", "raw")
+    raw_dir.mkdir(parents=True)
+    times = ["2000-04-28 18:20:14", "2000-04-28 18:25:14", "2000-04-28 19:00:14"]
+    pd.DataFrame(
+        {"RecID": range(3), "PtID": 230, "DeviceDtTm": times, "Glucose": [50, 100, 200]}
+    ).to_csv(raw_dir / "DataRTCGM_test.csv", index=False)
+    # A stale processed file outside the policy directory must be ignored.
+    stale = cm.get_absolute_path_by_type("tamborlane_2008", "processed").parent
+    stale.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame({"bg_mM": [5.55]}).to_csv(stale / "tam_230_full.csv")
+
+    built = tam_module.Tamborlane2008DataLoader(use_cached=False, parallel=False)
+    assert built.processed_data is not None
+
+    def _no_raw(self):
+        raise AssertionError("cached load must not read raw data")
+
+    monkeypatch.setattr(tam_module.Tamborlane2008DataLoader, "load_raw", _no_raw)
+    cached = tam_module.Tamborlane2008DataLoader(use_cached=True, parallel=False)
+    assert cached.processed_data is not None
+    df = cached.processed_data["tam_230"]
+
+    assert pd.Timestamp("2000-04-28 18:20") in df.index
+    assert df.index.max() == pd.Timestamp("2000-04-28 19:00")
+    observed = df["bg_mM"].notna()
+    assert observed.sum() == 3
+    # The 30-minute gap is kept as empty bins whose range flags are missing.
+    assert (~observed).sum() == 6
+    for column in ("in_range", "below_range", "hypo_mild", "hyper_mild"):
+        assert df.loc[~observed, column].isna().all()
+    assert df.loc[observed, "hypo_severe"].tolist() == [1, 0, 0]
+    assert df.loc[observed, "bg_mM"].tolist() == pytest.approx(
+        [50 / 18.01559, 100 / 18.01559, 200 / 18.01559]
+    )

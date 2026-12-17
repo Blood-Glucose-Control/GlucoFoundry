@@ -52,7 +52,7 @@ from typing import Any, Mapping, TypeGuard
 import numpy as np
 import pandas as pd
 
-from ...utils.unit import MGDL_PER_MMOL
+from ...utils.unit import mg_dl_to_mmol_l
 from ..cache_manager import CacheManager
 from ..demographics import CANONICAL_DEMOGRAPHICS, FieldKind, Temporality
 
@@ -361,9 +361,8 @@ class DatasetBase(ABC):
                     patient_df["bg_mM"], errors="coerce"
                 ).dropna()
             elif "bg_mg_dl" in patient_df.columns:
-                patient_bg = (
+                patient_bg = mg_dl_to_mmol_l(
                     pd.to_numeric(patient_df["bg_mg_dl"], errors="coerce").dropna()
-                    / MGDL_PER_MMOL
                 )
             else:
                 patient_bg = pd.Series(dtype="float64")

@@ -56,7 +56,7 @@ data = loader.processed_data  # dict[patient_id, DataFrame]
 | glucose_1h_mean, glucose_1h_std, glucose_3h_mean, glucose_3h_std | Centered rolling mean/std of `bg_mM` |
 | glucose_cv | `glucose_1h_std / glucose_1h_mean` |
 | in_range, below_range, above_range | 0/1 flags for 3.9-10.0 mmol/L, below and above; missing where glucose is unobserved |
-| hypo_mild, hypo_severe, hyper_mild, hyper_severe | 0/1 flags for < 3.9, < 3.0, > 10.0 and > 13.9 mmol/L; missing where glucose is unobserved |
+| hypo_mild, hypo_severe, hyper_mild, hyper_severe | Non-overlapping 0/1 flags for 3.0 to < 3.9, < 3.0, > 10.0 to 13.9 and > 13.9 mmol/L (mild + severe = below_range / above_range); missing where glucose is unobserved |
 | hour, day_of_week, is_weekend, time_of_day | Calendar features; `time_of_day` is night / morning / afternoon / evening |
 
 The columns from `glucose_roc` onward come from CGM feature extraction, which `get_loader` always enables. Passing `keep_columns` limits the output to those columns plus `patient_id` and `bg_mM`.
