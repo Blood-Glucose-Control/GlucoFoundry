@@ -30,6 +30,8 @@ assumptions: a "cluster" is any grouping id, a "statistic" is any callable over 
 | `cluster_bootstrap` | Clustered bootstrap CI for a statistic. |
 | `intraclass_correlation`, `design_effect` | Clustering diagnostics (how much the nesting inflates uncertainty). |
 | `paired_cluster_bootstrap` | Paired model comparison (Δ, CI, p-value). |
+| `cluster_ratio_bootstrap` | Clustered CI for a ratio of sums, such as a step-weighted MAE or RMSE. |
+| `paired_cluster_ratio_bootstrap` | Paired comparison of two ratio-of-sums estimates on the same clusters. |
 | `critical_difference`, `plot_critical_difference` | Friedman + Nemenyi rank analysis and CD diagram across datasets. |
 | `spearman_rank_corr` | Rank-agreement between two orderings. |
 | `stratified_metrics`, `subgroup_comparison` | Per-subgroup estimates and unpaired clustered comparison to a reference subgroup. |
@@ -263,11 +265,114 @@ significance tests; the per-patient table should be handled as sensitive study
 data. The module produces analysis tables only; interpretation of real-cohort
 results belongs to the study using those runs.
 
+### Nocturnal error analysis
+
+The nocturnal recipe can also break forecast error down by glucose regime,
+compare regimes, and summarise cohort and patient patterns:
+
+```python
+from experiments.nocturnal.error_analysis import analyze_errors
+
+report = analyze_errors(run_dirs, n_boot=10000, random_state=0)
+report.dataset_metrics      # per-episode metric per model and dataset, clustered CIs
+report.regime_metrics       # step-weighted MAE, bias and RMSE per run, axis and band
+report.failure_modes        # each band vs its axis reference, paired by patient
+report.systematic_failures  # whether a flagged band recurs across models
+report.cohort               # canonical demographic subgroups (see above)
+report.metadata_coverage    # demographic and anchor-state coverage per dataset
+report.patient_summary      # error and status per run and patient
+report.patient_consistency  # whether patients fail across models
+report.settings             # every analysis choice used, JSON-serialisable
+```
+
+**Estimand.** Regime metrics are step-weighted: the error over all forecast
+steps that fall in a band, so episodes and patients with more steps there
+weigh more. `bias` is mean(prediction − observation). Intervals come from a
+patient-clustered percentile bootstrap of the ratio of sums
+(`cluster_ratio_bootstrap`); they are `NaN` when fewer than two patients
+contribute to a ratio's denominator.
+
+**Units and conversion provenance.** Forecast artifacts store mmol/L. Band
+edges given in mg/dL are converted with the shared conversion factor;
+observations are never converted or rounded, and values within floating-point
+tolerance of an edge count as on the edge. By default only runs whose
+`run_manifest.json` records the current glucose conversion policy are used;
+others are listed in `skipped_runs` (`conversion_policy_unknown` or
+`conversion_policy_mismatch`). Pass `conversion_policy=None` to include every
+run, accepting mixed conversion provenance.
+
+**Regime axes.** `DEFAULT_AXES` defines:
+
+| Axis | Quantity | Bands |
+| --- | --- | --- |
+| `observed_glucose` | Observed glucose at each step | `<54`, `[54, 70)`, `[70, 180]`, `(180, 250]`, `>250` mg/dL; reference `in_range` |
+| `observed_roc` | (observed[t] − observed[t−1]) / interval | `≤−2`, `(−2, −1]`, `(−1, 1)`, `[1, 2)`, `≥2` mg/dL/min; reference `stable` |
+| `observed_roc_mmol` | Same rate | Same layout at 0.1 and 0.2 mmol/L/min |
+| `lead_time` | Minutes after forecast start, `(step + 1) × interval` | Hourly `(0, 60]` … `(420, 480]`, then `>480`; reference `(0, 60]` |
+| `anchor_glucose` | `context_last_bg` from `episodes.parquet` | Glucose bands above |
+| `anchor_roc` | `context_roc` from `episodes.parquet` | mg/dL/min rate bands above |
+
+A rate exactly on an edge belongs to the faster band. The first forecast step
+has no in-horizon rate. Steps where the prediction or observation is not
+finite are left out; the rest of the episode is kept. `context_roc` is the
+least-squares slope over the final 30 minutes of context, recorded by the
+nocturnal evaluation; it is `NaN` unless that whole window is present, and runs
+evaluated before it was recorded have no anchor-axis rows. Custom axes are built
+from `RegimeAxis` and `Band`.
+
+These bands are analysis strata, not clinical targets, and differ from the
+alarm event rule above (strictly below a threshold). Observed-value axes
+condition on the outcome: they show where forecasts fail, not a rule usable at
+prediction time. Only the anchor axes describe information available when the
+forecast is made. Interpolated observations cannot be told apart from measured
+ones, and the extreme bands include readings clamped at sensor limits.
+
+**Failure modes.** Within each run, a band's MAE (or RMSE) is compared with its
+axis reference using a paired patient-clustered bootstrap
+(`paired_cluster_ratio_bootstrap`); `delta > 0` means the band is worse. A band
+is `flagged` when its interval lies above zero. It is not assessed, with a
+`reason`, when the reference is absent or either side has fewer than
+`min_patients` patients or `min_steps` steps, or the interval is undefined, so
+sparse bands are reported as unassessed rather than as successes.
+`systematic_failures` counts a model as flagged only when every assessed run of
+that model flags the band, and marks the band `systematic` when at least two
+models were assessed and the flagged share reaches `min_fraction`.
+`same_episodes` says whether those runs used the same episodes; when it is
+false, case mix can explain disagreement. Intervals and flags are not adjusted
+for the number of comparisons.
+
+**Patients.** `patient_summary` reports each patient's error per run.
+`status` is `insufficient` below `min_episodes`, otherwise set only by explicit
+`failure_threshold` / `success_threshold` values (`unclassified` without them).
+A within-run percentile rank is reported separately (`rank_flagged`) and never
+sets the status on its own, because a high rank can still mean small errors.
+`patient_consistency` separates patients every model fails on from
+model-specific failures. These tables contain study patient identifiers and
+should be handled as sensitive.
+
+**Cohorts and metadata.** Per-dataset and cohort tables use each run's
+`episodes.parquet` metric, so runs without saved forecasts still contribute to
+them. When several runs share a model and dataset, those tables pool them
+(with a warning), while regime and patient tables keep runs apart by `run_id`.
+`metadata_coverage` reports, per dataset and field, coverage and distinct
+values; `confounded_with_dataset` marks fields that vary across datasets but
+are constant within each one (for example, one CGM device per dataset), whose
+effect cannot be separated from the dataset's.
+
+**Analysis settings.** Bands, references, `min_patients`, `min_steps`,
+`min_fraction` and the patient criteria are parameters with placeholder
+defaults, not validated criteria. Fix them before examining held-out errors,
+apply them unchanged across models and datasets, and keep `report.settings`
+with the results.
+
 ## Inputs at a glance
 
 - **Per-observation functions** (`cluster_bootstrap`, `paired_cluster_bootstrap`,
   `stratified_metrics`, `subgroup_comparison`) take arrays or a tidy DataFrame of
   per-observation metric values plus cluster/group ids.
+- **Ratio functions** (`cluster_ratio_bootstrap`, `paired_cluster_ratio_bootstrap`)
+  take per-observation numerators and denominators (for example, summed absolute
+  error and step counts) plus cluster ids, and resample clusters.
 - **Rank analysis** (`critical_difference`) takes a datasets-by-methods score
   table — a 2-D array, a DataFrame (columns = methods), or a mapping
   `method -> per-dataset scores` — which `score_matrix_from_runs` can build from

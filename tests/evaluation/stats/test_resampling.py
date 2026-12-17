@@ -11,6 +11,7 @@ import pytest
 from src.evaluation.stats import (
     BootstrapResult,
     cluster_bootstrap,
+    cluster_ratio_bootstrap,
     design_effect,
     intraclass_correlation,
 )
@@ -152,3 +153,66 @@ def test_cluster_bootstrap_rejects_decimal_nan_object_ids() -> None:
     ids = np.array(["p1", Decimal("nan"), "p1"], dtype=object)
     with pytest.raises(ValueError, match="NaN"):
         cluster_bootstrap([1.0, 2.0, 3.0], ids, n_boot=10)
+
+
+def test_cluster_ratio_bootstrap_matches_pooled_ratio_and_brute_force() -> None:
+    num = np.array([1.0, 2.0, 4.0, 0.5, 3.0])
+    den = np.array([1.0, 2.0, 2.0, 1.0, 3.0])
+    ids = np.array(["a", "a", "b", "c", "c"])
+    res = cluster_ratio_bootstrap(num, den, ids, n_boot=500, random_state=3)
+    assert res.estimate == pytest.approx(num.sum() / den.sum())
+    assert res.ci_low <= res.estimate <= res.ci_high
+
+    # Each replicate equals the ratio of the pooled sums of the drawn clusters.
+    rng = np.random.default_rng(3)
+    groups = [np.array([0, 1]), np.array([2]), np.array([3, 4])]
+    for replicate in res.distribution[:20]:
+        idx = np.concatenate([groups[c] for c in rng.integers(0, 3, size=3)])
+        assert replicate == pytest.approx(num[idx].sum() / den[idx].sum())
+
+
+def test_cluster_ratio_bootstrap_sqrt_transform_and_reproducibility() -> None:
+    sq = np.array([4.0, 9.0, 1.0, 16.0])
+    n = np.array([1.0, 1.0, 1.0, 1.0])
+    ids = [0, 1, 2, 3]
+    first = cluster_ratio_bootstrap(sq, n, ids, transform=np.sqrt, random_state=7)
+    second = cluster_ratio_bootstrap(sq, n, ids, transform=np.sqrt, random_state=7)
+    assert first.estimate == pytest.approx(np.sqrt(sq.mean()))
+    np.testing.assert_array_equal(first.distribution, second.distribution)
+    assert first.ci_low <= first.estimate <= first.ci_high
+
+
+def test_cluster_ratio_bootstrap_zero_denominator_replicates_are_nan() -> None:
+    # Two of four clusters contribute nothing, so some replicates draw only
+    # empty clusters; the CI uses the finite replicates.
+    res = cluster_ratio_bootstrap(
+        [3.0, 1.0, 0.0, 0.0],
+        [3.0, 2.0, 0.0, 0.0],
+        list("abcd"),
+        n_boot=400,
+        random_state=0,
+    )
+    invalid = np.isnan(res.distribution)
+    assert invalid.any() and (~invalid).any()
+    assert 0.5 <= res.ci_low <= res.estimate <= res.ci_high <= 1.0
+
+    # One contributing cluster: the estimate exists but the CI is undefined.
+    sparse = cluster_ratio_bootstrap(
+        [1.0] + [0.0] * 9, [1.0] + [0.0] * 9, range(10), n_boot=400, random_state=0
+    )
+    assert sparse.estimate == 1.0
+    assert np.isnan(sparse.ci_low) and np.isnan(sparse.ci_high)
+
+
+@pytest.mark.parametrize(
+    "num, den, ids, match",
+    [
+        ([1.0, 2.0], [1.0, 1.0], ["a", "a"], ">= 2 distinct clusters"),
+        ([1.0, 2.0], [0.0, 0.0], ["a", "b"], "must not sum to zero"),
+        ([1.0, 2.0], [1.0], ["a", "b"], "same length"),
+        ([1.0, np.nan], [1.0, 1.0], ["a", "b"], "finite"),
+    ],
+)
+def test_cluster_ratio_bootstrap_rejects_invalid_inputs(num, den, ids, match) -> None:
+    with pytest.raises(ValueError, match=match):
+        cluster_ratio_bootstrap(num, den, ids, n_boot=10)

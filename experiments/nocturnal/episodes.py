@@ -31,6 +31,40 @@ from src.evaluation.episode_builders import SAMPLING_INTERVAL_MINUTES
 
 log = logging.getLogger(__name__)
 
+#: Window for the least-squares glucose trend at forecast start.
+CONTEXT_ROC_WINDOW_MINUTES = 30
+
+
+def context_state(
+    context_bg: Optional[np.ndarray],
+    interval_mins: int,
+    window_mins: int = CONTEXT_ROC_WINDOW_MINUTES,
+) -> tuple[float, float]:
+    """Glucose level and trend at forecast start, in the stored glucose unit.
+
+    Returns ``(last_bg, roc)``: the last context reading and the least-squares
+    slope (unit per minute) over the final ``window_mins`` of context. ``roc``
+    is ``NaN`` unless that window lies on the sampling grid and all of its
+    readings are present and finite; ``last_bg`` is ``NaN`` when the last
+    reading is missing.
+    """
+    if context_bg is None or len(context_bg) == 0:
+        return float("nan"), float("nan")
+    values = np.asarray(context_bg, dtype=np.float64)
+    last_bg = float(values[-1]) if np.isfinite(values[-1]) else float("nan")
+    if interval_mins <= 0 or window_mins % interval_mins:
+        return last_bg, float("nan")
+    steps = window_mins // interval_mins
+    if steps < 1 or values.size < steps + 1:
+        return last_bg, float("nan")
+    tail = values[-(steps + 1) :]
+    if not np.isfinite(tail).all():
+        return last_bg, float("nan")
+    minutes = np.arange(steps + 1, dtype=np.float64) * interval_mins
+    centred = minutes - minutes.mean()
+    roc = float(np.dot(centred, tail - tail.mean()) / np.dot(centred, centred))
+    return last_bg, roc
+
 
 @dataclass(frozen=True)
 class MealRelativeAnchor:

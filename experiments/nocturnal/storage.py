@@ -9,7 +9,10 @@ Splits the monolithic nocturnal_results.json into three purpose-built tiers:
       Used by the summarizer for leaderboard CSV and quick comparisons.
 
   Tier 2 — ``episodes.parquet``: One row per episode with scalar metrics only
-      (no arrays), including ``episode_id`` matching ``forecasts.npz``.
+      (no arrays), including ``episode_id`` matching ``forecasts.npz`` and the
+      glucose state at forecast start (``context_last_bg`` in the stored glucose
+      unit, ``context_roc`` as its 30-minute least-squares slope per minute;
+      ``NaN`` when unavailable, absent in older runs).
       Supports per-patient breakdowns, box plots, distributional analysis.
       ~1 MB per 5000 episodes.
 

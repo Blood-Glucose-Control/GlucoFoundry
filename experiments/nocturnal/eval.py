@@ -29,6 +29,7 @@ from experiments.nocturnal.episodes import (
     Anchor,
     SleepEvidenceConfig,
     build_overnight_episodes,
+    context_state,
 )
 from src.data.preprocessing.data_splitting import split_multipatient_dataframe
 from src.data.utils import get_patient_column
@@ -75,7 +76,9 @@ def evaluate_nocturnal_forecasting(
     quantile distribution.
 
     Also computes per-episode discontinuity (absolute jump between last context
-    BG and first predicted BG).
+    BG and first predicted BG) and the glucose state at forecast start
+    (``context_last_bg`` and the 30-minute least-squares ``context_roc``, see
+    :func:`~experiments.nocturnal.episodes.context_state`).
 
     Args:
         model: Model implementing predict_batch(panel_df, episode_col).
@@ -315,12 +318,16 @@ def evaluate_nocturnal_forecasting(
             disc = abs(float(context_bg[-1]) - float(pred[0]))
         discontinuities.append(disc)
 
+        context_last_bg, context_roc = context_state(context_bg, interval_mins)
+
         ep_result = {
             "episode_id": ep_id,
             "patient_id": meta["patient_id"],
             "anchor": meta["anchor"].isoformat(),
             "rmse": ep_rmse,
             "discontinuity": disc,
+            "context_last_bg": context_last_bg,
+            "context_roc": context_roc,
             **ep_dilate,
             "pred": pred.tolist(),
             "target_bg": target.tolist(),

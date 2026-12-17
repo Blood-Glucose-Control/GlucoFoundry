@@ -188,6 +188,152 @@ def cluster_bootstrap(
     )
 
 
+#: Upper bound on the ``(replicates x clusters)`` count matrix built per chunk.
+_RATIO_CHUNK_CELLS = 4_000_000
+
+
+def _cluster_sums(
+    columns: Sequence[np.ndarray], cluster_ids: Sequence[Any] | np.ndarray
+) -> list[np.ndarray]:
+    """Sum each aligned column within clusters (first-appearance order)."""
+    groups = _validate_pair(columns[0], cluster_ids)
+    inverse = np.empty(columns[0].size, dtype=np.intp)
+    for position, rows in enumerate(groups):
+        inverse[rows] = position
+    return [np.bincount(inverse, weights=col, minlength=len(groups)) for col in columns]
+
+
+def _resampled_cluster_sums(
+    sums: Sequence[np.ndarray],
+    *,
+    n_boot: int,
+    rng: np.random.Generator,
+) -> list[np.ndarray]:
+    """Per-replicate totals after resampling clusters with replacement.
+
+    Returns one ``(n_boot,)`` array per input, all from the **same** draws.
+    """
+    k = sums[0].size
+    totals = [np.empty(n_boot, dtype=np.float64) for _ in sums]
+    chunk = max(1, _RATIO_CHUNK_CELLS // k)
+    for start in range(0, n_boot, chunk):
+        rows = min(chunk, n_boot - start)
+        draws = rng.integers(0, k, size=(rows, k))
+        offsets = np.arange(rows, dtype=np.intp)[:, None] * k
+        counts = np.bincount((draws + offsets).ravel(), minlength=rows * k)
+        counts = counts.reshape(rows, k).astype(np.float64)
+        for total, values in zip(totals, sums):
+            total[start : start + rows] = counts @ values
+    return totals
+
+
+def _ratio(
+    numerator: np.ndarray,
+    denominator: np.ndarray,
+    transform: Callable[[np.ndarray], np.ndarray] | None,
+) -> np.ndarray:
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ratio = np.where(denominator != 0, numerator / denominator, np.nan)
+        if transform is not None:
+            ratio = np.asarray(transform(ratio), dtype=np.float64)
+    return ratio
+
+
+def _finite_percentile_ci(
+    distribution: np.ndarray,
+    confidence_level: float,
+    denominators: Sequence[np.ndarray],
+) -> tuple[float, float]:
+    """Percentile CI over finite replicates.
+
+    ``NaN`` when any per-cluster denominator has fewer than two contributing
+    clusters: every finite replicate then repeats one cluster's ratio.
+    """
+    finite = distribution[np.isfinite(distribution)]
+    if not finite.size or any(np.count_nonzero(den) < 2 for den in denominators):
+        return float("nan"), float("nan")
+    return _percentile_ci(finite, confidence_level)
+
+
+def _check_ratio_inputs(
+    arrays: dict[str, Sequence[float] | np.ndarray],
+    n_boot: int,
+    confidence_level: float,
+) -> list[np.ndarray]:
+    columns = [_as_1d_float(values, name=name) for name, values in arrays.items()]
+    sizes = {col.size for col in columns}
+    if len(sizes) != 1:
+        raise ValueError(
+            f"{', '.join(arrays)} must have the same length, got {sorted(sizes)}"
+        )
+    if n_boot < 1:
+        raise ValueError(f"n_boot must be >= 1, got {n_boot}")
+    _check_confidence_level(confidence_level)
+    return columns
+
+
+def cluster_ratio_bootstrap(
+    numerator: Sequence[float] | np.ndarray,
+    denominator: Sequence[float] | np.ndarray,
+    cluster_ids: Sequence[Any] | np.ndarray,
+    *,
+    transform: Callable[[np.ndarray], np.ndarray] | None = None,
+    n_boot: int = 10000,
+    confidence_level: float = 0.95,
+    random_state: int | np.random.Generator | None = None,
+) -> BootstrapResult:
+    """Bootstrap a ratio of sums, ``sum(numerator) / sum(denominator)``.
+
+    Use this for pooled estimands such as a step-weighted mean error: pass
+    per-row error sums as ``numerator`` and step counts as ``denominator``.
+    Rows are summed within clusters and whole clusters are resampled with
+    replacement, as in :func:`cluster_bootstrap`, but vectorised so it scales
+    to many rows.
+
+    Args:
+        numerator: Per-row numerator contributions.
+        denominator: Per-row denominator contributions, aligned with
+            ``numerator``.
+        cluster_ids: Cluster label per row (e.g. patient id).
+        transform: Optional elementwise function applied to the ratio before
+            taking percentiles, e.g. ``np.sqrt`` for an RMSE from summed squared
+            errors. It must be monotone for the CI endpoints to stay ordered.
+        n_boot: Number of bootstrap replicates.
+        confidence_level: Two-sided confidence level in ``(0, 1)``.
+        random_state: Seed or NumPy ``Generator`` for reproducibility.
+
+    Returns:
+        A :class:`BootstrapResult`. Replicates whose resampled denominator sums to
+        zero are ``NaN`` in ``distribution``. The CI is taken over finite
+        replicates, and is ``NaN`` when fewer than two clusters have a non-zero
+        denominator.
+
+    Raises:
+        ValueError: On mismatched lengths, non-finite values, fewer than two
+            clusters, or a denominator that sums to zero.
+    """
+    num, den = _check_ratio_inputs(
+        {"numerator": numerator, "denominator": denominator}, n_boot, confidence_level
+    )
+    num_c, den_c = _cluster_sums([num, den], cluster_ids)
+    if num_c.size < 2:
+        raise ValueError("cluster_ratio_bootstrap needs >= 2 distinct clusters")
+    if float(den_c.sum()) == 0.0:
+        raise ValueError("denominator must not sum to zero")
+    rng = np.random.default_rng(random_state)
+    rep_num, rep_den = _resampled_cluster_sums([num_c, den_c], n_boot=n_boot, rng=rng)
+    replicates = _ratio(rep_num, rep_den, transform)
+    estimate = _ratio(np.array([num_c.sum()]), np.array([den_c.sum()]), transform)
+    ci_low, ci_high = _finite_percentile_ci(replicates, confidence_level, [den_c])
+    return BootstrapResult(
+        estimate=float(estimate[0]),
+        ci_low=ci_low,
+        ci_high=ci_high,
+        confidence_level=confidence_level,
+        distribution=replicates,
+    )
+
+
 def intraclass_correlation(
     values: Sequence[float] | np.ndarray,
     cluster_ids: Sequence[Any] | np.ndarray,
