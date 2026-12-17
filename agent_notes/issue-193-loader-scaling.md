@@ -58,17 +58,38 @@ third of patients. Times are in seconds, single run.
 | Tables, later load (Parquet read) | 0.06 | 0.10 |
 | `dataset_info` | 2.6 | 25.4 |
 | `dataset_info` before the date-span fix | 23.6 | 1397.9 |
-| Hybrid holdout split + validate | 19.9 | 224.9 |
+| Hybrid holdout split + validate (before #197) | 19.9 | 224.9 |
 
 The pre-fix `dataset_info` numbers come from the earlier run, which used
 static-only synthetic data.
+
+### #197 final reviewed split
+
+The final reviewed implementation was compared with the original implementation
+on the same Python 3.12.3 / pandas 2.3.3 environment. Both runs use
+`_make_processed(n)` and `_hybrid_split(data)` from the benchmark script, timing
+only the split plus validation (not synthetic frame creation or cache I/O).
+The original class is loaded from the pre-change git revision. Times are single
+runs; shared-machine load and different runtimes make the historical timings
+above unsuitable as a controlled comparison.
+
+| Split + validation | 10k | 100k |
+| --- | ---: | ---: |
+| Original | 16.0 s | 176.5 s |
+| Reviewed #197 | 3.6 s | 41.1 s |
+| Speedup | 4.4x | 4.3x |
+
+Process peak RSS through the 100k run, including input creation and earlier
+smaller runs, was about 10.4 GiB originally versus 8.3 GiB after the change.
+A 5k-patient profile of the reviewed code puts the remaining cost mainly in
+concatenation, schema checks, and missing-patient-ID checks.
 
 ## Remaining bottlenecks (follow-up issues)
 
 - Processed cache is one CSV per patient: about 190 s to load and 115 s to save
   at 100k patients. This is issue item 4 (columnar layout). Tracked in #196.
-- Hybrid holdout split: about 2.2 ms per patient. A 5k-patient profile is
-  dominated by per-patient `reset_index`/`insert`/`copy` in
-  `_apply_temporal_split` and `_apply_patient_split`, plus a large concat. A
-  stacked, grouped split should remove the per-patient overhead. Tracked in
-  #197.
+- Hybrid holdout split + validation after #197: 41.1 s at 100k patients
+  (about 0.41 ms per patient in the controlled comparison above). The
+  fast path stacks homogeneous frames; irregular schemas and duplicate time
+  keys retain the per-patient fallback. Further profiling can identify the
+  remaining scaling cost.

@@ -73,6 +73,21 @@ class HoldoutManager:
         else:
             patient_data = data
 
+        self._fill_missing_patient_ids(patient_data, patient_col)
+
+        # Apply holdout strategy
+        if self.config.holdout_type == HoldoutType.TEMPORAL:
+            return self._apply_temporal_split(patient_data, time_col)
+        elif self.config.holdout_type == HoldoutType.PATIENT_BASED:
+            return self._apply_patient_split(patient_data)
+        elif self.config.holdout_type == HoldoutType.HYBRID:
+            return self._apply_hybrid_split(patient_data, time_col)
+        else:
+            raise ValueError(f"Unknown holdout type: {self.config.holdout_type}")
+
+    def _fill_missing_patient_ids(
+        self, patient_data: Dict[str, pd.DataFrame], patient_col: str
+    ) -> None:
         # Fill NaN patient IDs using the dict key (patient ID).
         # Raw data from resampling/time-alignment can contain gap-fill rows
         # where patient_id and other original columns are NaN. Since each dict entry
@@ -91,16 +106,6 @@ class HoldoutManager:
                     f"using patient dict keys (gap-fill rows from resampling)"
                 )
                 self._split_metadata["nan_patient_id_filled"] = int(n_filled_total)
-
-        # Apply holdout strategy
-        if self.config.holdout_type == HoldoutType.TEMPORAL:
-            return self._apply_temporal_split(patient_data, time_col)
-        elif self.config.holdout_type == HoldoutType.PATIENT_BASED:
-            return self._apply_patient_split(patient_data)
-        elif self.config.holdout_type == HoldoutType.HYBRID:
-            return self._apply_hybrid_split(patient_data, time_col)
-        else:
-            raise ValueError(f"Unknown holdout type: {self.config.holdout_type}")
 
     def _split_by_patient(
         self, data: pd.DataFrame, patient_col: str
@@ -126,35 +131,13 @@ class HoldoutManager:
         config = self.config.temporal_config
         if config is None:
             raise ValueError("temporal_config is required for temporal split")
-        train_dfs = []
-        holdout_dfs = []
+        split_bounds: Dict[str, Tuple[int, int]] = {}
 
         for patient_id, df in patient_data.items():
-            # Ensure data is sorted by time
-            # Handle both cases: time_col as index or as column
-            if time_col in df.columns:
-                df_sorted = df.sort_values(time_col)
-            elif isinstance(df.index, pd.DatetimeIndex) or df.index.name == time_col:
-                df_sorted = df.sort_index()
-            else:
-                # Try to find datetime column or index
-                if "datetime" in df.columns:
-                    df_sorted = df.sort_values("datetime")
-                elif isinstance(df.index, pd.DatetimeIndex):
-                    df_sorted = df.sort_index()
-                else:
-                    logger.warning(
-                        f"  Patient {patient_id}: Cannot find time column '{time_col}'. Using unsorted data."
-                    )
-                    df_sorted = df.copy()
-
-            n_samples = len(df_sorted)
-
-            # Calculate split point
+            n_samples = len(df)
             n_holdout = int(n_samples * config.holdout_percentage)
             n_train = n_samples - n_holdout
 
-            # Validate minimum samples
             if n_train < config.min_train_samples:
                 logger.warning(
                     f"  Patient {patient_id} has only {n_train} training samples "
@@ -194,38 +177,59 @@ class HoldoutManager:
                     self._split_metadata["adjusted_patients"].pop(patient_id, None)
                     continue
 
-            # Split data
-            train_df = df_sorted.iloc[:n_train].copy()
-            holdout_df = df_sorted.iloc[n_train:].copy()
-
-            train_dfs.append(train_df)
-            holdout_dfs.append(holdout_df)
-
+            split_bounds[patient_id] = (n_train, n_holdout)
             logger.debug(
                 f"Patient {patient_id}: {n_train} train samples, {n_holdout} holdout samples"
             )
 
-        # Reset index to convert datetime from index to column before concatenation
-        # This preserves datetime as a feature while avoiding index conflicts across patients
-        train_dfs_reset = [df.reset_index() for df in train_dfs]
-        holdout_dfs_reset = [df.reset_index() for df in holdout_dfs]
+        vectorized_split = self._try_vectorized_temporal_split(
+            patient_data, split_bounds, time_col
+        )
+        if vectorized_split is None:
+            train_dfs = []
+            holdout_dfs = []
+            for patient_id, df in patient_data.items():
+                if patient_id not in split_bounds:
+                    continue
+                if time_col in df.columns:
+                    df_sorted = df.sort_values(time_col)
+                elif (
+                    isinstance(df.index, pd.DatetimeIndex) or df.index.name == time_col
+                ):
+                    df_sorted = df.sort_index()
+                else:
+                    if "datetime" in df.columns:
+                        df_sorted = df.sort_values("datetime")
+                    elif isinstance(df.index, pd.DatetimeIndex):
+                        df_sorted = df.sort_index()
+                    else:
+                        logger.warning(
+                            f"  Patient {patient_id}: Cannot find time column "
+                            f"'{time_col}'. Using unsorted data."
+                        )
+                        df_sorted = df.copy()
 
-        # Combine all patients
-        train_data = (
-            pd.concat(train_dfs_reset, ignore_index=True)
-            if train_dfs_reset
-            else pd.DataFrame()
-        )
-        holdout_data = (
-            pd.concat(holdout_dfs_reset, ignore_index=True)
-            if holdout_dfs_reset
-            else pd.DataFrame()
-        )
+                n_train, _ = split_bounds[patient_id]
+                train_dfs.append(df_sorted.iloc[:n_train].copy())
+                holdout_dfs.append(df_sorted.iloc[n_train:].copy())
+
+            train_data = (
+                pd.concat([df.reset_index() for df in train_dfs], ignore_index=True)
+                if train_dfs
+                else pd.DataFrame()
+            )
+            holdout_data = (
+                pd.concat([df.reset_index() for df in holdout_dfs], ignore_index=True)
+                if holdout_dfs
+                else pd.DataFrame()
+            )
+        else:
+            train_data, holdout_data = vectorized_split
 
         logger.info("  Temporal split:")
         logger.info(f"  - {len(train_data):,} train samples")
         logger.info(
-            f"  - {len(holdout_data):,} holdout samples from {len(train_dfs)} patients"
+            f"  - {len(holdout_data):,} holdout samples from {len(split_bounds)} patients"
         )
 
         n_skipped = len(self._split_metadata["skipped_patients"])
@@ -244,6 +248,120 @@ class HoldoutManager:
         logger.info("")
         return train_data, holdout_data
 
+    def _try_vectorized_temporal_split(
+        self,
+        patient_data: Dict[str, pd.DataFrame],
+        split_bounds: Dict[str, Tuple[int, int]],
+        time_col: str,
+    ) -> Optional[Tuple[pd.DataFrame, pd.DataFrame]]:
+        """Split homogeneous patient frames in one concat and grouped pass."""
+        if not split_bounds:
+            return pd.DataFrame(), pd.DataFrame()
+
+        patient_ids = list(split_bounds)
+        frames = [patient_data[patient_id] for patient_id in patient_ids]
+        if not self._can_stack_patient_frames(frames):
+            return None
+
+        first = frames[0]
+        index_name = first.index.name if first.index.name is not None else "index"
+        if index_name in first.columns:
+            return None
+
+        if time_col in first.columns:
+            sort_column = time_col
+        elif isinstance(first.index, pd.DatetimeIndex) or first.index.name == time_col:
+            sort_column = index_name
+        elif "datetime" in first.columns:
+            sort_column = "datetime"
+        else:
+            return None
+
+        sort_dtype = (
+            first[sort_column].dtype
+            if sort_column in first.columns
+            else first.index.dtype
+        )
+        if pd.api.types.is_object_dtype(sort_dtype):
+            return None
+
+        has_duplicate_sort_keys = any(
+            frame[sort_column].duplicated().any()
+            if sort_column in frame.columns
+            else frame.index.has_duplicates
+            for frame in frames
+        )
+        if has_duplicate_sort_keys:
+            return None
+
+        patient_order_column = "_holdout_patient_order"
+        if patient_order_column in first.columns or patient_order_column == index_name:
+            return None
+
+        stacked = pd.concat(frames).reset_index()
+        stacked[patient_order_column] = np.repeat(
+            np.arange(len(frames)), [len(frame) for frame in frames]
+        )
+        stacked = stacked.sort_values(
+            [patient_order_column, sort_column], kind="mergesort"
+        )
+
+        positions = stacked.groupby(patient_order_column, sort=False).cumcount()
+        limits = np.asarray(
+            [split_bounds[patient_id][0] for patient_id in patient_ids],
+            dtype=np.int64,
+        )
+        patient_positions = stacked[patient_order_column].to_numpy(dtype=np.intp)
+        train_mask = positions.to_numpy() < limits[patient_positions]
+        train_data = (
+            stacked.loc[train_mask]
+            .drop(columns=patient_order_column)
+            .reset_index(drop=True)
+        )
+        holdout_data = (
+            stacked.loc[~train_mask]
+            .drop(columns=patient_order_column)
+            .reset_index(drop=True)
+        )
+        return train_data, holdout_data
+
+    @staticmethod
+    def _can_stack_patient_frames(frames: List[pd.DataFrame]) -> bool:
+        """Check that frames can be stacked without changing their schema."""
+        if (
+            not frames
+            or frames[0].index.nlevels != 1
+            or frames[0].columns.nlevels != 1
+            or not frames[0].columns.is_unique
+        ):
+            return False
+
+        first = frames[0]
+        return all(
+            frame.columns.equals(first.columns)
+            and frame.dtypes.equals(first.dtypes)
+            and type(frame.index) is type(first.index)
+            and frame.index.nlevels == 1
+            and frame.index.dtype == first.index.dtype
+            and frame.index.name == first.index.name
+            for frame in frames[1:]
+        )
+
+    @classmethod
+    def _concat_patient_frames(
+        cls, patient_data: Dict[str, pd.DataFrame], patient_ids: List[str]
+    ) -> pd.DataFrame:
+        """Concatenate selected patients, resetting a shared index only once."""
+        frames = [patient_data[patient_id] for patient_id in patient_ids]
+        if not frames:
+            return pd.DataFrame()
+        if not cls._can_stack_patient_frames(frames):
+            return pd.concat(
+                [frame.reset_index() for frame in frames], ignore_index=True
+            )
+
+        return pd.concat(frames).reset_index()
+
     def _apply_patient_split(
         self,
         patient_data: Dict[str, pd.DataFrame],
@@ -254,15 +372,24 @@ class HoldoutManager:
         """
         logger.info("")
         logger.info(f"Applying patient-based split for: {self.config.dataset_name}")
+        train_patients, holdout_patients = self._select_patients(patient_data)
+
+        train_data = self._concat_patient_frames(patient_data, train_patients)
+        holdout_data = self._concat_patient_frames(patient_data, holdout_patients)
+        self._log_patient_split(patient_data, train_patients, holdout_patients)
+        return train_data, holdout_data
+
+    def _select_patients(
+        self, patient_data: Dict[str, pd.DataFrame]
+    ) -> Tuple[List[str], List[str]]:
+        """Select and validate train/holdout patients without materializing rows."""
         config = self.config.patient_config
         if config is None:
             raise ValueError("patient_config is required for patient split")
         all_patients = list(patient_data.keys())
 
-        # Determine holdout patients
         if config.has_predefined_patients():
-            # Use predefined patient list
-            holdout_patients = [p for p in config.holdout_patients if p in all_patients]
+            holdout_patients = [p for p in config.holdout_patients if p in patient_data]
             if len(holdout_patients) != len(config.holdout_patients):
                 missing = set(config.holdout_patients) - set(holdout_patients)
                 logger.warning(f"Some predefined holdout patients not found: {missing}")
@@ -277,15 +404,14 @@ class HoldoutManager:
                 config.min_holdout_patients,
                 int(len(all_patients) * config.holdout_percentage),
             )
-
-            # Use random seed for reproducibility
             rng = np.random.RandomState(config.random_seed)
             holdout_patients = rng.choice(
                 all_patients, size=min(n_holdout, len(all_patients)), replace=False
             ).tolist()
 
         # Validate minimum patients
-        train_patients = [p for p in all_patients if p not in holdout_patients]
+        holdout_patient_set = set(holdout_patients)
+        train_patients = [p for p in all_patients if p not in holdout_patient_set]
 
         if len(train_patients) < config.min_train_patients:
             raise ValueError(
@@ -299,24 +425,16 @@ class HoldoutManager:
                 f"(min: {config.min_holdout_patients})"
             )
 
-        # Store patient lists for reference
         self._train_patients = train_patients
         self._holdout_patients = holdout_patients
+        return train_patients, holdout_patients
 
-        # Combine data
-        # Reset index to convert datetime from index to column before concatenation
-        # This preserves datetime as a feature while avoiding index conflicts across patients
-        train_dfs = [patient_data[p].reset_index() for p in train_patients]
-        holdout_dfs = [patient_data[p].reset_index() for p in holdout_patients]
-
-        train_data = (
-            pd.concat(train_dfs, ignore_index=True) if train_dfs else pd.DataFrame()
-        )
-        holdout_data = (
-            pd.concat(holdout_dfs, ignore_index=True) if holdout_dfs else pd.DataFrame()
-        )
-
-        # Format patient lists for display (show first 5)
+    @staticmethod
+    def _log_patient_split(
+        patient_data: Dict[str, pd.DataFrame],
+        train_patients: List[str],
+        holdout_patients: List[str],
+    ) -> None:
         train_patients_display = train_patients[:5] + (
             ["..."] if len(train_patients) > 5 else []
         )
@@ -326,15 +444,15 @@ class HoldoutManager:
 
         logger.info("  Patient split: ")
         logger.info(
-            f"  - {len(train_patients)} train patients ({len(train_data):,} samples)"
+            f"  - {len(train_patients)} train patients "
+            f"({sum(len(patient_data[p]) for p in train_patients):,} samples)"
         )
         logger.info(
-            f"  - {len(holdout_patients)} holdout patients ({len(holdout_data):,} samples)"
+            f"  - {len(holdout_patients)} holdout patients "
+            f"({sum(len(patient_data[p]) for p in holdout_patients):,} samples)"
         )
         logger.info(f"  Train patients ids: {train_patients_display}")
         logger.info(f"  Holdout patients ids: {holdout_patients_display}")
-
-        return train_data, holdout_data
 
     def _apply_hybrid_split(
         self,
@@ -346,37 +464,26 @@ class HoldoutManager:
         First splits patients, then applies temporal split to training patients.
         Holdout patients are kept entirely separate.
         """
-        # First apply patient split
-        patient_config_backup = self.config.patient_config
-        temp_config = HoldoutConfig(
-            dataset_name=self.config.dataset_name,
-            holdout_type=HoldoutType.PATIENT_BASED,
-            patient_config=patient_config_backup,
+        # The former inner patient split filled the default ID column even
+        # when the caller supplied a different patient_col.
+        temp_manager = HoldoutManager(self.config)
+        temp_manager._fill_missing_patient_ids(patient_data, "patient_id")
+        self._train_patients, self._holdout_patients = self._select_patients(
+            patient_data
         )
-        temp_manager = HoldoutManager(temp_config)
-        train_data_full, holdout_patients_data = temp_manager.split_data(patient_data)
-
-        # Store holdout patients
-        self._holdout_patients = temp_manager._holdout_patients
-        self._train_patients = temp_manager._train_patients
-        if self._holdout_patients is None or self._train_patients is None:
-            raise ValueError("Hybrid split expected patient split metadata to be set")
+        self._log_patient_split(
+            patient_data, self._train_patients, self._holdout_patients
+        )
+        holdout_patients_data = self._concat_patient_frames(
+            patient_data, self._holdout_patients
+        )
 
         # Apply temporal split to training patients only
         train_patient_data = {p: patient_data[p] for p in self._train_patients}
-        temporal_config_backup = self.config.temporal_config
-        temp_config = HoldoutConfig(
-            dataset_name=self.config.dataset_name,
-            holdout_type=HoldoutType.TEMPORAL,
-            temporal_config=temporal_config_backup,
+        train_data, temporal_holdout_data = temp_manager._apply_temporal_split(
+            train_patient_data, time_col
         )
-        temporal_temp_manager = HoldoutManager(temp_config)
-        train_data, temporal_holdout_data = temporal_temp_manager.split_data(
-            train_patient_data, time_col=time_col
-        )
-
-        # Propagate metadata from temporal split's temp manager to the parent
-        temp_metadata = temporal_temp_manager.get_split_metadata()
+        temp_metadata = temp_manager.get_split_metadata()
         self._split_metadata["skipped_patients"].update(
             temp_metadata["skipped_patients"]
         )
