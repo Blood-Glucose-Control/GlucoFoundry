@@ -52,6 +52,7 @@ import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
+from pandas.api.types import pandas_dtype
 
 from ..utils.git_info import get_git_commit_hash
 from ..utils.os_helper import get_project_root
@@ -334,22 +335,25 @@ def _patient_table(
     return pa.Table.from_arrays(arrays, names=names), spec
 
 
-def _restorable_dtype(dtype_name: str, read_dtype: Any) -> np.dtype | None:
-    """The NumPy dtype to cast a read column back to, or None to keep it as read.
+def _restorable_dtype(dtype_name: str, read_dtype: Any) -> Any:
+    """The dtype to cast a read column back to, or None to keep it as read.
 
     A batch can widen a patient's column (ints to floats beside a patient with
-    gaps, an all-missing float column to text beside a patient with text).
+    gaps, an all-missing float column to text beside a patient with text), and
+    Arrow reads nullable pandas dtypes (``Int8``, ``boolean``, ``Float64``) back
+    as NumPy ones. Numeric, boolean and datetime dtypes, NumPy or nullable, are
+    restored; text and categories read as stored.
     """
     if str(read_dtype) == dtype_name:
         return None
     try:
-        dtype = np.dtype(dtype_name)
+        dtype = pandas_dtype(dtype_name)
     except TypeError:
-        return None  # extension dtypes (strings, categories, tz-aware) read as stored
+        return None
     return dtype if dtype.kind in _RESTORABLE_DTYPE_KINDS else None
 
 
-def _cast_or_keep(values: Any, dtype: np.dtype | None) -> Any:
+def _cast_or_keep(values: Any, dtype: Any) -> Any:
     if dtype is None:
         return values
     try:
@@ -377,13 +381,62 @@ def _with_datetime_index(frame: pd.DataFrame, origin: Path) -> pd.DataFrame:
     return frame
 
 
+class _DamagedBatchError(ValueError):
+    """A batch file's metadata does not describe its rows."""
+
+
+def _batch_metadata(path: Path, schema: pa.Schema, num_rows: int) -> dict[str, Any]:
+    """The batch's patient metadata, checked against the file before it is used.
+
+    Raises:
+        _DamagedBatchError: If the metadata is missing or malformed, or its
+            patients' row counts do not add up to the rows in the file.
+    """
+    try:
+        metadata = json.loads((schema.metadata or {})[_BATCH_METADATA_KEY])
+        specs, patients = metadata["schemas"], metadata["patients"]
+        for spec in specs:
+            columns, dtypes = spec["columns"], spec["dtypes"]
+            if not (
+                isinstance(columns, list)
+                and isinstance(dtypes, list)
+                and len(columns) == len(dtypes)
+                and isinstance(spec["index_dtype"], str)
+                and "index_name" in spec
+            ):
+                raise _DamagedBatchError(f"malformed schema entry {spec!r}")
+        total = 0
+        for entry in patients:
+            patient_id, rows, spec_id = entry
+            if not (
+                isinstance(patient_id, str)
+                and type(rows) is int
+                and rows >= 0
+                and type(spec_id) is int
+                and 0 <= spec_id < len(specs)
+            ):
+                raise _DamagedBatchError(f"malformed patient entry {entry!r}")
+            total += rows
+    except _DamagedBatchError as exc:
+        raise _DamagedBatchError(f"{path}: {exc}") from None
+    except (KeyError, TypeError, ValueError) as exc:
+        raise _DamagedBatchError(f"{path}: unreadable patient metadata ({exc!r})")
+    if total != num_rows:
+        raise _DamagedBatchError(
+            f"{path}: metadata lists {total} rows, the file holds {num_rows}"
+        )
+    if len({entry[0] for entry in patients}) != len(patients):
+        raise _DamagedBatchError(f"{path}: a patient is listed twice")
+    return metadata
+
+
 def _read_patient_batch(
     path: Path, keep_columns: List[str] | None
 ) -> dict[str, pd.DataFrame]:
     """Read one batch file and split it back into one frame per patient."""
     parquet_file = pq.ParquetFile(path)
     schema = parquet_file.schema_arrow
-    metadata = json.loads((schema.metadata or {})[_BATCH_METADATA_KEY])
+    metadata = _batch_metadata(path, schema, parquet_file.metadata.num_rows)
     wanted = None if keep_columns is None else {*keep_columns, "datetime"}
     read = [
         name
@@ -1083,7 +1136,7 @@ class CacheManager:
         try:
             for batch_file in files:
                 data.update(_read_patient_batch(batch_file, keep_columns))
-        except (OSError, KeyError, json.JSONDecodeError, pa.ArrowException) as exc:
+        except (OSError, _DamagedBatchError, pa.ArrowException) as exc:
             logger.warning(
                 f"Unreadable processed snapshot {snapshot.path} ({exc}); reprocessing"
             )

@@ -79,7 +79,8 @@ frame per patient, so:
 - each patient keeps its own columns, column order and dtypes; a column missing
   for one patient is not added to it;
 - an integer, boolean or all-missing column that a file stores in a wider type
-  because of another patient is cast back;
+  because of another patient is cast back, and so are nullable pandas dtypes
+  (`Int8`, `boolean`, `Float64`, ...), which Arrow reads back as NumPy ones;
 - text columns come back in the running pandas version's string dtype
   (`object` under pandas 2, `str` under pandas 3);
 - the index is a `DatetimeIndex` named `datetime`, normalised as the CSV cache
@@ -108,7 +109,9 @@ cache written before snapshots existed: the loader logs a warning naming the
 old files and reprocesses into a snapshot. The old files are not deleted, so
 remove them by hand once the snapshot exists. A snapshot whose manifest has
 another format version, or whose patient files are missing, unreadable or don't
-match its patient count, also counts as missing.
+match its patient count, also counts as missing. So does a batch file whose
+patient metadata is malformed or lists a different number of rows than the
+file holds.
 
 ## How raw data is resolved
 

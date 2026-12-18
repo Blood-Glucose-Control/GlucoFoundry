@@ -295,6 +295,59 @@ def test_damaged_snapshot_reads_as_missing(
     assert manager.load_processed_data(DATASET) is None
 
 
+def _rewrite_batch_metadata(path: Path, change) -> None:
+    import pyarrow.parquet as pq
+
+    batch = path / PATIENT_BATCHES_DIRNAME / "batch-00001.parquet"
+    table = pq.read_table(batch)
+    key = b"glucofoundry.patients"
+    metadata = dict(table.schema.metadata or {})
+    value = json.loads(metadata.pop(key))
+    value = change(value)
+    if value is not None:
+        metadata[key] = json.dumps(value).encode()
+    pq.write_table(table.replace_schema_metadata(metadata), batch)
+
+
+def _set_patient(field: int, value):
+    def change(meta):
+        meta["patients"][0][field] = value
+        return meta
+
+    return change
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda meta: None,  # metadata removed
+        lambda meta: {"patients": meta["patients"]},  # no schemas
+        _set_patient(1, 1),  # fewer rows than the file holds
+        _set_patient(1, "3"),  # row count not an integer
+        _set_patient(2, 7),  # schema index out of range
+        lambda meta: {**meta, "patients": [meta["patients"][0][:2]]},
+    ],
+    ids=[
+        "no-metadata",
+        "no-schemas",
+        "row-total",
+        "row-type",
+        "schema-index",
+        "short-entry",
+    ],
+)
+def test_batch_metadata_that_does_not_describe_the_file_reads_as_missing(
+    manager: CacheManager, change
+) -> None:
+    _save_in_batches_of_one(
+        manager, {"p1": _frame(5.0), "p2": _frame(6.0)}, PATIENT_PARQUET_LAYOUT
+    )
+    snapshot = manager.current_snapshot(DATASET)
+    assert snapshot is not None
+    _rewrite_batch_metadata(snapshot.path, change)
+    assert manager.load_processed_data(DATASET) is None
+
+
 def test_unusable_snapshots_read_as_missing(manager: CacheManager) -> None:
     manager.save_full_processed_data(DATASET, {"p1": _frame(5.0), "p2": _frame(6.0)})
     snapshot = manager.current_snapshot(DATASET)
@@ -394,6 +447,41 @@ def test_parquet_round_trip_is_exact(manager: CacheManager, batch_rows: int) -> 
     for patient_id, frame in data.items():
         expected = frame.rename_axis("datetime")  # the index is always named datetime
         pd.testing.assert_frame_equal(loaded[patient_id], expected, check_freq=False)
+
+
+@pytest.mark.parametrize(
+    "batch_rows", [1, 1_000_000], ids=["file-per-patient", "one-file"]
+)
+def test_parquet_restores_nullable_dtypes(
+    manager: CacheManager, batch_rows: int
+) -> None:
+    """Nullable pandas dtypes (e.g. Tamborlane's Int8 flags) come back as written."""
+    index = pd.date_range("2024-01-01", periods=3, freq="5min", name="datetime")
+    data = {
+        "p1": pd.DataFrame(
+            {
+                "flag": pd.array([1, None, 0], dtype="Int8"),
+                "ok": pd.array([True, None, False], dtype="boolean"),
+                "dose": pd.array([1.5, None, 2.0], dtype="Float64"),
+            },
+            index=index,
+        ),
+        "p2": pd.DataFrame(
+            {
+                "flag": pd.array([1, 1, 0], dtype="Int8"),
+                "ok": pd.array([True, True, False], dtype="boolean"),
+                "dose": [1.0, 2.0, np.nan],  # plain float beside p1's Float64
+            },
+            index=index,
+        ),
+    }
+    with manager.write_snapshot(DATASET) as writer:
+        writer.batch_rows = batch_rows
+        writer.write_patients(data)
+    loaded = manager.load_processed_data(DATASET)
+    assert loaded is not None
+    for patient_id, frame in data.items():
+        pd.testing.assert_frame_equal(loaded[patient_id], frame, check_freq=False)
 
 
 def test_parquet_returns_patients_in_the_csv_cache_order(manager: CacheManager) -> None:
