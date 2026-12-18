@@ -412,7 +412,8 @@ instead of reporting an uplift from an empty channel.
   `coverage`, both arms' values, the uplift, its CI and p-value.
 - `skipped.csv`: every run or pair left out, with a reason: `no_input_set` (a
   run from before covariate accounting), `covariate_mismatch` (the model
-  expected covariates the run did not pass), `duplicate_runs`,
+  expected covariates the run did not pass), `no_finite_steps` (no forecast
+  step has a finite prediction and actual), `duplicate_runs`,
   `no_glucose_arm`, `no_covariates`, `episode_mismatch`, `horizon_mismatch`,
   `no_coverage_record`, `low_coverage` or `too_few_patients`, plus unreadable
   artifacts.
@@ -424,7 +425,9 @@ instead of reporting an uplift from an empty channel.
 from a YAML spec (models, input sets, datasets, and one checkpoint per arm for
 trained models). It prints one `run_evaluation` command per arm with a fixed
 `--episode-context-length`, explicit `--covariate-cols` and
-`--strict-covariates`; `--execute` runs them. `--strict-covariates` stops a run
+`--strict-covariates`; `--execute` runs them from the repository root, so
+relative paths in the spec are relative to it. `--skip-existing` skips arms
+that already have a `results_summary.json`. `--strict-covariates` stops a run
 whose model would ignore a requested covariate. A covariate missing from a
 dataset does not stop the run; the coverage gate handles it.
 

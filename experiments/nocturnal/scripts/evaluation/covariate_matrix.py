@@ -33,7 +33,9 @@ Spec (YAML)::
         model_configs: {iob: path/to/hpo_tft_iob.yaml}   # optional, per arm
 
 Runs land in ``<output_root>/<model>/<regime>/<input_set>/<dataset>``; pass
-them all to ``python -m experiments.nocturnal.covariate_uplift``.
+them all to ``python -m experiments.nocturnal.covariate_uplift``. Commands run
+from the repository root, so relative paths in the spec (``output_root``,
+checkpoints, model configs) are relative to it wherever the script is started.
 
 Usage:
     python experiments/nocturnal/scripts/evaluation/covariate_matrix.py SPEC.yaml
@@ -157,6 +159,15 @@ def plan_matrix(spec: Dict[str, Any]) -> List[Arm]:
     return arms
 
 
+#: Directory the evaluation commands run in; relative spec paths resolve here.
+REPO_ROOT = Path(__file__).resolve().parents[4]
+
+
+def results_summary_path(arm: Arm, repo_root: Path = REPO_ROOT) -> Path:
+    """Where *arm*'s command writes ``results_summary.json``."""
+    return repo_root / arm.output_dir / "results_summary.json"
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("spec", type=Path)
@@ -172,7 +183,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     spec = yaml.safe_load(args.spec.read_text(encoding="utf-8")) or {}
     arms = plan_matrix(spec)
-    repo_root = Path(__file__).resolve().parents[4]
+    repo_root = REPO_ROOT
     env = {
         **os.environ,
         "PYTHONPATH": f"{repo_root}:{os.environ.get('PYTHONPATH', '')}",
@@ -183,7 +194,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if not args.execute:
             print(line)
             continue
-        if args.skip_existing and (arm.output_dir / "results_summary.json").is_file():
+        if args.skip_existing and results_summary_path(arm, repo_root).is_file():
             print(f"skip (exists): {arm.output_dir}")
             continue
         print(f"run: {line}", flush=True)

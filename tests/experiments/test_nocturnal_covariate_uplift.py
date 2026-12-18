@@ -15,6 +15,7 @@ from experiments.nocturnal.covariate_uplift import (
     covariate_uplift,
     write_report,
 )
+from experiments.nocturnal.scripts.evaluation import covariate_matrix
 from experiments.nocturnal.scripts.evaluation.covariate_matrix import plan_matrix
 
 PATIENTS = ("p1", "p2", "p3", "p4")
@@ -152,6 +153,26 @@ class TestUplift:
             ),
         ]
         assert _report(runs).skipped.iloc[0]["reason"] == "no_coverage_record"
+
+    def test_runs_without_finite_steps_are_skipped_before_ranking(self, tmp_path):
+        # Three glucose-only models on two datasets would be ranked; one run
+        # with no finite step must be skipped, not ranked with a NaN MAE.
+        runs = [
+            _write_run(tmp_path, f"{m}_{d}", model=m, dataset=d)
+            for m in ("a", "b", "c")
+            for d in ("d1", "d2")
+        ]
+        npz = np.load(runs[0] / "forecasts.npz")
+        np.savez(
+            runs[0] / "forecasts.npz",
+            predictions=np.full_like(npz["predictions"], np.nan),
+            actuals=npz["actuals"],
+            episode_ids=npz["episode_ids"],
+        )
+        report = _report(runs)
+        assert report.skipped.iloc[0]["reason"] == "no_finite_steps"
+        assert report.skipped.iloc[0]["model"] == "a"
+        assert not report.glucose_means["mae"].isna().any()
 
     def test_runs_without_input_set_are_skipped(self, tmp_path):
         runs = [_write_run(tmp_path, "old", input_set=None)]
@@ -349,6 +370,26 @@ class TestMatrix:
         assert "cfg.yaml" in tft_iob.command
         tft_g = next(a for a in arms if a.model == "tft" and a.input_set == "glucose")
         assert "--model-config" not in tft_g.command
+
+    def test_skip_existing_resolves_outputs_from_the_repo_root(
+        self, tmp_path, monkeypatch
+    ):
+        repo, elsewhere = tmp_path / "repo", tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        spec = tmp_path / "spec.yaml"
+        spec.write_text(json.dumps(SPEC))
+        for arm in plan_matrix(SPEC):
+            summary = covariate_matrix.results_summary_path(arm, repo)
+            summary.parent.mkdir(parents=True)
+            summary.write_text("{}")
+        monkeypatch.setattr(covariate_matrix, "REPO_ROOT", repo)
+        monkeypatch.chdir(elsewhere)
+
+        def _no_run(*_a, **_k):
+            raise AssertionError("an existing arm was rerun")
+
+        monkeypatch.setattr(covariate_matrix.subprocess, "run", _no_run)
+        assert covariate_matrix.main([str(spec), "--execute", "--skip-existing"]) == 0
 
     def test_context_above_episode_context_rejected(self):
         spec = {**SPEC, "episode_context_length": 256}

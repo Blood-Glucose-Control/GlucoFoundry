@@ -194,6 +194,16 @@ def load_arm_runs(
         covariates = _arm_covariates(summary)
 
         valid = np.isfinite(run.predictions) & np.isfinite(run.actuals)
+        if not valid.any():
+            _skip(
+                skipped,
+                "no_finite_steps",
+                run_id=run.run_id,
+                detail="no forecast step has both a finite prediction and actual",
+                input_set=input_set,
+                **keys,
+            )
+            continue
         errors = np.where(valid, run.predictions - run.actuals, 0.0)
         metadata = pd.DataFrame(
             episode_metadata(
