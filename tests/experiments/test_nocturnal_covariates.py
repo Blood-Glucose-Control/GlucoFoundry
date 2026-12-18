@@ -5,25 +5,42 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from experiments.nocturnal.covariates import (
     MODEL_PROPERTIES,
     bucket_from_covariates,
+    check_covariate_inputs,
+    input_set_from_covariates,
     model_supports_past_covariates,
+    run_model_label,
 )
 
 
-# Models whose implementation accepts past covariates (AutoGluon-backed deep /
-# gradient-boosted families + covariate-capable foundation models). These are
-# gated by ``run_evaluation.py`` before a run starts, so a wrong flag here
-# rejects valid ``--covariate-cols`` runs.
-@pytest.mark.parametrize("model", ["patchtst", "tsmixer", "tft", "chronos2"])
+# Models that consume past covariates. These are gated by ``run_evaluation.py``
+# before a run starts, so a wrong flag here either rejects valid
+# ``--covariate-cols`` runs or lets a model silently drop them.
+@pytest.mark.parametrize(
+    "model", ["tsmixer", "tft", "chronos2", "moirai2", "timesfm3", "ttm"]
+)
 def test_covariate_capable_models_supported(model: str) -> None:
     assert model_supports_past_covariates(model) is True
 
 
-@pytest.mark.parametrize("model", ["naive_baseline", "unknown_model_xyz"])
+@pytest.mark.parametrize(
+    "model",
+    [
+        "naive_baseline",
+        "unknown_model_xyz",
+        "patchtst",
+        "deepar",
+        "tide",
+        "gbm",
+        "cgm_jepa",
+    ],
+)
 def test_non_covariate_models_not_supported(model: str) -> None:
     # Unknown / bare keys without a registry match default to False.
     assert model_supports_past_covariates(model) is False
@@ -39,13 +56,101 @@ def test_supports_past_covariates_matches_base_name_variant() -> None:
 
 
 def test_patchtst_registry_flags_match_implementation() -> None:
-    # Regression guard: PatchTST is AutoGluon-backed with covariate + quantile
-    # support (see src/models/patchtst/{config,model}.py), so its registry flags
-    # must reflect that.
+    # PatchTST is AutoGluon-backed with quantile output, but AutoGluon only
+    # gives it known (future) covariates, so past-only IOB/COB are dropped.
     entry = MODEL_PROPERTIES["patchtst"]
-    assert entry["supports_past_covariates"] is True
+    assert entry["supports_past_covariates"] is False
     assert entry["probabilistic"] is True
     assert entry["univariate_only"] is False
+
+
+# Families that pass IOB/COB to AutoGluon as past covariates, with the
+# AutoGluon model that does the forecasting.
+_AUTOGLUON_MODELS = {
+    "deepar": ["DeepAR"],
+    "patchtst": ["PatchTST"],
+    "tft": ["TemporalFusionTransformer"],
+    "tide": ["TiDE"],
+    "gbm": ["RecursiveTabular", "DirectTabular"],
+    "chronos2": ["Chronos2"],
+}
+
+
+@pytest.mark.parametrize(("family", "ag_models"), sorted(_AUTOGLUON_MODELS.items()))
+def test_registry_matches_autogluon_past_covariate_support(
+    family: str, ag_models: list[str]
+) -> None:
+    # AutoGluon silently drops past covariates for models that don't support
+    # them, so the registry must agree with AutoGluon itself.
+    registry = pytest.importorskip("autogluon.timeseries.models.registry")
+    for name in ag_models:
+        ag_class = registry.ModelRegistry.get_model_class(name)
+        assert (
+            MODEL_PROPERTIES[family]["supports_past_covariates"]
+            is ag_class._supports_past_covariates
+        ), name
+
+
+@pytest.mark.parametrize(
+    ("cov_cols", "expected"),
+    [
+        (None, "glucose"),
+        ([], "glucose"),
+        (["hour_sin", "hour_cos"], "glucose"),
+        (["iob"], "iob"),
+        (["insulin_availability"], "iob"),
+        (["iob", "cob"], "iob_cob"),
+        (["IOB", "carbs", "hour_sin"], "iob_cob"),
+        (["cob"], "other"),
+        (["iob", "step_count"], "other"),
+    ],
+)
+def test_input_set_from_covariates(cov_cols, expected: str) -> None:
+    assert input_set_from_covariates(cov_cols) == expected
+
+
+def test_check_covariate_inputs_matches_when_consumed_and_present() -> None:
+    config = SimpleNamespace(covariate_cols=["iob", "cob"])
+    check = check_covariate_inputs("chronos2", config, ["iob", "cob"], ["iob", "cob"])
+    assert check.effective == ("iob", "cob")
+    assert check.input_set == "iob_cob"
+    assert check.problems == ()
+
+
+def test_check_covariate_inputs_reports_missing_and_unsupported() -> None:
+    config = SimpleNamespace(covariate_cols=["iob", "cob"])
+    missing = check_covariate_inputs("chronos2", config, ["iob", "cob"], ["iob"])
+    assert missing.effective == ("iob",)
+    assert missing.input_set == "iob"
+    assert any("not present" in p for p in missing.problems)
+
+    unsupported = check_covariate_inputs(
+        "patchtst", SimpleNamespace(covariate_cols=["iob"]), ["iob"], ["iob"]
+    )
+    assert unsupported.effective == ()
+    assert unsupported.input_set == "glucose"
+    assert any("does not consume" in p for p in unsupported.problems)
+
+
+def test_check_covariate_inputs_flags_checkpoint_mismatch() -> None:
+    # A checkpoint trained with IOB but evaluated glucose-only would have IOB
+    # filled in by the adapter, so the mismatch must be reported.
+    trained = SimpleNamespace(covariate_cols=["iob"])
+    check = check_covariate_inputs("tft", trained, [], ["iob"])
+    assert check.effective == ()
+    assert any("not requested" in p for p in check.problems)
+
+
+def test_check_covariate_inputs_uses_ttm_input_features() -> None:
+    # TTM reads ``input_features`` and filters it against the data, so unused
+    # entries are not a problem, but a requested covariate it ignores is.
+    config = SimpleNamespace(input_features=["iob", "cob", "step_count"])
+    glucose = check_covariate_inputs("ttm", config, [], ["iob", "cob"])
+    assert glucose.effective == () and glucose.problems == ()
+
+    ignored = check_covariate_inputs("ttm", config, ["iob", "ia"], ["iob", "ia"])
+    assert ignored.effective == ("iob",)
+    assert any("not consumed" in p for p in ignored.problems)
 
 
 @pytest.mark.parametrize(
@@ -60,3 +165,34 @@ def test_patchtst_registry_flags_match_implementation() -> None:
 )
 def test_bucket_from_covariates(mode: str, cov_cols, expected: str) -> None:
     assert bucket_from_covariates(mode, cov_cols) == expected
+
+
+@pytest.mark.parametrize(
+    ("summary", "expected"),
+    [
+        ({"model": "tft"}, "tft"),  # older run without input_set
+        ({"model": "tft", "input_set": "glucose"}, "tft"),
+        ({"model": "tft", "input_set": "iob_cob"}, "tft+iob_cob"),
+        ({"model": "chronos2", "input_set": "iob"}, "chronos2+iob"),
+        ({"dataset": "d"}, None),
+        ([], None),
+    ],
+)
+def test_run_model_label(summary, expected) -> None:
+    assert run_model_label(summary) == expected
+
+
+def test_resolve_requested_covariates_precedence() -> None:
+    from experiments.nocturnal.run_evaluation import resolve_requested_covariates
+
+    yaml_cfg = {"covariate_cols": ["iob"]}
+    # CLI wins, including an explicit empty list (glucose-only).
+    assert resolve_requested_covariates(
+        ["iob", "cob"], yaml_cfg, has_checkpoint=False
+    ) == ["iob", "cob"]
+    assert resolve_requested_covariates([], yaml_cfg, has_checkpoint=False) == []
+    # Otherwise the YAML.
+    assert resolve_requested_covariates(None, yaml_cfg, has_checkpoint=True) == ["iob"]
+    # Unspecified: zero-shot is glucose-only; checkpoints decide after loading.
+    assert resolve_requested_covariates(None, {}, has_checkpoint=False) == []
+    assert resolve_requested_covariates(None, {}, has_checkpoint=True) is None

@@ -53,6 +53,16 @@ HYPO_THRESHOLD_MMOL = 3.9
 logger = logging.getLogger(__name__)
 
 
+def _covariate_coverage(
+    covariate_cols: Optional[List[str]], present: List[str]
+) -> Dict[str, float]:
+    """Fraction of episodes whose model context has data for each covariate."""
+    if not covariate_cols or not present:
+        return {}
+    sets = [set(p.split(",")) if p else set() for p in present]
+    return {c: sum(c in s for s in sets) / len(sets) for c in covariate_cols}
+
+
 def evaluate_nocturnal_forecasting(
     model,
     holdout_data: pd.DataFrame,
@@ -179,6 +189,12 @@ def evaluate_nocturnal_forecasting(
             ctx["patient_id"] = patient_id
             ctx[episode_col] = ep_id
             context_dfs.append(ctx)
+            # Requested covariates with data in this episode's model context.
+            present = [
+                c
+                for c in (covariate_cols or [])
+                if c in ctx.columns and ctx[c].notna().any()
+            ]
             episode_metadata.append(
                 {
                     "episode_id": ep_id,
@@ -186,6 +202,7 @@ def evaluate_nocturnal_forecasting(
                     "anchor": ep["anchor"],
                     "target_bg": ep["target_bg"],
                     "quiet_night": ep.get("quiet_night"),
+                    "covariates_present": ",".join(present),
                 }
             )
 
@@ -328,6 +345,7 @@ def evaluate_nocturnal_forecasting(
             "discontinuity": disc,
             "context_last_bg": context_last_bg,
             "context_roc": context_roc,
+            "covariates_present": meta["covariates_present"],
             **ep_dilate,
             "pred": pred.tolist(),
             "target_bg": target.tolist(),
@@ -407,6 +425,9 @@ def evaluate_nocturnal_forecasting(
         "_predictions": np.stack(all_predictions),  # (n_eps, fh)
         "_actuals_array": np.stack(all_actuals_arrays),  # (n_eps, fh)
         "_episode_ids": all_episode_ids,
+        "covariate_coverage": _covariate_coverage(
+            covariate_cols, [ep["covariates_present"] for ep in all_episode_results]
+        ),
     }
 
     # Overall DILATE means (computed for all modes — only needs point forecasts)

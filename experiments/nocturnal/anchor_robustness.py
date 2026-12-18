@@ -23,6 +23,7 @@ from typing import Any, Sequence
 
 import numpy as np
 
+from experiments.nocturnal.covariates import run_model_label
 from src.evaluation.stats import spearman_rank_corr
 
 from .significance import clustered_metric_cis
@@ -89,7 +90,7 @@ def load_anchor_metrics(run_dirs: Sequence[str | Path], *, metric: str = "rmse")
             )
             continue
         model, dataset, anchor = (
-            summary.get("model"),
+            run_model_label(summary),
             summary.get("dataset"),
             summary.get("anchor"),
         )

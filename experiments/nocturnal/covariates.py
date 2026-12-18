@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Iterable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -130,13 +131,14 @@ MODEL_PROPERTIES: dict[str, dict[str, Any]] = {
         "class": "deep_learning",
         "zero_shot_capable": False,
         "fine_tunable": True,
-        "supports_past_covariates": True,
+        "supports_past_covariates": False,
         "univariate_only": False,
         "probabilistic": True,
         "architecture_summary": (
-            "Patch-tokenised transformer encoder, channel-independent. "
-            "AutoGluon-backed; accepts past covariates and emits quantile "
-            "(probabilistic) forecasts."
+            "Patch-tokenised transformer encoder, channel-independent; quantile "
+            "(probabilistic) forecasts. AutoGluon only exposes known "
+            "(future-available) covariates for PatchTST, so past-only IOB/COB "
+            "are dropped."
         ),
     },
     "tide": {
@@ -151,6 +153,31 @@ MODEL_PROPERTIES: dict[str, dict[str, Any]] = {
             "connections; no attention. Point forecasts. AutoGluon only exposes "
             "known (future-available) covariates for TiDE; past-only covariates "
             "like IOB/COB cannot be used without data leakage."
+        ),
+    },
+    "gbm": {
+        "class": "deep_learning",
+        "zero_shot_capable": False,
+        "fine_tunable": True,
+        "supports_past_covariates": False,
+        "univariate_only": False,
+        "probabilistic": True,
+        "architecture_summary": (
+            "Gradient-boosted trees over lag features (AutoGluon tabular "
+            "forecasting). AutoGluon only exposes known (future-available) "
+            "covariates for these models, so past-only IOB/COB are dropped."
+        ),
+    },
+    "cgm_jepa": {
+        "class": "deep_learning",
+        "zero_shot_capable": False,
+        "fine_tunable": True,
+        "supports_past_covariates": False,
+        "univariate_only": True,
+        "probabilistic": False,
+        "architecture_summary": (
+            "Frozen CGM-JEPA encoder with a trained forecasting head; consumes "
+            "glucose only."
         ),
     },
     "tsmixer": {
@@ -205,6 +232,19 @@ MODEL_PROPERTIES: dict[str, dict[str, Any]] = {
             "attention; any-variate forecasting."
         ),
     },
+    "moirai2": {
+        "class": "foundation",
+        "zero_shot_capable": True,
+        "fine_tunable": True,
+        "supports_past_covariates": True,
+        "univariate_only": False,
+        "probabilistic": True,
+        "architecture_summary": (
+            "Moirai 2.0: decoder-only successor to Moirai with the same "
+            "past-covariate interface (past_covariate_dim must match the "
+            "covariate list)."
+        ),
+    },
     "toto": {
         "class": "foundation",
         "zero_shot_capable": True,
@@ -229,11 +269,25 @@ MODEL_PROPERTIES: dict[str, dict[str, Any]] = {
             "univariate; quantile head."
         ),
     },
+    "timesfm3": {
+        "class": "foundation",
+        "zero_shot_capable": True,
+        "fine_tunable": True,
+        "supports_past_covariates": True,
+        "univariate_only": False,
+        "probabilistic": True,
+        "architecture_summary": (
+            "Google TimesFM 3: decoder-only transformer with native past "
+            "covariates; zero-shot or LoRA fine-tuned; quantile head."
+        ),
+    },
     "ttm": {
         "class": "foundation",
         "zero_shot_capable": True,
         "fine_tunable": True,
         "supports_past_covariates": True,
+        # TTM reads its exogenous channels from ``input_features``.
+        "covariate_config_field": "input_features",
         "univariate_only": False,
         "probabilistic": False,
         "architecture_summary": (
@@ -352,3 +406,146 @@ def bucket_from_covariates(mode: str, cov_cols: Iterable[str] | None) -> str:
     # Unknown covariate set: treat as BG-only and warn
     log.warning("Unrecognised covariate set %s — bucketing as bg_only", sorted(cset))
     return "bg_only"
+
+
+# Input sets for covariate-controlled comparisons (#179). Unlike the
+# cov_bucket, an input set is independent of mode, so zero-shot runs that
+# consume covariates are not labelled as glucose-only.
+INPUT_SETS: tuple[str, ...] = ("glucose", "iob", "iob_cob", "other")
+
+# Calendar features are allowed in every arm; they are not clinical covariates.
+_TIME_FEATURES: frozenset[str] = frozenset(
+    {"hour_sin", "hour_cos", "minute_sin", "minute_cos", "day_sin", "day_cos"}
+)
+
+
+def input_set_from_covariates(cov_cols: Iterable[str] | None) -> str:
+    """Name the input set of the covariates a model actually consumed.
+
+    ``glucose`` means no clinical covariates; ``iob`` an insulin signal only;
+    ``iob_cob`` insulin and carbohydrate signals. Any other combination (for
+    example carbohydrates without insulin, or covariates outside the insulin
+    and carbohydrate families) is ``other`` so it is never mistaken for a
+    matched arm.
+    """
+    cset = {c.lower() for c in (cov_cols or [])} - _TIME_FEATURES
+    if not cset:
+        return "glucose"
+    unknown = cset - _CARB_COVARIATES - _INSULIN_COVARIATES
+    has_carb = bool(cset & _CARB_COVARIATES)
+    has_insulin = bool(cset & _INSULIN_COVARIATES)
+    if unknown or not has_insulin:
+        return "other"
+    return "iob_cob" if has_carb else "iob"
+
+
+def _model_properties(model_name: str) -> dict[str, Any] | None:
+    if model_name in MODEL_PROPERTIES:
+        return MODEL_PROPERTIES[model_name]
+    return MODEL_PROPERTIES.get(model_name.split("/")[0])
+
+
+def covariate_config_field(model_name: str) -> str | None:
+    """Config attribute that lists the covariates *model_name* consumes.
+
+    ``None`` when the model consumes no past covariates.
+    """
+    props = _model_properties(model_name)
+    if not props or not props["supports_past_covariates"]:
+        return None
+    return str(props.get("covariate_config_field", "covariate_cols"))
+
+
+def consumed_covariates(model_name: str, config: Any) -> list[str]:
+    """Covariates the model is configured to consume (before data filtering)."""
+    field = covariate_config_field(model_name)
+    if field is None:
+        return []
+    return [str(c) for c in (getattr(config, field, None) or [])]
+
+
+@dataclass(frozen=True)
+class CovariateCheck:
+    """Requested vs effective covariates for one evaluation run.
+
+    Attributes:
+        requested: Covariates requested for the run (CLI or config).
+        consumed: Covariates the model is configured to consume.
+        effective: Covariates both consumed and present (not all-NaN) in the
+            evaluation data; what the model can actually see.
+        input_set: :func:`input_set_from_covariates` of ``effective``.
+        problems: Human-readable reasons why ``effective`` differs from
+            ``requested``; empty when they match.
+    """
+
+    requested: tuple[str, ...]
+    consumed: tuple[str, ...]
+    effective: tuple[str, ...]
+    input_set: str
+    problems: tuple[str, ...]
+
+
+def check_covariate_inputs(
+    model_name: str,
+    config: Any,
+    requested: Iterable[str],
+    available: Iterable[str],
+) -> CovariateCheck:
+    """Compare requested covariates with what the model will actually use.
+
+    Args:
+        model_name: Model family (``MODEL_PROPERTIES`` key or ``family/variant``).
+        config: The model's runtime config (after any checkpoint load).
+        requested: Covariates requested for the run.
+        available: Columns present with at least one non-NaN value in the
+            evaluation data.
+    """
+    req = [str(c) for c in requested]
+    avail = set(available)
+    consumed = consumed_covariates(model_name, config)
+    effective = [c for c in consumed if c in req and c in avail]
+    problems: list[str] = []
+    if req and covariate_config_field(model_name) is None:
+        problems.append(f"{model_name} does not consume past covariates")
+    missing = [c for c in req if c not in avail]
+    if missing:
+        problems.append(f"not present in the evaluation data: {missing}")
+    field = covariate_config_field(model_name)
+    if field is not None:
+        ignored = [c for c in req if c in avail and c not in consumed]
+        if ignored:
+            problems.append(f"requested but not consumed by the model: {ignored}")
+        # TTM's input_features is a menu it filters against the data; only a
+        # covariate_cols list (e.g. restored from a checkpoint) expects every entry.
+        unrequested = [
+            c for c in consumed if c not in req and c.lower() not in _TIME_FEATURES
+        ]
+        if field == "covariate_cols" and unrequested:
+            problems.append(
+                "the model is configured for covariates that were not requested "
+                f"(it will not receive them): {unrequested}"
+            )
+    return CovariateCheck(
+        requested=tuple(req),
+        consumed=tuple(consumed),
+        effective=tuple(effective),
+        input_set=input_set_from_covariates(effective),
+        problems=tuple(problems),
+    )
+
+
+def run_model_label(summary: Any) -> str | None:
+    """Model label for a run, distinguishing covariate arms.
+
+    Glucose-only runs, and older runs that predate ``input_set``, keep the bare
+    ``model`` name; covariate runs become ``"<model>+<input_set>"`` (for example
+    ``tft+iob_cob``), so tables that group by model never pool different arms.
+    ``None`` when the summary has no ``model``.
+    """
+    if not isinstance(summary, dict) or summary.get("model") is None:
+        return None
+    model = str(summary["model"])
+    input_set = summary.get("input_set")
+    if input_set is None or input_set == "glucose":
+        return model
+    return f"{model}+{input_set}"

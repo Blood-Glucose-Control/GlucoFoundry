@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
 import numpy as np
 
+from experiments.nocturnal.covariates import run_model_label
 from src.data.demographics import (
     CANONICAL_DEMOGRAPHICS,
     DemographicField,
@@ -210,7 +211,7 @@ def _load_episode_metrics_with_skips(
             )
             skip(run_dir, "invalid_summary")
             continue
-        model, dataset = summary.get("model"), summary.get("dataset")
+        model, dataset = run_model_label(summary), summary.get("dataset")
         if model is None or dataset is None:
             log.warning(
                 "skipping %s: results_summary.json lacks model/dataset", run_dir
