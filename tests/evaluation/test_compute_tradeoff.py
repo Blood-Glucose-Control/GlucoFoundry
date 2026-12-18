@@ -55,3 +55,24 @@ def test_plot():
     ax = plot_score_vs_compute(FRAME, score="wql", cost="flops")
     assert ax.get_xscale() == "log"
     assert len(ax.texts) == 5
+
+
+def test_plot_keeps_zero_cost_rows_on_a_symlog_axis(recwarn):
+    frame = pd.DataFrame(
+        {
+            "model": ["persistence", "tiny", "big"],
+            "wql": [0.9, 0.7, 0.6],
+            "n_parameters": [0, 1_000, 1_000_000],
+        }
+    )
+    ax = plot_score_vs_compute(frame, score="wql", cost="n_parameters")
+    assert ax.get_xscale() == "symlog"
+    assert ax.xaxis.get_transform().linthresh == 1_000
+    assert len(ax.texts) == 3
+    assert ax.get_xlim()[0] <= 0  # the zero-cost baseline is inside the axis
+    assert not [w for w in recwarn if "log" in str(w.message).lower()]
+
+
+def test_plot_linear_axis_when_requested():
+    ax = plot_score_vs_compute(FRAME, score="wql", cost="flops", log_cost=False)
+    assert ax.get_xscale() == "linear"

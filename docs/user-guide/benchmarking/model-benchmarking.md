@@ -70,7 +70,9 @@ plot_score_vs_compute(best, score="wql", cost="forward_flops_per_episode")
 
 Prefer FLOPs or parameters over wall-clock time, which depends on the machine
 and its load. Rows without a cost (older runs, models with no counted torch
-operators) are left out of the front.
+operators) are left out of the front. The cost axis is logarithmic. When a row
+costs zero (stateless baselines have no parameters), the axis turns linear
+below the smallest positive cost, so the baseline is still drawn.
 
 ## Nocturnal sweeps: selection without the holdout
 

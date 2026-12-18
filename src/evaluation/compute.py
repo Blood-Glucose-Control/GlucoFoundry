@@ -77,6 +77,11 @@ def plot_score_vs_compute(
 ) -> Any:
     """Scatter score against cost, with the Pareto front drawn as a step line.
 
+    With ``log_cost``, the cost axis is logarithmic. If some costs are zero
+    (stateless baselines have no parameters), it is symmetric-logarithmic
+    instead: linear up to the smallest positive cost, so those rows are drawn
+    at zero rather than dropped.
+
     Returns:
         The matplotlib ``Axes``.
     """
@@ -102,7 +107,14 @@ def plot_score_vs_compute(
                 fontsize=8,
             )
     if log_cost:
-        ax.set_xscale("log")
+        costs = table[cost].to_numpy(dtype=float)
+        positive = costs[costs > 0]
+        if len(positive) == len(costs):
+            ax.set_xscale("log")
+        else:
+            ax.set_xscale(
+                "symlog", linthresh=float(positive.min()) if len(positive) else 1.0
+            )
     ax.set_xlabel(cost)
     ax.set_ylabel(score)
     ax.legend(frameon=False)
