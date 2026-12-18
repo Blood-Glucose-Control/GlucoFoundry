@@ -206,7 +206,8 @@ def process_single_patient_file(patient_file_tuple: tuple) -> tuple:
 
     Returns:
         tuple: Tuple containing (patient_id, df) where patient_id is the patient ID
-            and df is the processed DataFrame. Saving is left to the caller, which
+            and df is the processed DataFrame, or ``(None, None)`` when cleaning
+            leaves no data for the patient. Saving is left to the caller, which
             publishes all patients together as one processed snapshot.
     """
     filename, interim_path = patient_file_tuple
@@ -217,7 +218,8 @@ def process_single_patient_file(patient_file_tuple: tuple) -> tuple:
     df = process_one_patient(df)
 
     if df is None or df.empty:
-        raise ValueError(f"Processed data is None or empty for patient {filename}")
+        logger.warning(f"No data left after cleaning patient file {filename}; skipped")
+        return (None, None)
 
     raw_patient_id = df[ColumnNames.P_NUM.value].iloc[0]
     patient_id = format_patient_id("aleppo_2017", raw_patient_id)
@@ -242,9 +244,16 @@ def clean_all_patients(
         max_workers: Maximum number of worker processes (None = use default)
 
     Returns:
-        Dictionary mapping patient IDs to processed DataFrames
+        Dictionary mapping patient IDs to processed DataFrames. Patients with no
+        data left after cleaning are skipped with a warning.
+
+    Raises:
+        RuntimeError: If cleaning any patient fails. Every patient is still
+            attempted first, so the error lists all failures; nothing is
+            returned, so no partial dataset can be cached as complete.
     """
     processed_data = {}
+    failures: list[tuple[str, BaseException]] = []
 
     # Get all filenames
     filenames = list(os.listdir(interim_path))
@@ -269,34 +278,39 @@ def clean_all_patients(
                 progress = f"({index}/{total_patients})"
                 try:
                     patient_id, df = future.result()
-                    processed_data[patient_id] = df
-                    logger.info(
-                        f"Successfully processed patient {patient_id} from {filename} {progress}"
-                    )
                 except Exception as exc:
                     logger.error(
                         f"Error processing patient {filename} {progress}: {exc}"
                     )
+                    failures.append((filename, exc))
+                    continue
+                if patient_id is not None:
+                    processed_data[patient_id] = df
+                    logger.info(
+                        f"Successfully processed patient {patient_id} from {filename} {progress}"
+                    )
     else:
         for index, filename in enumerate(filenames, 1):
             progress = f"({index}/{total_patients})"
-            df = pd.read_csv(interim_path / filename)
-
-            df = process_one_patient(df)
-            if df is None or df.empty:
-                logger.error(
-                    f"Processed data is None or empty for patient {filename} {progress}"
-                )
+            try:
+                patient_id, df = process_single_patient_file((filename, interim_path))
+            except Exception as exc:
+                logger.error(f"Error processing patient {filename} {progress}: {exc}")
+                failures.append((filename, exc))
                 continue
+            if patient_id is not None:
+                processed_data[patient_id] = df
+                logger.info(
+                    f"{'-' * 10}Done processing pid {patient_id} {progress} {'-' * 10}"
+                )
 
-            raw_patient_id = df[ColumnNames.P_NUM.value].iloc[0]
-            patient_id = format_patient_id("aleppo_2017", raw_patient_id)
-            df[ColumnNames.P_NUM.value] = patient_id
-            processed_data[patient_id] = df
-            logger.info(
-                f"{'-' * 10}Done processing pid {patient_id} {progress} {'-' * 10}"
-            )
-
+    if failures:
+        listed = "; ".join(f"{name}: {exc}" for name, exc in failures[:5])
+        more = f" (and {len(failures) - 5} more)" if len(failures) > 5 else ""
+        raise RuntimeError(
+            f"Failed to clean {len(failures)} of {total_patients} Aleppo patients: "
+            f"{listed}{more}"
+        ) from failures[0][1]
     return processed_data
 
 

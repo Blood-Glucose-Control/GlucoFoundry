@@ -497,6 +497,74 @@ def test_snapshot_built_with_other_static_split_is_reprocessed(
     assert "age" in patient_df.columns
 
 
+def _build_snapshot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **kwargs):
+    cache_manager = CacheManager(cache_root=str(tmp_path))
+    _write_metabonet_split_files(
+        cache_manager.get_absolute_path_by_type("metabonet", "raw")
+    )
+    monkeypatch.setattr(metabonet_module, "get_cache_manager", lambda: cache_manager)
+    MetabonetDataLoader(
+        use_cached=False, load_all=True, eager_load_test_data=False, **kwargs
+    )
+    snapshot = cache_manager.current_snapshot("metabonet")
+    assert snapshot is not None
+    return cache_manager, snapshot
+
+
+def _remove_one_partition(path: Path) -> None:
+    import shutil
+
+    partitions = path / metabonet_module.PROCESSED_PATIENT_PARQUET_DIR
+    shutil.rmtree(next(partitions.glob("patient_id=*")))
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        _remove_one_partition,
+        lambda path: (path / metabonet_module.STATIC_COVARIATES_FILE).unlink(),
+        lambda path: (
+            path / metabonet_module.PIECEWISE_STATIC_COVARIATES_FILE
+        ).unlink(),
+    ],
+    ids=["partition", "static-covariates", "piecewise-covariates"],
+)
+def test_incomplete_snapshot_is_reprocessed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage
+):
+    cache_manager, snapshot = _build_snapshot(tmp_path, monkeypatch)
+    assert metabonet_module.metabonet_snapshot_problem(snapshot) is None
+    damage(snapshot.path)
+    assert metabonet_module.metabonet_snapshot_problem(snapshot) is not None
+
+    reloaded = MetabonetDataLoader(
+        use_cached=True, load_all=True, eager_load_test_data=False
+    )
+    rebuilt = cache_manager.current_snapshot("metabonet")
+    assert rebuilt is not None and rebuilt.snapshot_id != snapshot.snapshot_id
+    assert len(reloaded.processed_data) == snapshot.patient_count
+
+
+def test_hpo_reader_requires_a_complete_split_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from experiments.metabonet_2026.hpo._shared.data import (
+        resolve_processed_snapshot,
+    )
+
+    cache_manager, snapshot = _build_snapshot(tmp_path, monkeypatch)
+    processed = cache_manager.get_absolute_path_by_type("metabonet", "processed")
+    assert resolve_processed_snapshot(processed.parent) == snapshot
+
+    _remove_one_partition(snapshot.path)
+    with pytest.raises(ValueError, match="not a complete MetaboNet cache"):
+        resolve_processed_snapshot(processed.parent)
+
+    _build_snapshot(tmp_path, monkeypatch, split_static_covariates=False)
+    with pytest.raises(ValueError, match="split_static_covariates=False"):
+        resolve_processed_snapshot(processed.parent)
+
+
 def test_save_piecewise_static_covariates_empty_keeps_value_type_column(
     tmp_path: Path,
 ):

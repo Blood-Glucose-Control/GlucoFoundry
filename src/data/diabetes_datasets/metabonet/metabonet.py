@@ -51,6 +51,40 @@ PIECEWISE_STATIC_COVARIATE_COLUMNS = (
 )
 
 
+def metabonet_snapshot_problem(snapshot: ProcessedSnapshot) -> str | None:
+    """Why *snapshot* is not a complete MetaboNet cache, or None if it is.
+
+    Checks the layout, both covariate tables and one patient partition per
+    patient in the manifest, so a snapshot damaged by hand reads as unusable
+    instead of as a smaller dataset.
+    """
+    if snapshot.layout != METABONET_SNAPSHOT_LAYOUT:
+        return f"layout {snapshot.layout!r}, not {METABONET_SNAPSHOT_LAYOUT!r}"
+    missing = [
+        name
+        for name in (STATIC_COVARIATES_FILE, PIECEWISE_STATIC_COVARIATES_FILE)
+        if not (snapshot.path / name).is_file()
+    ]
+    if missing:
+        return f"missing {', '.join(missing)}"
+    partitions = snapshot.path / PROCESSED_PATIENT_PARQUET_DIR
+    found = (
+        sum(
+            1
+            for path in partitions.glob(f"{PATIENT_PARTITION_PREFIX}*")
+            if path.is_dir()
+        )
+        if partitions.is_dir()
+        else 0
+    )
+    if found != snapshot.patient_count:
+        return (
+            f"{found} patient partitions, but the manifest lists "
+            f"{snapshot.patient_count} patients"
+        )
+    return None
+
+
 class MetabonetDataLoader(DatasetBase):
     """Loader scaffold for Metabonet contest train/test assets."""
 
@@ -303,15 +337,16 @@ class MetabonetDataLoader(DatasetBase):
         return cached_data
 
     def _usable_snapshot(self) -> ProcessedSnapshot | None:
-        """Current snapshot if it was written by this loader with the same options."""
+        """Current snapshot if it is complete and was built with the same options."""
         snapshot = self.cache_manager.current_snapshot(self.dataset_name)
         if snapshot is None:
             return None
-        if snapshot.layout != METABONET_SNAPSHOT_LAYOUT:
+        problem = metabonet_snapshot_problem(snapshot)
+        if problem is not None:
             logger.warning(
-                "Ignoring Metabonet snapshot %s with layout %r",
+                "Ignoring Metabonet snapshot %s (%s); reprocessing",
                 snapshot.path,
-                snapshot.layout,
+                problem,
             )
             return None
         if (

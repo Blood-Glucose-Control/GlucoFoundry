@@ -33,7 +33,9 @@ import numpy as np
 import pandas as pd
 
 from src.data.cache_manager import ProcessedSnapshot, read_current_snapshot
-from src.data.diabetes_datasets.metabonet.metabonet import METABONET_SNAPSHOT_LAYOUT
+from src.data.diabetes_datasets.metabonet.metabonet import (
+    metabonet_snapshot_problem,
+)
 from src.utils.unit import GLUCOSE_CONVERSION_POLICY
 
 from .features import (
@@ -67,6 +69,10 @@ def resolve_processed_snapshot(processed_path: str | Path) -> ProcessedSnapshot:
         FileNotFoundError: If no snapshot has been published for the current glucose
             policy (including caches written before snapshots existed). Build one by
             loading the dataset with ``MetabonetDataLoader(use_cached=True)``.
+        ValueError: If the snapshot is incomplete, or was built with
+            ``split_static_covariates=False``: the static features and insulin
+            kinetics here come from ``static_covariates.csv``, which then holds
+            only patient ids.
     """
     policy_root = Path(processed_path) / GLUCOSE_CONVERSION_POLICY
     snapshot = read_current_snapshot(policy_root)
@@ -75,10 +81,18 @@ def resolve_processed_snapshot(processed_path: str | Path) -> ProcessedSnapshot:
             f"No processed MetaboNet snapshot under {policy_root}. Build it with "
             "MetabonetDataLoader(use_cached=True) before running this script."
         )
-    if snapshot.layout != METABONET_SNAPSHOT_LAYOUT:
+    problem = metabonet_snapshot_problem(snapshot)
+    if problem is not None:
         raise ValueError(
-            f"Processed snapshot {snapshot.path} has layout {snapshot.layout!r}, "
-            f"not {METABONET_SNAPSHOT_LAYOUT!r}"
+            f"Processed snapshot {snapshot.path} is not a complete MetaboNet "
+            f"cache: {problem}. Rebuild it with MetabonetDataLoader(use_cached=False)."
+        )
+    if snapshot.extra.get("split_static_covariates") is not True:
+        raise ValueError(
+            f"Processed snapshot {snapshot.path} was built with "
+            "split_static_covariates=False, so static_covariates.csv has no "
+            "demographics or insulin profile. Rebuild it with "
+            "MetabonetDataLoader(use_cached=False, split_static_covariates=True)."
         )
     return snapshot
 
