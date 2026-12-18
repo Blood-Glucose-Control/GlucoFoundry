@@ -158,11 +158,29 @@ def load_episode_metrics(
         ``anchor`` and the metric column (e.g. ``rmse``), plus any requested
         demographic columns available across the runs.
     """
+    frame, _ = _load_episode_metrics_with_skips(
+        run_dirs, metric=metric, include_demographics=include_demographics
+    )
+    return frame
+
+
+def _load_episode_metrics_with_skips(
+    run_dirs: Sequence[str | Path],
+    *,
+    metric: str,
+    include_demographics: bool,
+) -> tuple[pd.DataFrame, list[dict[str, str]]]:
+    """:func:`load_episode_metrics` plus ``{"run_id", "reason"}`` per skipped run."""
     import pandas as pd
 
     columns = [*_EPISODE_KEYS, metric]
     required = set(columns)
     frames: list[pd.DataFrame] = []
+    skipped: list[dict[str, str]] = []
+
+    def skip(run_dir: Path, reason: str) -> None:
+        skipped.append({"run_id": str(run_dir.resolve()), "reason": reason})
+
     for run_dir in run_dirs:
         run_dir = Path(run_dir)
         summary_path = run_dir / _SUMMARY_FILENAME
@@ -174,6 +192,7 @@ def load_episode_metrics(
                 _SUMMARY_FILENAME,
                 _EPISODES_FILENAME,
             )
+            skip(run_dir, "missing_episode_artifacts")
             continue
         try:
             summary = json.loads(summary_path.read_text(encoding="utf-8"))
@@ -183,17 +202,20 @@ def load_episode_metrics(
             # bad artifact never aborts the whole load. (JSONDecodeError and
             # pyarrow's ArrowInvalid both subclass ValueError.)
             log.warning("skipping %s: could not read artifacts (%s)", run_dir, exc)
+            skip(run_dir, "unreadable_episode_artifacts")
             continue
         if not isinstance(summary, dict):
             log.warning(
                 "skipping %s: results_summary.json is not a JSON object", run_dir
             )
+            skip(run_dir, "invalid_summary")
             continue
         model, dataset = summary.get("model"), summary.get("dataset")
         if model is None or dataset is None:
             log.warning(
                 "skipping %s: results_summary.json lacks model/dataset", run_dir
             )
+            skip(run_dir, "missing_labels")
             continue
         if not required.issubset(episodes.columns):
             log.warning(
@@ -201,6 +223,7 @@ def load_episode_metrics(
                 run_dir,
                 sorted(required - set(episodes.columns)),
             )
+            skip(run_dir, "missing_episode_columns")
             continue
         frame = pd.DataFrame(episodes[columns]).copy()
         frame.insert(0, "dataset", str(dataset))
@@ -217,12 +240,13 @@ def load_episode_metrics(
                         _DEMOGRAPHICS_FILENAME,
                         exc,
                     )
+                    skip(run_dir, "invalid_demographics")
                     continue
         frames.append(frame)
 
     if not frames:
-        return pd.DataFrame(columns=pd.Index(["model", "dataset", *columns]))
-    return pd.concat(frames, ignore_index=True)
+        return pd.DataFrame(columns=pd.Index(["model", "dataset", *columns])), skipped
+    return pd.concat(frames, ignore_index=True), skipped
 
 
 def clustered_metric_cis(

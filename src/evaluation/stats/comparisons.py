@@ -16,7 +16,7 @@ over a 1-D array. Which models, metric, and cluster column are recipe policy.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Sequence
+from typing import Any, Callable, Sequence
 
 import numpy as np
 
@@ -24,7 +24,12 @@ from .resampling import (
     Statistic,
     _as_1d_float,
     _check_confidence_level,
+    _check_ratio_inputs,
+    _cluster_sums,
+    _finite_percentile_ci,
     _percentile_ci,
+    _ratio,
+    _resampled_cluster_sums,
     _validate_pair,
 )
 
@@ -53,7 +58,9 @@ class ComparisonResult:
 
     @property
     def significant(self) -> bool:
-        """``True`` when the confidence interval excludes zero."""
+        """``True`` when the confidence interval is defined and excludes zero."""
+        if not (np.isfinite(self.ci_low) and np.isfinite(self.ci_high)):
+            return False
         return not (self.ci_low <= 0.0 <= self.ci_high)
 
 
@@ -117,10 +124,90 @@ def paired_cluster_bootstrap(
     delta = float(statistic(arr_a)) - float(statistic(arr_b))
     ci_low, ci_high = _percentile_ci(deltas, confidence_level)
 
-    prop_le = (float(np.sum(deltas <= 0.0)) + 1.0) / (n_boot + 1.0)
-    prop_ge = (float(np.sum(deltas >= 0.0)) + 1.0) / (n_boot + 1.0)
-    p_value = min(1.0, 2.0 * min(prop_le, prop_ge))
+    return ComparisonResult(
+        delta=delta,
+        ci_low=ci_low,
+        ci_high=ci_high,
+        p_value=_bootstrap_p_value(deltas),
+        confidence_level=confidence_level,
+        n_boot=n_boot,
+        distribution=deltas,
+    )
 
+
+def _bootstrap_p_value(deltas: np.ndarray) -> float:
+    """Two-sided smoothed bootstrap p-value for ``H0: delta == 0``."""
+    n = deltas.size
+    prop_le = (float(np.sum(deltas <= 0.0)) + 1.0) / (n + 1.0)
+    prop_ge = (float(np.sum(deltas >= 0.0)) + 1.0) / (n + 1.0)
+    return min(1.0, 2.0 * min(prop_le, prop_ge))
+
+
+def paired_cluster_ratio_bootstrap(
+    numerator_a: Sequence[float] | np.ndarray,
+    denominator_a: Sequence[float] | np.ndarray,
+    numerator_b: Sequence[float] | np.ndarray,
+    denominator_b: Sequence[float] | np.ndarray,
+    cluster_ids: Sequence[Any] | np.ndarray,
+    *,
+    transform: Callable[[np.ndarray], np.ndarray] | None = None,
+    n_boot: int = 10000,
+    confidence_level: float = 0.95,
+    random_state: int | np.random.Generator | None = None,
+) -> ComparisonResult:
+    """Compare two ratios of sums that share clusters.
+
+    Estimates ``f(sum(num_a) / sum(den_a)) - f(sum(num_b) / sum(den_b))``, where
+    ``f`` is ``transform`` (identity by default). Each replicate resamples the
+    **same** clusters for both ratios, so the comparison stays paired when the
+    two quantities come from the same clusters (for example, one patient's
+    errors in two glucose ranges). A row may contribute to either side or both;
+    pass zeros for the side it does not contribute to.
+
+    The CI and the smoothed two-sided p-value (as in
+    :func:`paired_cluster_bootstrap`) are computed over finite replicate
+    differences. Replicates where either resampled denominator sums to zero are
+    ``NaN``. The CI and p-value are ``NaN`` when either side has fewer than two
+    clusters with a non-zero denominator.
+
+    Raises:
+        ValueError: On mismatched lengths, non-finite values, fewer than two
+            clusters, or either denominator summing to zero.
+    """
+    num_a, den_a, num_b, den_b = _check_ratio_inputs(
+        {
+            "numerator_a": numerator_a,
+            "denominator_a": denominator_a,
+            "numerator_b": numerator_b,
+            "denominator_b": denominator_b,
+        },
+        n_boot,
+        confidence_level,
+    )
+    sums = _cluster_sums([num_a, den_a, num_b, den_b], cluster_ids)
+    if sums[0].size < 2:
+        raise ValueError("paired_cluster_ratio_bootstrap needs >= 2 distinct clusters")
+    if float(sums[1].sum()) == 0.0 or float(sums[3].sum()) == 0.0:
+        raise ValueError("denominator_a and denominator_b must not sum to zero")
+    rng = np.random.default_rng(random_state)
+    rep = _resampled_cluster_sums(sums, n_boot=n_boot, rng=rng)
+    deltas = _ratio(rep[0], rep[1], transform) - _ratio(rep[2], rep[3], transform)
+    totals = [np.array([s.sum()]) for s in sums]
+    delta = float(
+        (
+            _ratio(totals[0], totals[1], transform)
+            - _ratio(totals[2], totals[3], transform)
+        )[0]
+    )
+    ci_low, ci_high = _finite_percentile_ci(
+        deltas, confidence_level, [sums[1], sums[3]]
+    )
+    finite = deltas[np.isfinite(deltas)]
+    p_value = (
+        _bootstrap_p_value(finite)
+        if np.isfinite(ci_low) and np.isfinite(ci_high)
+        else float("nan")
+    )
     return ComparisonResult(
         delta=delta,
         ci_low=ci_low,
