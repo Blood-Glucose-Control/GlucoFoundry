@@ -518,16 +518,23 @@ def _remove_one_partition(path: Path) -> None:
     shutil.rmtree(next(partitions.glob("patient_id=*")))
 
 
+def _empty_one_partition(path: Path) -> None:
+    partitions = path / metabonet_module.PROCESSED_PATIENT_PARQUET_DIR
+    for fragment in next(partitions.glob("patient_id=*")).glob("*.parquet"):
+        fragment.unlink()
+
+
 @pytest.mark.parametrize(
     "damage",
     [
         _remove_one_partition,
+        _empty_one_partition,
         lambda path: (path / metabonet_module.STATIC_COVARIATES_FILE).unlink(),
         lambda path: (
             path / metabonet_module.PIECEWISE_STATIC_COVARIATES_FILE
         ).unlink(),
     ],
-    ids=["partition", "static-covariates", "piecewise-covariates"],
+    ids=["partition", "empty-partition", "static-covariates", "piecewise-covariates"],
 )
 def test_incomplete_snapshot_is_reprocessed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage

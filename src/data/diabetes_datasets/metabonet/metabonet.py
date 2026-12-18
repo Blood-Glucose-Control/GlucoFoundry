@@ -51,6 +51,28 @@ PIECEWISE_STATIC_COVARIATE_COLUMNS = (
 )
 
 
+def patient_partition_dirs(processed_path: Path) -> list[Path]:
+    """Patient partitions under *processed_path* that hold at least one fragment.
+
+    The one definition of a cached patient, shared by the loader and
+    :func:`metabonet_snapshot_problem`, so a partition directory whose
+    fragments are gone is neither loaded nor counted.
+    """
+    partitions = processed_path / PROCESSED_PATIENT_PARQUET_DIR
+    if not partitions.is_dir():
+        return []
+    return sorted(
+        (
+            path
+            for path in partitions.iterdir()
+            if path.is_dir()
+            and path.name.startswith(PATIENT_PARTITION_PREFIX)
+            and any(path.glob(f"*{PATIENT_PARQUET_SUFFIX}"))
+        ),
+        key=lambda path: path.name,
+    )
+
+
 def metabonet_snapshot_problem(snapshot: ProcessedSnapshot) -> str | None:
     """Why *snapshot* is not a complete MetaboNet cache, or None if it is.
 
@@ -67,16 +89,7 @@ def metabonet_snapshot_problem(snapshot: ProcessedSnapshot) -> str | None:
     ]
     if missing:
         return f"missing {', '.join(missing)}"
-    partitions = snapshot.path / PROCESSED_PATIENT_PARQUET_DIR
-    found = (
-        sum(
-            1
-            for path in partitions.glob(f"{PATIENT_PARTITION_PREFIX}*")
-            if path.is_dir()
-        )
-        if partitions.is_dir()
-        else 0
-    )
+    found = len(patient_partition_dirs(snapshot.path))
     if found != snapshot.patient_count:
         return (
             f"{found} patient partitions, but the manifest lists "
@@ -218,7 +231,7 @@ class MetabonetDataLoader(DatasetBase):
             snapshot = self._usable_snapshot()
         if snapshot is None:
             return None
-        partition_dirs = self._list_cached_patient_partition_dirs(snapshot.path)
+        partition_dirs = patient_partition_dirs(snapshot.path)
         if not partition_dirs:
             return None
 
@@ -239,9 +252,6 @@ class MetabonetDataLoader(DatasetBase):
         cached_data: ProcessedPatientDataFrames = {}
         for partition_dir in partition_dirs:
             parquet_files = sorted(partition_dir.glob(f"*{PATIENT_PARQUET_SUFFIX}"))
-            if not parquet_files:
-                continue
-
             patient_id = self._extract_patient_id_from_partition_dir(partition_dir)
             available_columns = pq.ParquetFile(parquet_files[0]).schema.names
             read_columns: list[str] | None = None
@@ -615,20 +625,6 @@ class MetabonetDataLoader(DatasetBase):
                 f"{partition_dir.name}"
             )
         return partition_dir.name[len(PATIENT_PARTITION_PREFIX) :]
-
-    def _list_cached_patient_partition_dirs(self, processed_path: Path) -> list[Path]:
-        patient_partitions_path = self._get_patient_partitions_path(processed_path)
-        if not patient_partitions_path.exists():
-            return []
-        return sorted(
-            [
-                partition_dir
-                for partition_dir in patient_partitions_path.iterdir()
-                if partition_dir.is_dir()
-                and partition_dir.name.startswith(PATIENT_PARTITION_PREFIX)
-            ],
-            key=lambda path: path.name,
-        )
 
     def _write_patient_parquet_fragment(
         self,
