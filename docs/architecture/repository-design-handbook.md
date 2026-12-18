@@ -199,10 +199,10 @@ lint/syntax green with no stale docs references.
 ## 12) Canonical experiment metadata schema
 
 Every experiment run persists a machine-readable run manifest (JSON), written by
-`src/workflows/runtime/manifest.py` (schema version `2.0`). It contains:
+`src/workflows/runtime/manifest.py` (schema version `2.1`). It contains:
 
 0. **Schema version**
-   - `schema_version` (e.g. `"2.0"`) so the contract can evolve detectably.
+   - `schema_version` (e.g. `"2.1"`) so the contract can evolve detectably.
 1. **Identity**
    - `run_id`, `parent_run_id` (optional), `workflow_name`, `workflow_version`
 2. **Timing**
@@ -225,6 +225,14 @@ Every experiment run persists a machine-readable run manifest (JSON), written by
    - `key_metrics` (final metric dictionary), `metrics_history` (tidy
      per-step/epoch records: `{step, epoch, split, metric, value}`), `status`
      (`success|failed|interrupted`), `failure_message` (if failed)
+9. **Compute** (added in 2.1; readers accept 2.0 manifests without it)
+   - `compute`: `n_parameters`, `n_trainable_parameters`,
+     `parameter_count_method`, `parameter_count_reason`, `timings` (phase →
+     seconds), `hardware` (GPU count/names, `cuda_visible_devices`),
+     `compute_proxy` (`{kind, value, method}` or `null`), `hpo_budget_ref`
+     (`{study_name, storage, trial_number}` or `null`). Built by
+     `src/workflows/runtime/compute.py`; parameters are counted by
+     `src/models/parameters.py`.
 
 The manifest is the tool-agnostic source of truth; experiment-tracking backends
 (e.g. MLflow) are optional sync targets that project these fields, never the

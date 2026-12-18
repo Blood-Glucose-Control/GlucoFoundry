@@ -34,6 +34,8 @@ _DISPLAY_FIELDS: tuple[str, ...] = (
     "workflow_name",
     "status",
     "duration_seconds",
+    "n_parameters",
+    "gpu_name",
 )
 
 

@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from src.utils.unit import GLUCOSE_CONVERSION_POLICY
+from src.workflows.runtime.compute import COMPUTE_FIELDS
 from src.workflows.runtime.manifest import (
     MANIFEST_SCHEMA_VERSION,
     build_run_manifest,
@@ -20,7 +21,7 @@ from src.workflows.runtime.manifest import (
     utc_now,
 )
 
-#: Every top-level field the v2 manifest must emit.
+#: Every top-level field the v2.1 manifest must emit.
 _REQUIRED_FIELDS = {
     "schema_version",
     "run_id",
@@ -55,6 +56,7 @@ _REQUIRED_FIELDS = {
     "metrics_history",
     "status",
     "failure_message",
+    "compute",
 }
 
 
@@ -75,7 +77,8 @@ def _manifest(**overrides: Any) -> dict[str, Any]:
 def test_manifest_contains_exactly_the_v2_fields() -> None:
     manifest = _manifest()
     assert set(manifest) == _REQUIRED_FIELDS
-    assert manifest["schema_version"] == MANIFEST_SCHEMA_VERSION == "2.0"
+    assert manifest["schema_version"] == MANIFEST_SCHEMA_VERSION == "2.1"
+    assert set(manifest["compute"]) == set(COMPUTE_FIELDS)
     assert manifest["duration_seconds"] == 3.0
     assert manifest["status"] == "success"
     assert isinstance(manifest["metrics_history"], list)

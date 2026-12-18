@@ -27,6 +27,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterator, Sequence
 
+from .compute import compute_summary
+
 logger = logging.getLogger(__name__)
 
 #: Default on-disk name of a persisted run manifest.
@@ -49,6 +51,19 @@ SUMMARY_FIELDS: tuple[str, ...] = (
     "git_commit",
     "git_branch",
     "seed",
+)
+
+
+#: Flat compute columns derived from the manifest's ``compute`` block (schema
+#: 2.1); ``None`` for 2.0 manifests.
+COMPUTE_SUMMARY_FIELDS: tuple[str, ...] = (
+    "n_parameters",
+    "n_trainable_parameters",
+    "fit_seconds",
+    "evaluate_seconds",
+    "gpu_name",
+    "compute_proxy_kind",
+    "compute_proxy_value",
 )
 
 
@@ -126,6 +141,7 @@ class RunRecord:
         row: dict[str, Any] = {
             field: self.manifest.get(field) for field in SUMMARY_FIELDS
         }
+        row.update(compute_summary(self.manifest.get("compute")))
         row.update(self.key_metrics)
         return row
 
@@ -224,7 +240,9 @@ def summarize_runs(
             row = {
                 key: value
                 for key, value in row.items()
-                if key in SUMMARY_FIELDS or key in selected
+                if key in SUMMARY_FIELDS
+                or key in COMPUTE_SUMMARY_FIELDS
+                or key in selected
             }
         rows.append(row)
     return rows

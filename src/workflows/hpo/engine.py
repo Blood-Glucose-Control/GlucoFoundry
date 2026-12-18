@@ -275,6 +275,18 @@ def _make_early_stopping_callback(patience: int):
     return _callback
 
 
+def _trial_parameters(attrs: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The parameter count an objective logged as trial attrs, if any."""
+    if "n_parameters" not in attrs and "parameter_count_reason" not in attrs:
+        return None
+    return {
+        "total": attrs.get("n_parameters"),
+        "trainable": attrs.get("n_trainable_parameters"),
+        "method": attrs.get("parameter_count_method"),
+        "reason": attrs.get("parameter_count_reason"),
+    }
+
+
 def _trial_status(state: Any) -> str:
     """Map an Optuna trial state to a run-manifest status.
 
@@ -319,6 +331,7 @@ def _maybe_tracking_callback(
     if importlib.util.find_spec("mlflow") is None:
         # Optional [tracking] extra not installed -> no-op (zero overhead).
         return None
+    from src.workflows.runtime.compute import build_compute_block
     from src.workflows.runtime.manifest import build_run_manifest, utc_now
     from src.workflows.tracking import sync_manifest_to_mlflow
 
@@ -364,6 +377,7 @@ def _maybe_tracking_callback(
                     continue
                 if isinstance(value, (int, float)):
                     key_metrics[str(name)] = value
+            attrs = trial.user_attrs
             manifest = build_run_manifest(
                 run_id=f"{study_name}_trial{trial.number}",
                 parent_run_id=study_name,
@@ -376,6 +390,18 @@ def _maybe_tracking_callback(
                 key_metrics=key_metrics,
                 data_config_paths=data_config_paths,
                 status=_trial_status(trial.state),
+                compute=build_compute_block(
+                    parameters=_trial_parameters(attrs),
+                    timings={
+                        "fit_seconds": attrs.get("fit_seconds"),
+                        "evaluate_seconds": attrs.get("eval_seconds"),
+                    },
+                    hpo_budget_ref={
+                        "study_name": study_name,
+                        "storage": config.get("storage"),
+                        "trial_number": trial.number,
+                    },
+                ),
             )
             sync_manifest_to_mlflow(manifest)
         except Exception as exc:  # noqa: BLE001 - tracking must never break sweep

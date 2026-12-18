@@ -71,6 +71,17 @@ class BaselinesForecaster(BaseTimeSeriesFoundationModel):
         """All variants are zero-shot except ``linear``, which trains a Ridge."""
         return self.config.model_name != "linear"
 
+    def parameter_count(self) -> Any:
+        """Ridge coefficients and intercepts for ``linear``; 0 otherwise."""
+        from src.models.parameters import ParameterCount, no_parameters, unavailable
+
+        if self.config.model_name != "linear":
+            return no_parameters(f"baselines:{self.config.model_name}")
+        if self._ridge is None:
+            return unavailable("linear baseline is not fitted", "baselines:linear")
+        n = int(np.size(self._ridge.coef_) + np.size(self._ridge.intercept_))
+        return ParameterCount(n, n, "baselines:linear")
+
     def _initialize_model(self) -> None:
         """Initialize variant state (only ``linear`` holds a fitted Ridge)."""
         self._ridge: Optional[Ridge] = None

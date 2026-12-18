@@ -14,7 +14,9 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
+from src.workflows.runtime.compute import build_compute_block
 from src.workflows.runtime.manifest import (
+    MANIFEST_SCHEMA_VERSION,
     build_run_manifest,
     utc_now,
     write_run_manifest,
@@ -191,4 +193,39 @@ def test_load_manifest_round_trips(tmp_path: Path) -> None:
     manifest = load_manifest(path)
 
     assert manifest["run_id"] == "r"
-    assert manifest["schema_version"] == "2.0"
+    assert manifest["schema_version"] == MANIFEST_SCHEMA_VERSION
+
+
+def test_summary_flattens_the_compute_block(tmp_path: Path) -> None:
+    compute = build_compute_block(
+        parameters={"total": 1200, "trainable": 300, "method": "torch:model"},
+        timings={"fit_seconds": 4.0, "evaluate_seconds": 2.5, "load_seconds": None},
+        compute_proxy={
+            "kind": "forward_flops_per_episode",
+            "value": 9e9,
+            "method": "m",
+        },
+        hardware={"gpu_available": True, "gpu_count": 1, "gpu_names": ["GPU-X"]},
+    )
+    _write(tmp_path, "c", compute=compute)
+    row = load_runs(tmp_path)[0].summary()
+    assert row["n_parameters"] == 1200
+    assert row["n_trainable_parameters"] == 300
+    assert row["fit_seconds"] == 4.0 and row["evaluate_seconds"] == 2.5
+    assert row["gpu_name"] == "GPU-X"
+    assert row["compute_proxy_kind"] == "forward_flops_per_episode"
+    assert row["compute_proxy_value"] == 9e9
+    # Compute columns survive a metrics filter.
+    assert summarize_runs(load_runs(tmp_path), metrics=["rmse"])[0]["n_parameters"]
+
+
+def test_schema_2_0_manifests_still_load(tmp_path: Path) -> None:
+    path = _write(tmp_path, "old")
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    manifest["schema_version"] = "2.0"
+    del manifest["compute"]
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    row = load_runs(tmp_path)[0].summary()
+    assert row["run_id"] == "old"
+    assert row["n_parameters"] is None and row["gpu_name"] is None

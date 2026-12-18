@@ -210,6 +210,55 @@ def _trial_seconds(trial: optuna.trial.FrozenTrial) -> Optional[float]:
     return (trial.datetime_complete - trial.datetime_start).total_seconds()
 
 
+def _dimension_size(distribution: Any) -> Optional[int]:
+    """Number of values a distribution can take, or ``None`` if continuous."""
+    from optuna.distributions import (
+        CategoricalDistribution,
+        FloatDistribution,
+        IntDistribution,
+    )
+
+    if isinstance(distribution, CategoricalDistribution):
+        return len(distribution.choices)
+    if isinstance(distribution, IntDistribution) and not distribution.log:
+        return (distribution.high - distribution.low) // distribution.step + 1
+    if isinstance(distribution, FloatDistribution) and distribution.step is not None:
+        return int(
+            round((distribution.high - distribution.low) / distribution.step) + 1
+        )
+    return None
+
+
+def search_space_size(study: optuna.Study) -> Dict[str, Any]:
+    """Size of the search space the trials sampled from.
+
+    Built from the union of the trials' distributions, so values a search
+    space fixes (not sampled) are not dimensions. ``n_configurations`` is the
+    product of the finite dimensions, or ``None`` when any is continuous (or
+    log-scaled integers).
+    """
+    distributions: Dict[str, Any] = {}
+    for trial in study.get_trials(deepcopy=False):
+        distributions.update(trial.distributions)
+    sizes = {name: _dimension_size(d) for name, d in sorted(distributions.items())}
+    finite = [size for size in sizes.values() if size is not None]
+    n_continuous = len(sizes) - len(finite)
+    n_configurations: Optional[int] = None
+    if sizes and not n_continuous:
+        n_configurations = 1
+        for size in finite:
+            n_configurations *= size
+    return {
+        "n_dimensions": len(sizes),
+        "n_continuous": n_continuous,
+        "n_configurations": n_configurations,
+        "dimensions": {
+            name: size if size is not None else "continuous"
+            for name, size in sizes.items()
+        },
+    }
+
+
 def summarize_budget(study: optuna.Study) -> Dict[str, Any]:
     """One auditable record of a study's search budget.
 
@@ -267,4 +316,5 @@ def summarize_budget(study: optuna.Study) -> Dict[str, Any]:
         "git_commits": sorted(
             {str(w["git_commit"]) for w in workers if w.get("git_commit")}
         ),
+        "search_space": search_space_size(study),
     }

@@ -14,6 +14,7 @@ import logging
 import os
 import shutil
 import sys
+import time
 import traceback
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -31,6 +32,8 @@ from ...data.preprocessing.dataset_combiner import (
     print_dataset_column_table,
 )
 from ...data.versioning.dataset_registry import DatasetRegistry
+from ...models.parameters import count_parameters
+from ..runtime.compute import build_compute_block
 from ..runtime.hardware import (
     clear_cuda_cache,
 )
@@ -1003,6 +1006,8 @@ def run_with_args(args: argparse.Namespace) -> int:
     exit_code = 1
     train_results: Optional[Dict[str, Any]] = None
     resumed_results: Optional[Dict[str, Any]] = None
+    timings: Dict[str, float] = {}
+    parameter_count: Any = None
 
     validated_request = validate_forecasting_workflow_request(
         {
@@ -1174,6 +1179,7 @@ def run_with_args(args: argparse.Namespace) -> int:
                 failure_message = "Step 5 requires combined training data from step 3."
                 exit_code = 1
                 return exit_code
+            fit_start = time.perf_counter()
             model, config, train_results, model_path = step5_train_model(
                 model_type=args.model_type,
                 combined_data=combined_train_data,
@@ -1186,6 +1192,9 @@ def run_with_args(args: argparse.Namespace) -> int:
                 model_config_overrides=model_config_overrides,
                 experiment=args.experiment,
             )
+            # Model creation, training and saving.
+            timings["fit_seconds"] = time.perf_counter() - fit_start
+            parameter_count = count_parameters(model)
         else:
             logger.info("Skipping step 5 (training)")
 
@@ -1334,6 +1343,7 @@ def run_with_args(args: argparse.Namespace) -> int:
             metrics_history=_collect_metrics_history(resumed_results, train_results),
             status=status,
             failure_message=failure_message,
+            compute=build_compute_block(parameters=parameter_count, timings=timings),
         )
         manifest_path = write_run_manifest(output_dir=output_path, manifest=manifest)
         logger.info("Run manifest saved to: %s", manifest_path)
