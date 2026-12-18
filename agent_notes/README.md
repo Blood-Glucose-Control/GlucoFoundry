@@ -15,6 +15,13 @@ phase/task tracking detail.
   matplotlib render scripts, exported PNG/SVG) + explainer plots.
 - `issue-191-dataset-umbrella.md` — sequencing and findings for the non-T1D
   dataset expansion (#191 and its sub-issues).
+- `issue-179-covariate-comparison-plan.md` — plan for the covariate-controlled
+  comparison (#179) and the HPO budget slice of #175: verified input problems,
+  decisions, stacked PRs A–C, risks and edge cases.
+- `issue-175-compute-accounting-plan.md` — plan for compute accounting (#175):
+  manifest compute block, parameter/FLOP counting, Pareto reporting.
+- `issue-196-199-processed-cache-plan.md` — plan for processed-cache snapshots
+  (#199) and the columnar layout (#196), designed together.
 
 ## Archived (previous nocturnal / metabonet reorg — kept for the record)
 
