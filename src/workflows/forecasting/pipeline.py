@@ -1007,7 +1007,9 @@ def run_with_args(args: argparse.Namespace) -> int:
     train_results: Optional[Dict[str, Any]] = None
     resumed_results: Optional[Dict[str, Any]] = None
     timings: Dict[str, float] = {}
-    parameter_count: Any = None
+    # The run's final model (trained in step 5, loaded in step 6 or resumed in
+    # step 7); the manifest records its parameter count.
+    model: Any = None
 
     validated_request = validate_forecasting_workflow_request(
         {
@@ -1194,7 +1196,6 @@ def run_with_args(args: argparse.Namespace) -> int:
             )
             # Model creation, training and saving.
             timings["fit_seconds"] = time.perf_counter() - fit_start
-            parameter_count = count_parameters(model)
         else:
             logger.info("Skipping step 5 (training)")
 
@@ -1343,7 +1344,10 @@ def run_with_args(args: argparse.Namespace) -> int:
             metrics_history=_collect_metrics_history(resumed_results, train_results),
             status=status,
             failure_message=failure_message,
-            compute=build_compute_block(parameters=parameter_count, timings=timings),
+            compute=build_compute_block(
+                parameters=count_parameters(model) if model is not None else None,
+                timings=timings,
+            ),
         )
         manifest_path = write_run_manifest(output_dir=output_path, manifest=manifest)
         logger.info("Run manifest saved to: %s", manifest_path)
