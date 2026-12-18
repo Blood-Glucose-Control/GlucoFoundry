@@ -41,10 +41,12 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 from experiments.nocturnal.covariates import (
+    COVARIATE_RECORD_FIELDS,
     bucket_from_covariates,
     check_covariate_inputs,
     consumed_covariates,
     covariate_config_field,
+    covariate_config_overrides,
     model_supports_past_covariates,
 )
 from experiments.nocturnal.episodes import (
@@ -455,15 +457,14 @@ def main() -> int:
             has_checkpoint=bool(args.checkpoint),
             model_name=args.model,
         )
-        if (
-            not args.checkpoint
-            and requested_covariates is not None
-            and covariate_config_field(args.model) == "covariate_cols"
-        ):
-            # Zero-shot configs get exactly the requested list, so class
-            # defaults (e.g. Chronos-2 and TimesFM3 default to ["iob"]) never
-            # add covariates the run did not ask for.
-            model_kwargs["covariate_cols"] = list(requested_covariates)
+        if not args.checkpoint and requested_covariates is not None:
+            # Zero-shot configs get exactly the requested list in the model's
+            # own field, so class defaults (Chronos-2 and TimesFM3 default to
+            # ["iob"], TTM to an IOB/COB menu) never add covariates the run did
+            # not ask for, and Moirai's channel count follows the list.
+            model_kwargs.update(
+                covariate_config_overrides(args.model, requested_covariates)
+            )
 
         # Early check: covariate columns were passed for a model that cannot use them.
         # Fail immediately before loading weights to prevent silent data leakage bugs.
@@ -579,11 +580,7 @@ def main() -> int:
             "context_length": context_length,
             "forecast_length": forecast_length,
             "covariate_cols": covariate_cols,
-            "requested_covariates": covariate_cols,
-            "configured_covariates": list(covariate_check.configured),
-            "effective_covariates": list(covariate_check.effective),
-            "input_set": covariate_check.input_set,
-            "covariate_problems": list(covariate_check.problems),
+            **covariate_check.record(),
         }
 
         # Save experiment configuration
@@ -637,11 +634,7 @@ def main() -> int:
             "cov_bucket": bucket_from_covariates(
                 mode.lower().replace("-", ""), covariate_check.configured
             ),
-            "input_set": covariate_check.input_set,
-            "requested_covariates": covariate_cols,
-            "configured_covariates": list(covariate_check.configured),
-            "effective_covariates": list(covariate_check.effective),
-            "covariate_problems": list(covariate_check.problems),
+            **covariate_check.record(),
         }
         written_results = write_nocturnal_results(results, output_path, tier_metadata)
         for tier_name, tier_path in written_results.items():
@@ -721,11 +714,7 @@ def main() -> int:
                 "probabilistic": args.probabilistic,
                 "no_dilate": args.no_dilate,
                 "covariate_cols": resolved_config.get("covariate_cols", []),
-                "configured_covariates": resolved_config.get(
-                    "configured_covariates", []
-                ),
-                "effective_covariates": resolved_config.get("effective_covariates", []),
-                "input_set": resolved_config.get("input_set"),
+                **{key: resolved_config.get(key) for key in COVARIATE_RECORD_FIELDS},
                 "strict_covariates": args.strict_covariates,
             },
             artifact_root=str(output_path),

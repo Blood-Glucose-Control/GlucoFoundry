@@ -227,6 +227,8 @@ MODEL_PROPERTIES: dict[str, dict[str, Any]] = {
         "supports_past_covariates": True,
         "univariate_only": False,
         "probabilistic": True,
+        # Moirai's backend is built with ``past_covariate_dim`` channels.
+        "covariate_dim_field": "past_covariate_dim",
         "architecture_summary": (
             "Masked encoder transformer with patch embeddings and multi-patch-size "
             "attention; any-variate forecasting."
@@ -239,6 +241,7 @@ MODEL_PROPERTIES: dict[str, dict[str, Any]] = {
         "supports_past_covariates": True,
         "univariate_only": False,
         "probabilistic": True,
+        "covariate_dim_field": "past_covariate_dim",
         "architecture_summary": (
             "Moirai 2.0: decoder-only successor to Moirai with the same "
             "past-covariate interface (past_covariate_dim must match the "
@@ -457,11 +460,40 @@ def covariate_config_field(model_name: str) -> str | None:
 
 
 def consumed_covariates(model_name: str, config: Any) -> list[str]:
-    """Covariates the model is configured to consume (before data filtering)."""
+    """Covariates the model is configured to consume (before data filtering).
+
+    A multi-target config (Chronos-2 ``joint_target_cols``) ignores its
+    covariate list and instead conditions on the history of its co-targets, so
+    those co-targets are what it consumes.
+    """
     field = covariate_config_field(model_name)
     if field is None:
         return []
+    if getattr(config, "is_multitarget", False):
+        target = getattr(config, "target_col", None)
+        return [str(c) for c in getattr(config, "joint_target_cols", []) if c != target]
     return [str(c) for c in (getattr(config, field, None) or [])]
+
+
+def covariate_config_overrides(
+    model_name: str, covariates: Iterable[str]
+) -> dict[str, Any]:
+    """Config values that make *model_name* consume exactly *covariates*.
+
+    Sets the model's own covariate field (``input_features`` for TTM,
+    ``covariate_cols`` otherwise) and any channel-count field that must match
+    it (Moirai's ``past_covariate_dim``). Empty for models without past
+    covariates.
+    """
+    field = covariate_config_field(model_name)
+    if field is None:
+        return {}
+    cols = [str(c) for c in covariates]
+    overrides: dict[str, Any] = {field: cols}
+    dim_field = (_model_properties(model_name) or {}).get("covariate_dim_field")
+    if dim_field:
+        overrides[str(dim_field)] = len(cols)
+    return overrides
 
 
 #: ``input_set`` of a run whose model expects covariates the run does not give
@@ -508,6 +540,27 @@ class CovariateCheck:
         """Every reason ``effective`` differs from ``requested``."""
         return self.config_problems + self.data_problems
 
+    def record(self) -> dict[str, Any]:
+        """The covariate fields every run artifact records (see
+        :data:`COVARIATE_RECORD_FIELDS`)."""
+        return {
+            "requested_covariates": list(self.requested),
+            "configured_covariates": list(self.configured),
+            "effective_covariates": list(self.effective),
+            "input_set": self.input_set,
+            "covariate_problems": list(self.problems),
+        }
+
+
+#: Keys of :meth:`CovariateCheck.record`.
+COVARIATE_RECORD_FIELDS = (
+    "requested_covariates",
+    "configured_covariates",
+    "effective_covariates",
+    "input_set",
+    "covariate_problems",
+)
+
 
 def check_covariate_inputs(
     model_name: str,
@@ -552,8 +605,8 @@ def check_covariate_inputs(
         if field == "covariate_cols" and unrequested:
             expects_unrequested = True
             config_problems.append(
-                "the model is configured for covariates that were not requested "
-                f"(it will not receive them): {unrequested}"
+                "the model is configured for covariates that were not requested: "
+                f"{unrequested}"
             )
     return CovariateCheck(
         requested=tuple(req),

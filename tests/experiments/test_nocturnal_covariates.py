@@ -10,10 +10,12 @@ from types import SimpleNamespace
 import pytest
 
 from experiments.nocturnal.covariates import (
+    COVARIATE_RECORD_FIELDS,
     MISMATCH_INPUT_SET,
     MODEL_PROPERTIES,
     bucket_from_covariates,
     check_covariate_inputs,
+    covariate_config_overrides,
     input_set_from_covariates,
     model_supports_past_covariates,
     run_model_label,
@@ -161,6 +163,51 @@ def test_check_covariate_inputs_uses_ttm_input_features() -> None:
     assert ignored.configured == ignored.effective == ("iob",)
     assert ignored.input_set == "iob"
     assert any("not consumed" in p for p in ignored.config_problems)
+
+
+def test_multi_target_chronos2_consumes_its_co_targets() -> None:
+    # Multi-target Chronos-2 ignores covariate_cols and conditions on the
+    # joint co-targets, so those decide the arm.
+    joint = SimpleNamespace(
+        covariate_cols=["iob"],
+        is_multitarget=True,
+        target_col="bg_mM",
+        joint_target_cols=["bg_mM", "cob"],
+    )
+    check = check_covariate_inputs("chronos2", joint, ["iob"], ["iob", "cob"])
+    assert check.consumed == ("cob",)
+    assert check.configured == ()
+    assert any("not consumed" in p for p in check.config_problems)
+    assert check.input_set == MISMATCH_INPUT_SET
+
+    matched = check_covariate_inputs("chronos2", joint, ["cob"], ["cob"])
+    assert matched.configured == ("cob",) and matched.config_problems == ()
+
+
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [
+        ("chronos2", {"covariate_cols": ["iob", "cob"]}),
+        ("ttm", {"input_features": ["iob", "cob"]}),
+        ("moirai", {"covariate_cols": ["iob", "cob"], "past_covariate_dim": 2}),
+        ("moirai2", {"covariate_cols": ["iob", "cob"], "past_covariate_dim": 2}),
+        ("patchtst", {}),
+    ],
+)
+def test_covariate_config_overrides_target_the_models_own_fields(
+    model: str, expected: dict
+) -> None:
+    assert covariate_config_overrides(model, ["iob", "cob"]) == expected
+
+
+def test_covariate_record_lists_every_recorded_field() -> None:
+    check = check_covariate_inputs(
+        "tft", SimpleNamespace(covariate_cols=["iob"]), ["iob", "cob"], ["iob"]
+    )
+    record = check.record()
+    assert tuple(record) == COVARIATE_RECORD_FIELDS
+    assert record["requested_covariates"] == ["iob", "cob"]
+    assert record["covariate_problems"] == list(check.problems)
 
 
 @pytest.mark.parametrize(
