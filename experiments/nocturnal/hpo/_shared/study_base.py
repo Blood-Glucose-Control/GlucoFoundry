@@ -132,9 +132,13 @@ def selection_config(
     """
     data = config.get("data", {}) or {}
     split = ValidationSplitConfig.from_config(data.get("validation"))
+    metric_names, directions = _parse_objectives(config)
     return {
         "model_type": model_type,
         "input_set": config.get("input_set", DEFAULT_INPUT_SET),
+        "objectives": [
+            {"metric": m, "direction": d} for m, d in zip(metric_names, directions)
+        ],
         "data": {
             "datasets": list(data.get("datasets", DEFAULT_DATASETS)),
             "holdout_config_dir": data.get(
@@ -150,6 +154,8 @@ def selection_config(
 _SELECTION_HINTS = {
     "model_type": "Use one study per model family.",
     "input_set": "Use one study per input set.",
+    "objectives": "Use the same primary_metric/objectives and direction for "
+    "every worker, or a new study name.",
     "data": "Use the same datasets and data.validation settings for every "
     "worker, or a new study name.",
 }
@@ -167,7 +173,8 @@ def check_study_compatible(
     Raises:
         ValueError: If the study already has trials scored on the final holdout
             (from before the validation split), or was run with another model
-            family, ``input_set``, or selection data (datasets, holdout config,
+            family, ``input_set``, objective metrics or directions, or
+            selection data (datasets, holdout config,
             forecast length, patient limit or ``data.validation``).
     """
     attrs = study.user_attrs
@@ -200,7 +207,7 @@ def _dashboard_fn(model_name: str, bounds_cls: Type[Any], model_type: str = ""):
             SELECTION_CONFIG_ATTR,
             selection_config(config, model_type or None),
             hint="Every worker of a study must use the same model family, "
-            "input_set, datasets and data.validation settings.",
+            "input_set, objectives, datasets and data.validation settings.",
         )
         metric_names, directions = _parse_objectives(config)
         try:

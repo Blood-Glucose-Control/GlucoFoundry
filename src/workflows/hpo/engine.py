@@ -94,6 +94,12 @@ def parse_set_overrides(items: Sequence[str]) -> Dict[str, Any]:
     """Turn ``["a.b=1", "c=[x, y]"]`` into a nested override dict.
 
     Values are parsed as YAML, so numbers, booleans, lists and ``null`` work.
+    Repeating a key replaces its value, but a key cannot be both a nested
+    override and a value, whichever order they are given in.
+
+    Raises:
+        ValueError: On a malformed item, or a key that conflicts with another
+            override (``a.b=1`` together with ``a=2``).
     """
     overrides: Dict[str, Any] = {}
     for item in items:
@@ -109,6 +115,8 @@ def parse_set_overrides(items: Sequence[str]) -> Dict[str, Any]:
             if not isinstance(child, dict):
                 raise ValueError(f"--set conflicts with another override: {item!r}")
             node = child
+        if isinstance(node.get(parts[-1]), dict):
+            raise ValueError(f"--set conflicts with another override: {item!r}")
         node[parts[-1]] = yaml.safe_load(raw)
     return overrides
 

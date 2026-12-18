@@ -509,6 +509,21 @@ class TestStudyCompatibility:
                 study, {"input_set": "glucose", "data": change}, "tft"
             )
 
+    @pytest.mark.parametrize(
+        "change",
+        [
+            {"primary_metric": "rmse"},
+            {"direction": "maximize"},
+            {"objectives": [{"metric": "wql"}, {"metric": "rmse"}]},
+        ],
+    )
+    def test_refuses_other_objectives(self, change):
+        base = {"input_set": "glucose", "primary_metric": "wql"}
+        study = self._recorded(base)
+        check_study_compatible(study, dict(base), "tft")
+        with pytest.raises(ValueError, match="objectives"):
+            check_study_compatible(study, {**base, **change}, "tft")
+
     def test_refuses_other_model_family(self):
         study = self._recorded({"input_set": "glucose"}, model_type="tft")
         with pytest.raises(ValueError, match="one study per model family"):

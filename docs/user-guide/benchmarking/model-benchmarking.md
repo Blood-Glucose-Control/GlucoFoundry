@@ -43,6 +43,8 @@ python -m experiments.nocturnal.hpo.<family>.study budget --study-name <name>
 
 prints the planned and spent budget as JSON. `--set key=value` overrides any
 config value (dotted keys, YAML values), e.g. `--set data.validation.seed=7`.
+Repeating a key keeps the last value; setting both a key and a key inside it
+(`--set data=null --set data.validation.seed=7`) is an error.
 
 ## Nocturnal sweeps: selection without the holdout
 
@@ -77,10 +79,11 @@ Nocturnal sweeps choose hyperparameters without touching the final holdout
   name>_models/` (unless `output_root` is set), so arms of one family running at
   the same time do not share trial directories.
 - **One selection setup per study.** The study records its model family,
-  `input_set` and selection data (datasets, holdout config, forecast length,
-  patient limit and the resolved `data.validation` settings) as
-  `selection_config`. A worker whose settings differ is refused, so every trial
-  of a study is scored on the same validation population.
+  `input_set`, objectives (metric and direction) and selection data (datasets,
+  holdout config, forecast length, patient limit and the resolved
+  `data.validation` settings) as `selection_config`. A worker whose settings
+  differ is refused, so every trial of a study is scored with the same metric on
+  the same validation population.
 - **Fine-tuning foundation models.** A trial fits whenever the model is not
   zero-shot, or the family's point sets `training_mode: fine_tune` (Chronos-2,
   Moirai, Moirai 2, TimesFM). Those sweeps therefore fine-tune in every trial and

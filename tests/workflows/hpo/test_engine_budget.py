@@ -237,3 +237,26 @@ def test_set_overrides_parse_nested_yaml_values():
         parse_set_overrides(["input_set"])
     with pytest.raises(ValueError, match="empty key"):
         parse_set_overrides(["data..seed=1"])
+
+
+@pytest.mark.parametrize(
+    "items",
+    [
+        ["data.validation.seed=7", "data=null"],
+        ["data=null", "data.validation.seed=7"],
+        ["data.validation.seed=7", "data={datasets: [a]}"],
+    ],
+)
+def test_set_overrides_reject_a_key_that_is_both_nested_and_a_value(items):
+    from src.workflows.hpo.engine import parse_set_overrides
+
+    with pytest.raises(ValueError, match="conflicts"):
+        parse_set_overrides(items)
+
+
+def test_set_overrides_repeated_key_takes_the_last_value():
+    from src.workflows.hpo.engine import parse_set_overrides
+
+    assert parse_set_overrides(["input_set=iob", "input_set=glucose"]) == {
+        "input_set": "glucose"
+    }
