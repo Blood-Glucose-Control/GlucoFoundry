@@ -390,13 +390,16 @@ python -m experiments.nocturnal.covariate_uplift RUN_DIR... \
 in-context and learned use of covariates are different questions. Episodes are
 paired on `(patient_id, anchor)`. If two arms scored different episode sets, the
 pair is skipped with the counts rather than inner-joined; evaluate every arm
-with one `--episode-context-length` so the sets match.
+with one `--episode-context-length` so the sets match. Arms with different
+forecast lengths are skipped as `horizon_mismatch`.
 
 **Coverage gate.** A covariate arm is analysed only when at least
-`--min-covariate-coverage` (default 0.8) of its episodes had every effective
+`--min-covariate-coverage` (default 0.8) of its episodes had every configured
 covariate observed in the model context, from `covariates_present` in
-`episodes.parquet`. Brown 2019 has no COB, for example, so its `iob_cob` arms are
-listed as `low_coverage` instead of reporting an uplift from an empty channel.
+`episodes.parquet`. A run's arm is the one its model was configured for, not the
+subset of covariates the data happened to contain. Brown 2019 has no COB, for
+example, so its `iob_cob` runs stay `iob_cob` and are listed as `low_coverage`
+instead of reporting an uplift from an empty channel.
 
 **Metrics.** Step-weighted MAE and RMSE come from `forecasts.npz` through
 `paired_cluster_ratio_bootstrap`, so every valid forecast step counts once.
@@ -408,9 +411,11 @@ listed as `low_coverage` instead of reporting an uplift from an empty channel.
 - `uplift.csv`: one row per arm and metric, with `n_paired`, `n_patients`,
   `coverage`, both arms' values, the uplift, its CI and p-value.
 - `skipped.csv`: every run or pair left out, with a reason: `no_input_set` (a
-  run from before covariate accounting), `duplicate_runs`, `no_glucose_arm`,
-  `no_effective_covariates`, `episode_mismatch`, `no_coverage_record`,
-  `low_coverage` or `too_few_patients`, plus unreadable artifacts.
+  run from before covariate accounting), `covariate_mismatch` (the model
+  expected covariates the run did not pass), `duplicate_runs`,
+  `no_glucose_arm`, `no_covariates`, `episode_mismatch`, `horizon_mismatch`,
+  `no_coverage_record`, `low_coverage` or `too_few_patients`, plus unreadable
+  artifacts.
 - `glucose_means.csv` and `glucose_ranking_<regime>.csv`: glucose-only
   step-weighted MAE, and a critical-difference ranking per regime when at least
   three models ran on every one of at least two datasets.
@@ -419,7 +424,9 @@ listed as `low_coverage` instead of reporting an uplift from an empty channel.
 from a YAML spec (models, input sets, datasets, and one checkpoint per arm for
 trained models). It prints one `run_evaluation` command per arm with a fixed
 `--episode-context-length`, explicit `--covariate-cols` and
-`--strict-covariates`; `--execute` runs them.
+`--strict-covariates`; `--execute` runs them. `--strict-covariates` stops a run
+whose model would ignore a requested covariate. A covariate missing from a
+dataset does not stop the run; the coverage gate handles it.
 
 Uplifts across models and datasets are not adjusted for multiple comparisons,
 and trained arms are single training runs, so seed variation is not in the CI.

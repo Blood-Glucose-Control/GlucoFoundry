@@ -35,6 +35,8 @@ def _write_run(
     drop: int = 0,
     present: Any = None,
     id_offset: int = 0,
+    horizon: int = HORIZON,
+    summary_extra: Dict[str, Any] | None = None,
 ) -> Path:
     """One run: every episode's forecast is off by *error* at every step."""
     run = root / name
@@ -42,7 +44,7 @@ def _write_run(
     covariates = covariates or []
     keys = [(p, a) for p in PATIENTS for a in NIGHTS][drop:]
     ids = [f"{p}::ep{i + id_offset:03d}" for i, (p, _a) in enumerate(keys)]
-    actuals = np.full((len(keys), HORIZON), 5.0)
+    actuals = np.full((len(keys), horizon), 5.0)
     predictions = actuals + error
     np.savez(
         run / "forecasts.npz",
@@ -69,7 +71,9 @@ def _write_run(
         "model": model,
         "dataset": dataset,
         "mode": mode,
+        "configured_covariates": covariates,
         "effective_covariates": covariates,
+        **(summary_extra or {}),
     }
     if input_set is not None:
         summary["input_set"] = input_set
@@ -174,12 +178,78 @@ class TestUplift:
         assert report.skipped.iloc[0]["reason"] == "no_glucose_arm"
         assert report.skipped.iloc[0]["regime"] == "zero_shot"
 
-    def test_arm_without_effective_covariates(self, tmp_path):
+    def test_arm_without_covariates(self, tmp_path):
         runs = [
             _write_run(tmp_path, "g"),
             _write_run(tmp_path, "c", input_set="iob", covariates=[]),
         ]
-        assert _report(runs).skipped.iloc[0]["reason"] == "no_effective_covariates"
+        assert _report(runs).skipped.iloc[0]["reason"] == "no_covariates"
+
+    def test_missing_channel_is_gated_on_the_configured_covariates(self, tmp_path):
+        # Brown has no COB: the iob_cob run recorded effective ["iob"], but its
+        # model was configured for iob and cob, so it must not pass as an IOB arm.
+        runs = [
+            _write_run(tmp_path, "g"),
+            _write_run(
+                tmp_path,
+                "c",
+                input_set="iob_cob",
+                covariates=["iob", "cob"],
+                present="iob",
+                summary_extra={"effective_covariates": ["iob"]},
+            ),
+        ]
+        report = _report(runs)
+        assert report.uplift.empty
+        row = report.skipped.iloc[0]
+        assert row["reason"] == "low_coverage"
+        assert "iob, cob" in row["detail"]
+
+    def test_older_runs_fall_back_to_requested_covariates(self, tmp_path):
+        run = _write_run(
+            tmp_path,
+            "c",
+            input_set="iob_cob",
+            covariates=["iob", "cob"],
+            present="iob",
+        )
+        summary_path = run / "results_summary.json"
+        summary = json.loads(summary_path.read_text())
+        del summary["configured_covariates"]
+        summary["requested_covariates"] = ["iob", "cob"]
+        summary["effective_covariates"] = ["iob"]
+        summary_path.write_text(json.dumps(summary))
+        report = _report([_write_run(tmp_path, "g"), run])
+        assert report.skipped.iloc[0]["reason"] == "low_coverage"
+
+    def test_mismatched_runs_are_never_paired(self, tmp_path):
+        runs = [
+            _write_run(tmp_path, "g"),
+            _write_run(
+                tmp_path,
+                "c",
+                input_set="mismatch",
+                summary_extra={"covariate_problems": ["trained with iob"]},
+            ),
+        ]
+        report = _report(runs)
+        assert report.uplift.empty
+        row = report.skipped.iloc[0]
+        assert row["reason"] == "covariate_mismatch"
+        assert row["detail"] == "trained with iob"
+
+    def test_different_horizons_are_not_paired(self, tmp_path):
+        runs = [
+            _write_run(tmp_path, "g"),
+            _write_run(
+                tmp_path, "c", input_set="iob", covariates=["iob"], horizon=HORIZON + 2
+            ),
+        ]
+        report = _report(runs)
+        assert report.uplift.empty
+        row = report.skipped.iloc[0]
+        assert row["reason"] == "horizon_mismatch"
+        assert f"{HORIZON} steps" in row["detail"]
 
     def test_unreadable_run(self, tmp_path):
         (tmp_path / "empty").mkdir()

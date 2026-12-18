@@ -16,13 +16,17 @@ Policy:
 - Episodes are paired on ``(patient_id, anchor)``. Arms evaluated on different
   episode sets are not inner-joined: the pair is skipped with the counts, so a
   mismatch is visible. Run every arm with the same ``--episode-context-length``.
-- A covariate arm enters only when at least ``min_covariate_coverage`` of the
-  paired episodes had every effective covariate observed in the model context
-  (``covariates_present`` in ``episodes.parquet``). Datasets without the data
-  (for example Brown 2019 has no COB) are listed in ``skipped`` with their
-  coverage instead.
+  Arms with different forecast lengths are skipped too.
+- A run's arm and covariates are the ones the model was configured with
+  (``input_set`` and ``configured_covariates``), not the subset the data
+  happened to contain. A covariate arm enters only when at least
+  ``min_covariate_coverage`` of the paired episodes had every configured
+  covariate observed in the model context (``covariates_present`` in
+  ``episodes.parquet``). Datasets without the data (for example Brown 2019 has
+  no COB) are listed in ``skipped`` as ``low_coverage`` instead.
 - Runs without a recorded ``input_set`` (from before covariate accounting)
-  can't be placed in an arm and are skipped.
+  can't be placed in an arm and are skipped, as are runs whose model expected
+  covariates the run did not pass (``input_set`` ``mismatch``).
 
 Step-weighted MAE and RMSE come from ``forecasts.npz`` (each valid forecast
 step counts once); any per-episode metric in ``episodes.parquet`` (e.g.
@@ -58,6 +62,9 @@ from src.evaluation.stats import (
 log = logging.getLogger(__name__)
 
 GLUCOSE = "glucose"
+#: ``input_set`` of a run whose model expected covariates it was not given
+#: (see ``experiments.nocturnal.covariates.MISMATCH_INPUT_SET``).
+MISMATCH = "mismatch"
 DEFAULT_MIN_COVARIATE_COVERAGE = 0.8
 STEP_METRICS = ("mae", "rmse")
 
@@ -99,7 +106,8 @@ class ArmRun:
     ``episodes`` has one row per evaluated episode (at least one valid step):
     ``patient_id``, ``anchor``, ``n_valid_steps``, ``sum_abs_err``,
     ``sum_sq_err``, ``covariates_present`` (or missing) and any requested
-    per-episode metrics.
+    per-episode metrics. ``covariates`` are the ones the model was configured
+    with; ``horizon`` is the forecast length in steps.
     """
 
     run_id: str
@@ -109,6 +117,7 @@ class ArmRun:
     input_set: str
     covariates: tuple[str, ...]
     episodes: pd.DataFrame
+    horizon: int = 0
 
 
 @dataclass(frozen=True)
@@ -171,7 +180,18 @@ def load_arm_runs(
                 **keys,
             )
             continue
-        covariates = tuple(summary.get("effective_covariates") or ())
+        if input_set == MISMATCH:
+            _skip(
+                skipped,
+                "covariate_mismatch",
+                run_id=run.run_id,
+                detail="; ".join(summary.get("covariate_problems") or ())
+                or "the model expected covariates the run did not pass",
+                input_set=input_set,
+                **keys,
+            )
+            continue
+        covariates = _arm_covariates(summary)
 
         valid = np.isfinite(run.predictions) & np.isfinite(run.actuals)
         errors = np.where(valid, run.predictions - run.actuals, 0.0)
@@ -210,10 +230,23 @@ def load_arm_runs(
                 input_set=str(input_set),
                 covariates=covariates,
                 episodes=episodes,
+                horizon=int(run.predictions.shape[1]),
                 **keys,
             )
         )
     return runs, skipped
+
+
+def _arm_covariates(summary: dict[str, Any]) -> tuple[str, ...]:
+    """Covariates the run's model was configured with.
+
+    Runs recorded before ``configured_covariates`` existed fall back to the
+    requested covariates, then to the effective ones.
+    """
+    for key in ("configured_covariates", "requested_covariates"):
+        if summary.get(key) is not None:
+            return tuple(str(c) for c in summary[key])
+    return tuple(str(c) for c in summary.get("effective_covariates") or ())
 
 
 def covariate_coverage(episodes: pd.DataFrame, covariates: Sequence[str]) -> float:
@@ -419,8 +452,20 @@ def covariate_uplift(
             if not arm.covariates:
                 _skip(
                     skipped,
-                    "no_effective_covariates",
+                    "no_covariates",
                     run_id=arm.run_id,
+                    **arm_keys,
+                )
+                continue
+            if arm.horizon != glucose.horizon:
+                _skip(
+                    skipped,
+                    "horizon_mismatch",
+                    run_id=arm.run_id,
+                    detail=(
+                        f"glucose arm forecasts {glucose.horizon} steps, covariate "
+                        f"arm {arm.horizon}; use one --forecast-length"
+                    ),
                     **arm_keys,
                 )
                 continue

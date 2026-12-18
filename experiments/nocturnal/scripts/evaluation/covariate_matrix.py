@@ -6,7 +6,11 @@
 Every (model, input set, dataset) arm is evaluated with the same
 ``--episode-context-length``, so all arms score the same episodes and the
 uplift report can pair them. Covariates are passed explicitly with
-``--strict-covariates``, so an arm can't silently run glucose-only.
+``--strict-covariates``, so a model that would ignore a requested covariate
+fails instead of silently running another arm. A requested covariate the
+dataset lacks (COB in Brown 2019) does not fail: the run keeps its arm and
+records per-episode coverage, and the uplift report lists it as
+``low_coverage``.
 
 Spec (YAML)::
 
