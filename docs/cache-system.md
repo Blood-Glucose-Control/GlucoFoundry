@@ -19,7 +19,7 @@ cache/
                 ├── snapshots/
                 │   └── <snapshot_id>/   # one complete processed dataset
                 │       ├── manifest.json
-                │       └── ...          # patient files (layout named in the manifest)
+                │       └── patients/    # batch-00000.parquet, ... (default layout)
                 └── patient_tables/      # derived demographics tables
 ```
 
@@ -55,13 +55,49 @@ superseded snapshot stays on disk until it is deleted.
 
 Writers:
 
-- `save_full_processed_data(dataset, data)` writes one CSV per patient
-  (`<patient_id>_full.csv`, layout `patient_csv`). It raises on empty
-  data, and it rejects patient ids that cannot be file names.
+- `save_full_processed_data(dataset, data)` writes the `patient_parquet`
+  layout (below). It raises on empty data, and it rejects patient ids that
+  cannot be file names.
+- `layout="patient_csv"` writes one CSV per patient (`<patient_id>_full.csv`),
+  the format used before #196. It is kept for benchmark comparisons, and
+  `load_processed_data` reads either layout.
 - Loaders with their own layout, such as Metabonet's per-patient Parquet
   fragments plus static-covariate tables, write under `writer.path`, set
   `writer.patient_count`, and record their options in `writer.extra`. Metabonet
   reprocesses when `split_static_covariates` differs from the snapshot's.
+
+### Batched Parquet layout
+
+`patient_parquet` stores patients back to back in a few Parquet files under
+`patients/`, sorted by patient. A file is closed once it holds about a million
+rows. Each row carries `__index__` (the frame's index) and `__patient_id__`, so
+the files can be queried directly, for example with DuckDB or
+`pd.read_parquet`. The file metadata lists each patient's row count, columns
+and dtypes. A cached load reads each file once and splits it back into one
+frame per patient, so:
+
+- each patient keeps its own columns, column order and dtypes; a column missing
+  for one patient is not added to it;
+- an integer, boolean or all-missing column that a file stores in a wider type
+  because of another patient is cast back;
+- text columns come back in the running pandas version's string dtype
+  (`object` under pandas 2, `str` under pandas 3);
+- the index is a `DatetimeIndex` named `datetime`, normalised as the CSV cache
+  did it;
+- patients come back in the same order as from the CSV cache, which sorted by
+  `<patient_id>_full.csv`. Patient holdout selection samples from this order,
+  so cached splits do not change.
+
+Two patients whose shared column has incompatible types (numbers in one, text
+in the other) go into separate files. The writer rejects frames it cannot store
+faithfully: non-string or duplicate column names, a `MultiIndex`, the reserved
+names above, and `object` columns that mix numbers and text.
+
+With `keep_columns`, only those columns (plus the index) are read from disk.
+
+At 100k synthetic patients (`scripts/data_processing/bench_loader_scaling.py`),
+the batched layout saves in 37 s instead of 137 s and loads in 23 s instead
+of 218 s. It uses 30 files (248 MB) instead of 100,001 (1.8 GB).
 
 No code outside `CacheManager` builds a processed path;
 `tests/cache_manager/test_processed_snapshots.py` scans `src/`, `experiments/`
@@ -71,8 +107,8 @@ A processed directory without `CURRENT` counts as missing. That includes a
 cache written before snapshots existed: the loader logs a warning naming the
 old files and reprocesses into a snapshot. The old files are not deleted, so
 remove them by hand once the snapshot exists. A snapshot whose manifest has
-another format version, or whose patient files don't match its patient count,
-also counts as missing.
+another format version, or whose patient files are missing, unreadable or don't
+match its patient count, also counts as missing.
 
 ## How raw data is resolved
 

@@ -21,7 +21,13 @@ Processed data is published as immutable snapshots:
         CURRENT                 # id of the snapshot readers use
         snapshots/{id}/         # one complete processed dataset
             manifest.json
-            ...                 # patient files, in the layout the manifest names
+            patients/batch-00000.parquet ...  # the default layout (see below)
+
+Patient frames are stored by default in the :data:`PATIENT_PARQUET_LAYOUT`: a few
+Parquet files, each holding many patients' rows one after another, with each
+patient's row count, columns and dtypes in the file's metadata. Loading reads
+each file once and slices it back into one frame per patient. Datasets with
+their own layout (MetaboNet) name it in the manifest instead.
 
 Writers build a snapshot in ``snapshots/{id}.tmp/`` (see
 :meth:`CacheManager.write_snapshot`), rename it into place and then replace
@@ -45,6 +51,7 @@ from typing import Any, Callable, Dict, Iterator, List, Literal, Optional
 import numpy as np
 import pandas as pd
 import pyarrow as pa
+import pyarrow.parquet as pq
 
 from ..utils.git_info import get_git_commit_hash
 from ..utils.os_helper import get_project_root
@@ -75,10 +82,31 @@ CURRENT_SNAPSHOT_FILE = "CURRENT"
 SNAPSHOT_MANIFEST_FILE = "manifest.json"
 #: Bumped whenever snapshots written by older code must no longer be read.
 SNAPSHOT_FORMAT_VERSION = 1
-#: Layout written by :meth:`SnapshotWriter.write_patient`: one CSV per patient.
+#: Default layout: patients stored back to back in batched Parquet files.
+PATIENT_PARQUET_LAYOUT = "patient_parquet"
+#: One CSV per patient (the pre-#196 format; kept for comparison benchmarks).
 PATIENT_CSV_LAYOUT = "patient_csv"
+#: Layouts :meth:`SnapshotWriter.write_patient` and :meth:`CacheManager.load_processed_data` handle.
+PATIENT_LAYOUTS = (PATIENT_PARQUET_LAYOUT, PATIENT_CSV_LAYOUT)
 #: File-name suffix of a patient's CSV in the :data:`PATIENT_CSV_LAYOUT` layout.
 PATIENT_CSV_SUFFIX = "_full.csv"
+#: Snapshot subdirectory holding the :data:`PATIENT_PARQUET_LAYOUT` batch files.
+PATIENT_BATCHES_DIRNAME = "patients"
+#: A batch file is closed once it holds at least this many rows.
+DEFAULT_PATIENT_BATCH_ROWS = 1_000_000
+_BATCH_FILE_GLOB = "batch-*.parquet"
+#: Column holding each row's index value in a batch file.
+_BATCH_INDEX_COLUMN = "__index__"
+#: Column naming each row's patient in a batch file (for external tools; readers use the metadata).
+_BATCH_PATIENT_COLUMN = "__patient_id__"
+_BATCH_RESERVED_COLUMNS = (_BATCH_INDEX_COLUMN, _BATCH_PATIENT_COLUMN)
+#: Parquet key-value metadata key listing a batch file's patients and their schemas.
+_BATCH_METADATA_KEY = b"glucofoundry.patients"
+#: Dtype kinds restored on load when a batch stored the column in a wider type
+#: (bool, ints, floats, datetimes, timedeltas). Text and other extension dtypes are
+#: left as read, so a cache written under one pandas version reads natively under
+#: another (``object`` under pandas 2, ``str`` under pandas 3).
+_RESTORABLE_DTYPE_KINDS = frozenset("biufMm")
 _SNAPSHOT_TMP_SUFFIX = ".tmp"
 #: Files a pre-snapshot processed cache kept directly in the policy directory.
 _LEGACY_PROCESSED_PATTERNS = (
@@ -141,8 +169,8 @@ class ProcessedSnapshot:
 class SnapshotWriter:
     """Builds one snapshot in a private directory; see :meth:`CacheManager.write_snapshot`.
 
-    Writers using the :data:`PATIENT_CSV_LAYOUT` call :meth:`write_patient`. Writers
-    with their own layout write files under :attr:`path`, call
+    Writers using one of the :data:`PATIENT_LAYOUTS` call :meth:`write_patient`.
+    Writers with their own layout write files under :attr:`path`, call
     :meth:`record_columns` for the frames they write and set :attr:`patient_count`.
     Nothing is visible to readers until the ``with`` block exits without error.
     """
@@ -154,35 +182,258 @@ class SnapshotWriter:
     extra: dict[str, Any] = field(default_factory=dict)
     #: Column name -> dtype across every frame written (``"mixed"`` on disagreement).
     columns: dict[str, str] = field(default_factory=dict)
+    #: :data:`PATIENT_PARQUET_LAYOUT` only: rows after which a batch file is closed.
+    batch_rows: int = DEFAULT_PATIENT_BATCH_ROWS
     #: The published snapshot, set once the ``with`` block has exited successfully.
     snapshot: ProcessedSnapshot | None = field(default=None, init=False)
     _patients: set[str] = field(default_factory=set, init=False, repr=False)
+    _batch: list[tuple[str, pa.Table, dict[str, Any]]] = field(
+        default_factory=list, init=False, repr=False
+    )
+    _batch_schema: pa.Schema | None = field(default=None, init=False, repr=False)
+    _batch_rows: int = field(default=0, init=False, repr=False)
+    _batch_files: int = field(default=0, init=False, repr=False)
 
     def record_columns(self, frame: pd.DataFrame) -> None:
         """Add ``frame``'s columns and dtypes to the manifest's column schema."""
-        for name, dtype in frame.dtypes.items():
-            key, value = str(name), str(dtype)
+        self._record_dtypes(
+            [str(name) for name in frame.columns], [str(d) for d in frame.dtypes]
+        )
+
+    def _record_dtypes(self, names: list[str], dtypes: list[str]) -> None:
+        for key, value in zip(names, dtypes):
             if self.columns.setdefault(key, value) != value:
                 self.columns[key] = "mixed"
 
     def write_patient(self, patient_id: str, frame: pd.DataFrame) -> None:
-        """Write one patient's processed frame (index included) as CSV."""
-        if self.layout != PATIENT_CSV_LAYOUT:
+        """Write one patient's processed frame, index included."""
+        if self.layout not in PATIENT_LAYOUTS:
             raise ValueError(
-                f"write_patient writes the {PATIENT_CSV_LAYOUT!r} layout, "
+                f"write_patient writes the {PATIENT_LAYOUTS} layouts, "
                 f"not {self.layout!r}"
             )
         _check_path_component(patient_id, "Patient id")
         if patient_id in self._patients:
             raise ValueError(f"Patient {patient_id!r} written twice to one snapshot")
-        frame.to_csv(self.path / f"{patient_id}{PATIENT_CSV_SUFFIX}", index=True)
+        dtypes = [str(dtype) for dtype in frame.dtypes]
+        if self.layout == PATIENT_CSV_LAYOUT:
+            frame.to_csv(self.path / f"{patient_id}{PATIENT_CSV_SUFFIX}", index=True)
+        else:
+            self._add_to_batch(patient_id, frame, dtypes)
         self._patients.add(patient_id)
         self.patient_count = len(self._patients)
-        self.record_columns(frame)
+        self._record_dtypes([str(name) for name in frame.columns], dtypes)
 
     def write_patients(self, data: dict[str, pd.DataFrame]) -> None:
-        for patient_id, frame in data.items():
-            self.write_patient(patient_id, frame)
+        # Legacy read order (see _patient_order), so batches hold neighbours.
+        for patient_id in sorted(data, key=_patient_order):
+            self.write_patient(patient_id, data[patient_id])
+
+    def finish(self) -> None:
+        """Write anything still buffered; called by :meth:`CacheManager.write_snapshot`."""
+        self._flush_batch()
+
+    def _add_to_batch(
+        self, patient_id: str, frame: pd.DataFrame, dtypes: list[str]
+    ) -> None:
+        table, spec = _patient_table(patient_id, frame, dtypes)
+        schema = table.schema
+        if self._batch_schema is not None:
+            try:
+                schema = pa.unify_schemas(
+                    [self._batch_schema, schema], promote_options="permissive"
+                )
+            except (pa.ArrowTypeError, pa.ArrowInvalid):
+                # Same column, incompatible types (e.g. numbers vs text): new file.
+                self._flush_batch()
+        self._batch.append((patient_id, table, spec))
+        self._batch_schema = schema
+        self._batch_rows += table.num_rows
+        if self._batch_rows >= self.batch_rows:
+            self._flush_batch()
+
+    def _flush_batch(self) -> None:
+        if not self._batch:
+            return
+        specs: list[dict[str, Any]] = []
+        spec_index: dict[str, int] = {}
+        patients = []
+        for patient_id, table, spec in self._batch:
+            key = json.dumps(spec, sort_keys=True)
+            if key not in spec_index:
+                spec_index[key] = len(specs)
+                specs.append(spec)
+            patients.append([patient_id, table.num_rows, spec_index[key]])
+        table = pa.concat_tables(
+            [table for _, table, _ in self._batch], promote_options="permissive"
+        )
+        table = table.replace_schema_metadata(
+            {_BATCH_METADATA_KEY: json.dumps({"schemas": specs, "patients": patients})}
+        )
+        batch_dir = self.path / PATIENT_BATCHES_DIRNAME
+        batch_dir.mkdir(exist_ok=True)
+        pq.write_table(
+            table,
+            batch_dir / f"batch-{self._batch_files:05d}.parquet",
+            row_group_size=max(table.num_rows, 1),
+        )
+        self._batch_files += 1
+        self._batch, self._batch_schema, self._batch_rows = [], None, 0
+
+
+def _patient_order(patient_id: str) -> str:
+    """Sort key giving the order the one-CSV-per-patient cache returned patients in.
+
+    That cache listed ``<id>_full.csv`` files alphabetically, so ``"p10"`` came
+    before ``"p1"``. Patient holdout selection samples from the dict's key order,
+    so keeping it keeps cached splits unchanged.
+    """
+    return f"{patient_id}{PATIENT_CSV_SUFFIX}"
+
+
+def _patient_table(
+    patient_id: str, frame: pd.DataFrame, dtypes: list[str]
+) -> tuple[pa.Table, dict[str, Any]]:
+    """One patient's frame as an Arrow table, plus what is needed to rebuild it exactly.
+
+    Entirely missing columns are stored with Arrow's null type, which merges with
+    any other patient's type for that column; the recorded dtype restores them.
+    """
+    columns = list(frame.columns)
+    bad = [c for c in columns if not isinstance(c, str) or c in _BATCH_RESERVED_COLUMNS]
+    if (
+        bad
+        or len(set(columns)) != len(columns)
+        or isinstance(frame.index, pd.MultiIndex)
+    ):
+        raise ValueError(
+            f"Cannot cache patient {patient_id!r}: columns must be unique strings "
+            f"other than {_BATCH_RESERVED_COLUMNS} and the index a single level "
+            f"(offending columns: {bad})"
+        )
+    spec = {
+        "columns": columns,
+        "dtypes": dtypes,
+        "index_name": frame.index.name,
+        "index_dtype": str(frame.index.dtype),
+    }
+    rows = len(frame)
+    arrays = []
+    # Column by column: Table.from_pandas' metadata handling costs ~1 ms per patient.
+    for name, values in ((_BATCH_INDEX_COLUMN, frame.index), *frame.items()):
+        try:
+            array = pa.Array.from_pandas(values)
+        except (pa.ArrowException, ValueError, TypeError) as exc:
+            raise ValueError(
+                f"Cannot cache column {name!r} of patient {patient_id!r} as "
+                f"Parquet: {exc}"
+            ) from exc
+        arrays.append(pa.nulls(rows) if rows and array.null_count == rows else array)
+    arrays.append(pa.repeat(pa.scalar(patient_id, pa.string()), rows))
+    names = [_BATCH_INDEX_COLUMN, *columns, _BATCH_PATIENT_COLUMN]
+    return pa.Table.from_arrays(arrays, names=names), spec
+
+
+def _restorable_dtype(dtype_name: str, read_dtype: Any) -> np.dtype | None:
+    """The NumPy dtype to cast a read column back to, or None to keep it as read.
+
+    A batch can widen a patient's column (ints to floats beside a patient with
+    gaps, an all-missing float column to text beside a patient with text).
+    """
+    if str(read_dtype) == dtype_name:
+        return None
+    try:
+        dtype = np.dtype(dtype_name)
+    except TypeError:
+        return None  # extension dtypes (strings, categories, tz-aware) read as stored
+    return dtype if dtype.kind in _RESTORABLE_DTYPE_KINDS else None
+
+
+def _cast_or_keep(values: Any, dtype: np.dtype | None) -> Any:
+    if dtype is None:
+        return values
+    try:
+        return values.astype(dtype)
+    except (TypeError, ValueError):
+        return values
+
+
+def _with_datetime_index(frame: pd.DataFrame, origin: Path) -> pd.DataFrame:
+    """Give ``frame`` a ``datetime``-named DatetimeIndex, as the CSV cache did."""
+    if isinstance(frame.index, pd.DatetimeIndex):
+        if "datetime" in frame.columns:
+            frame = frame.drop(columns="datetime")
+    else:
+        source = frame["datetime"] if "datetime" in frame.columns else frame.index
+        try:
+            index = pd.DatetimeIndex(pd.to_datetime(source, format="mixed"))
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"Failed parsing cached datetime values in {origin}"
+            ) from exc
+        frame = frame.drop(columns="datetime", errors="ignore")
+        frame.index = index
+    frame.index.name = "datetime"
+    return frame
+
+
+def _read_patient_batch(
+    path: Path, keep_columns: List[str] | None
+) -> dict[str, pd.DataFrame]:
+    """Read one batch file and split it back into one frame per patient."""
+    parquet_file = pq.ParquetFile(path)
+    schema = parquet_file.schema_arrow
+    metadata = json.loads((schema.metadata or {})[_BATCH_METADATA_KEY])
+    wanted = None if keep_columns is None else {*keep_columns, "datetime"}
+    read = [
+        name
+        for name in schema.names
+        if name == _BATCH_INDEX_COLUMN
+        or (name != _BATCH_PATIENT_COLUMN and (wanted is None or name in wanted))
+    ]
+    table = parquet_file.read(columns=read)
+    combined = table.to_pandas()
+    del table
+    all_index = pd.Index(combined.pop(_BATCH_INDEX_COLUMN))
+    plans = []
+    for spec in metadata["schemas"]:
+        present = [
+            (column, dtype)
+            for column, dtype in zip(spec["columns"], spec["dtypes"])
+            if column in combined.columns
+        ]
+        casts = [
+            (column, cast)
+            for column, dtype in present
+            if (cast := _restorable_dtype(dtype, combined[column].dtype)) is not None
+        ]
+        positions = [combined.columns.get_loc(column) for column, _ in present]
+        plans.append(
+            (
+                # A plain slice when the patient has every column, in order: much
+                # cheaper than a column take on each of thousands of patients.
+                slice(None)
+                if positions == list(range(combined.shape[1]))
+                else positions,
+                casts,
+                spec["index_name"],
+                _restorable_dtype(spec["index_dtype"], all_index.dtype),
+            )
+        )
+    out: dict[str, pd.DataFrame] = {}
+    start = 0
+    for patient_id, rows, spec_id in metadata["patients"]:
+        positions, casts, index_name, index_cast = plans[spec_id]
+        stop = start + rows
+        frame = combined.iloc[start:stop, positions].copy()
+        for column, dtype in casts:
+            frame[column] = _cast_or_keep(frame[column], dtype)
+        frame.index = _cast_or_keep(all_index[start:stop], index_cast).rename(
+            index_name
+        )
+        out[str(patient_id)] = _with_datetime_index(frame, path)
+        start = stop
+    return out
 
 
 def read_current_snapshot(processed_root: Path) -> ProcessedSnapshot | None:
@@ -519,7 +770,7 @@ class CacheManager:
 
     @contextmanager
     def write_snapshot(
-        self, dataset_name: str, *, layout: str = PATIENT_CSV_LAYOUT
+        self, dataset_name: str, *, layout: str = PATIENT_PARQUET_LAYOUT
     ) -> Iterator[SnapshotWriter]:
         """Build a processed snapshot and publish it when the block exits cleanly.
 
@@ -545,6 +796,7 @@ class CacheManager:
         writer = SnapshotWriter(path=tmp_dir, layout=layout)
         try:
             yield writer
+            writer.finish()
             if not writer.patient_count:
                 raise ValueError(
                     f"Refusing to publish an empty processed snapshot for {dataset_name}"
@@ -585,7 +837,11 @@ class CacheManager:
         )
 
     def save_full_processed_data(
-        self, dataset_name: str, data: dict[str, pd.DataFrame]
+        self,
+        dataset_name: str,
+        data: dict[str, pd.DataFrame],
+        *,
+        layout: str = PATIENT_PARQUET_LAYOUT,
     ):
         """
         Save full processed data (before train/validation split) as a new snapshot.
@@ -598,8 +854,9 @@ class CacheManager:
         Args:
             dataset_name (str): Name of the dataset
             data (dict[str, pd.DataFrame]): Dictionary mapping patient_id -> DataFrame
+            layout: One of :data:`PATIENT_LAYOUTS`; the default stores batched Parquet.
         """
-        with self.write_snapshot(dataset_name) as writer:
+        with self.write_snapshot(dataset_name, layout=layout) as writer:
             writer.write_patients(data)
 
     def _load_cached_patient_csv(
@@ -771,7 +1028,7 @@ class CacheManager:
     def load_processed_data(
         self,
         dataset_name: str,
-        file_format: str = "csv",
+        file_format: str | None = None,
         keep_columns: List[str] | None = None,
     ) -> dict[str, pd.DataFrame] | None:
         """
@@ -779,26 +1036,28 @@ class CacheManager:
 
         Args:
             dataset_name (str): Name of the dataset
-            file_format (str): Kept for compatibility; only ``"csv"`` is supported.
+            file_format: Ignored; the snapshot's manifest names its layout.
             keep_columns: Columns to read (the datetime column is always read).
 
         Returns:
             Dictionary with patient IDs as keys and DataFrames as values, or None when
-            there is no usable snapshot (the caller should reprocess).
+            there is no usable snapshot (the caller should reprocess). Patients come
+            back in the order the one-CSV-per-patient cache listed them.
 
         Raises:
             ValueError: If the current snapshot uses a layout other than
-                :data:`PATIENT_CSV_LAYOUT` (such datasets read their own layout).
+                :data:`PATIENT_LAYOUTS` (such datasets read their own layout).
         """
-        if file_format != "csv":
-            return None
+        del file_format
         snapshot = self.current_snapshot(dataset_name)
         if snapshot is None:
             return None
+        if snapshot.layout == PATIENT_PARQUET_LAYOUT:
+            return self._load_patient_batches(snapshot, keep_columns)
         if snapshot.layout != PATIENT_CSV_LAYOUT:
             raise ValueError(
                 f"Processed snapshot {snapshot.path} uses the {snapshot.layout!r} "
-                f"layout, not {PATIENT_CSV_LAYOUT!r}"
+                f"layout, not one of {PATIENT_LAYOUTS}"
             )
         csv_files = sorted(snapshot.path.glob(f"*{PATIENT_CSV_SUFFIX}"))
         if len(csv_files) != snapshot.patient_count:
@@ -812,6 +1071,32 @@ class CacheManager:
                 csv_file, keep_columns=keep_columns
             )
             for csv_file in csv_files
+        }
+
+    @staticmethod
+    def _load_patient_batches(
+        snapshot: ProcessedSnapshot, keep_columns: List[str] | None
+    ) -> dict[str, pd.DataFrame] | None:
+        """Read a :data:`PATIENT_PARQUET_LAYOUT` snapshot; None if it is damaged."""
+        files = sorted((snapshot.path / PATIENT_BATCHES_DIRNAME).glob(_BATCH_FILE_GLOB))
+        data: dict[str, pd.DataFrame] = {}
+        try:
+            for batch_file in files:
+                data.update(_read_patient_batch(batch_file, keep_columns))
+        except (OSError, KeyError, json.JSONDecodeError, pa.ArrowException) as exc:
+            logger.warning(
+                f"Unreadable processed snapshot {snapshot.path} ({exc}); reprocessing"
+            )
+            return None
+        if len(data) != snapshot.patient_count:
+            logger.warning(
+                f"Processed snapshot {snapshot.path} lists {snapshot.patient_count} "
+                f"patients but its batch files hold {len(data)}; reprocessing"
+            )
+            return None
+        return {
+            patient_id: data[patient_id]
+            for patient_id in sorted(data, key=_patient_order)
         }
 
     def load_nested_test_data(
