@@ -572,13 +572,20 @@ def read_current_snapshot(processed_root: Path) -> ProcessedSnapshot | None:
 
 
 def _mark_superseded(snapshot_dir: Path) -> None:
-    """Record when *snapshot_dir* stopped being current (kept if already set)."""
-    marker = snapshot_dir / SUPERSEDED_MARKER
-    if marker.exists():
+    """Record when *snapshot_dir* stopped being current (kept if already set).
+
+    The marker is replaced atomically, so it is either absent or complete; one
+    that cannot be parsed (e.g. written by older code) is rewritten.
+    """
+    if _superseded_at(snapshot_dir) is not None:
         return
+    marker = snapshot_dir / SUPERSEDED_MARKER
+    tmp = snapshot_dir / f"{SUPERSEDED_MARKER}.{uuid.uuid4().hex}.tmp"
     try:
-        marker.write_text(datetime.now(timezone.utc).isoformat(), encoding="utf-8")
+        tmp.write_text(datetime.now(timezone.utc).isoformat(), encoding="utf-8")
+        os.replace(tmp, marker)
     except OSError as exc:
+        tmp.unlink(missing_ok=True)
         logger.warning(f"Could not mark {snapshot_dir} as superseded: {exc}")
 
 
@@ -1457,6 +1464,9 @@ class CacheManager:
     def clear_cache(self, dataset_name: Optional[str] = None):
         """
         Clear cache for a specific dataset or all datasets.
+
+        Deletes raw data, every processed snapshot and the processing lock file,
+        so run it only when no job is reading or processing the dataset.
 
         Args:
             dataset_name (Optional[str]): Name of the dataset to clear, or None for all

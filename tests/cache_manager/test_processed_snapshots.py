@@ -8,6 +8,7 @@ import json
 import logging
 import multiprocessing
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
@@ -467,6 +468,58 @@ def test_concurrent_cold_starts_process_once(tmp_path: Path) -> None:
     assert counter.read_text().splitlines() == ["processed"]
 
 
+class _PublishedWhileWaiting(CacheManager):
+    """Publishes a snapshot the first time the lock is taken, as a concurrent
+    writer that finishes while this process waits would; records whether the
+    lock was held during cached reads."""
+
+    def __init__(self, cache_root: str) -> None:
+        super().__init__(cache_root=cache_root)
+        self.published = False
+        self.reads_under_lock: list[bool] = []
+
+    @contextmanager
+    def processing_lock(self, dataset_name: str):
+        with super().processing_lock(dataset_name):
+            if not self.published:
+                self.published = True
+                self.save_full_processed_data(DATASET, {"p1": _frame(7.0)})
+            yield
+
+    def load_processed_data(self, *args, **kwargs):
+        self.reads_under_lock.append(bool(cache_module._held_flocks))
+        return super().load_processed_data(*args, **kwargs)
+
+
+def test_waiters_read_a_published_snapshot_after_releasing_the_lock(
+    tmp_path: Path,
+) -> None:
+    counter = tmp_path / "counter.txt"
+    loader = _CountingLoader(str(tmp_path), str(counter))
+    manager = _PublishedWhileWaiting(str(tmp_path))
+    loader.cache_manager = manager
+    loader.load_data()
+    assert not counter.exists()  # it did not process
+    assert loader.processed_data["p1"]["bg_mM"].iloc[0] == 7.0
+    assert manager.reads_under_lock == [False]
+
+
+def test_a_damaged_snapshot_seen_before_waiting_is_reprocessed(
+    tmp_path: Path,
+) -> None:
+    counter = tmp_path / "counter.txt"
+    manager = CacheManager(cache_root=str(tmp_path))
+    manager.save_full_processed_data(DATASET, {"p1": _frame(5.0)})
+    snapshot = manager.current_snapshot(DATASET)
+    assert snapshot is not None
+    for batch in (snapshot.path / PATIENT_BATCHES_DIRNAME).iterdir():
+        batch.write_bytes(b"not parquet")
+    loader = _CountingLoader(str(tmp_path), str(counter))
+    loader.load_data()
+    assert counter.read_text().splitlines() == ["processed"]
+    assert manager.current_snapshot(DATASET) != snapshot
+
+
 def test_use_cached_false_still_reprocesses(tmp_path: Path) -> None:
     counter = tmp_path / "counter.txt"
     _CountingLoader(str(tmp_path), str(counter)).load_data()
@@ -513,6 +566,21 @@ def test_publishing_collects_expired_snapshots(
     # because retention is zero; the current one always stays.
     assert _snapshot_dirs(manager) == [third.snapshot_id]
     assert second.snapshot_id != third.snapshot_id
+
+
+@pytest.mark.parametrize("marker", ["", "2024-01-0"], ids=["empty", "truncated"])
+def test_gc_repairs_an_unreadable_superseded_marker(
+    manager: CacheManager, marker: str
+) -> None:
+    manager.save_full_processed_data(DATASET, {"p1": _frame(5.0)})
+    first = manager.current_snapshot(DATASET)
+    manager.save_full_processed_data(DATASET, {"p1": _frame(6.0)})
+    path = first.path / cache_module.SUPERSEDED_MARKER
+    path.write_text(marker)  # as left by a process killed mid-write
+
+    assert manager.collect_snapshots(DATASET) == []
+    assert cache_module._superseded_at(first.path) is not None
+    assert manager.collect_snapshots(DATASET, retention_seconds=0) == [first.path]
 
 
 def test_gc_removes_abandoned_tmp_dirs_and_marks_unmarked_snapshots(

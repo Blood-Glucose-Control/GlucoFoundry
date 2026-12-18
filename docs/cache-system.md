@@ -58,10 +58,11 @@ or the new dataset, never a mix. Snapshot ids sort by creation time.
 
 Processing a dataset holds an exclusive lock on `processed/<policy>/.lock`
 (`CacheManager.processing_lock`, an `fcntl.flock`). A loader that finds no
-usable snapshot takes the lock, checks the cache again, and processes only if
-it is still missing. When several jobs start on a cold cache at once, the first
-one processes and the rest wait (logging "Waiting for another process…"), then
-load the snapshot it published. Reprocessing with `use_cached=False` also takes
+usable snapshot takes the lock, checks whether a new snapshot was published
+meanwhile, and processes only if not. When several jobs start on a cold cache
+at once, the first one processes and the rest wait (logging "Waiting for
+another process…"), then release the lock and load the snapshot it published,
+so waiters do not take turns reading the whole dataset. Reprocessing with `use_cached=False` also takes
 the lock, so two writers never run at the same time. Reading a snapshot does
 not take the lock.
 
@@ -74,7 +75,7 @@ platforms without `fcntl` the lock only serialises threads in one process.
 ### Garbage collection
 
 Publishing a snapshot writes a `SUPERSEDED_AT` timestamp into the snapshot it
-replaced, then runs `CacheManager.collect_snapshots(dataset)` under the lock.
+replaced (atomically; an unreadable marker is rewritten), then runs `CacheManager.collect_snapshots(dataset)` under the lock.
 Collection:
 
 - deletes snapshots superseded more than `SNAPSHOT_RETENTION_SECONDS`

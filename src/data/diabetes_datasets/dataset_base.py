@@ -438,21 +438,36 @@ class DatasetBase(ABC):
 
         The default flow is:
         1. Try loading cached processed data when `use_cached=True`.
-        2. If no cache is available, take the dataset's processing lock, check the
-           cache again (another process may have just built it), and otherwise
-           call the subclass `_process_and_cache_data()`.
+        2. If no cache is available, take the dataset's processing lock. If
+           another process published a new snapshot while this one waited, read
+           it after releasing the lock (waiters do not take turns reading the
+           whole dataset); otherwise call the subclass `_process_and_cache_data()`
+           while holding it.
         3. Split `processed_data` into train/validation dictionaries.
 
         Side Effects:
             Sets self.processed_data
         """
         use_cached = getattr(self, "use_cached", False)
-        if use_cached and self._use_cached_processed_data():
-            return
-        with self._processing_lock():
-            if use_cached and self._use_cached_processed_data():
+        missed: str | None = None
+        if use_cached:
+            missed = self._current_snapshot_id()
+            if self._use_cached_processed_data():
                 return
-            processed_data = self._process_and_cache_data()
+        published: ProcessedSnapshot | None = None
+        processed_data: Any = None
+        with self._processing_lock():
+            if use_cached:
+                current = self._current_snapshot()
+                if current is not None and current.snapshot_id != missed:
+                    published = current
+            if published is None:
+                processed_data = self._process_and_cache_data()
+        if published is not None:
+            if self._use_cached_processed_data(published):
+                return
+            with self._processing_lock():
+                processed_data = self._process_and_cache_data()
         if not self._is_processed_patient_data(processed_data):
             raise TypeError(
                 "Processed data must be a dict[str, DataFrame]. "
@@ -462,10 +477,19 @@ class DatasetBase(ABC):
         self._cache_snapshot = None
         self._reset_patient_tables()
 
-    def _use_cached_processed_data(self) -> bool:
-        """Load processed data from the cache; False when there is none."""
+    def _use_cached_processed_data(
+        self, snapshot: ProcessedSnapshot | None = None
+    ) -> bool:
+        """Load processed data from *snapshot* (default: the current one).
+
+        False when there is no snapshot or it cannot be read.
+        """
         self._cache_snapshot = None
-        cached_data = self._load_cached_processed_data()
+        cached_data = (
+            self._load_cached_processed_data()
+            if snapshot is None
+            else self._load_cached_processed_data(snapshot)
+        )
         if cached_data is None:
             return False
         self.processed_data = cached_data
@@ -781,16 +805,34 @@ class DatasetBase(ABC):
             isinstance(patient_data, pd.DataFrame) for patient_data in data.values()
         )
 
-    def _load_cached_processed_data(self) -> ProcessedPatientDataFrames | None:
-        """Load processed patient data from cache when available."""
+    def _cache_manager_or_raise(self) -> CacheManager:
         cache_manager: CacheManager | None = getattr(self, "cache_manager", None)
         if cache_manager is None:
             raise ValueError(
                 "Cache manager is not initialized. Child class must set self.cache_manager."
             )
+        return cache_manager
 
+    def _current_snapshot(self) -> ProcessedSnapshot | None:
+        """The dataset's current processed snapshot; None without one or without
+        a snapshot-aware cache manager."""
+        current = getattr(
+            getattr(self, "cache_manager", None), "current_snapshot", None
+        )
+        return current(self.dataset_name) if current is not None else None
+
+    def _current_snapshot_id(self) -> str | None:
+        snapshot = self._current_snapshot()
+        return snapshot.snapshot_id if snapshot is not None else None
+
+    def _load_cached_processed_data(
+        self, snapshot: ProcessedSnapshot | None = None
+    ) -> ProcessedPatientDataFrames | None:
+        """Load processed patient data from *snapshot* (default: the current one)."""
+        cache_manager = self._cache_manager_or_raise()
         # Resolve the snapshot once; the patient tables are tied to it.
-        snapshot = cache_manager.current_snapshot(self.dataset_name)
+        if snapshot is None:
+            snapshot = cache_manager.current_snapshot(self.dataset_name)
         if snapshot is None:
             return None
         cached_data = cache_manager.load_processed_data(
