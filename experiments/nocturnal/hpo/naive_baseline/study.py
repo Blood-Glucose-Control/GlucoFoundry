@@ -5,8 +5,9 @@
 
 Supplies the naive-baseline search space to the shared HPO engine with the
 model-agnostic nocturnal objective. Optimizes WQL on the midnight-anchored
-holdout episodes; RMSE/Brier@3.9/MACE are logged per trial. This family is the
-absolute performance floor and a fast end-to-end smoke of the nocturnal engine.
+episodes of a validation split carved from training data; RMSE/Brier@3.9/MACE
+are logged per trial. This family is the absolute performance floor and a fast
+end-to-end smoke of the nocturnal engine.
 
 Usage:
     python -m experiments.nocturnal.hpo.naive_baseline.study create --config <yaml>

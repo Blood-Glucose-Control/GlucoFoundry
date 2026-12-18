@@ -3,9 +3,10 @@
 
 """moirai2 x Optuna sweep worker (nocturnal experiment).
 
-Supplies the Moirai-2 search space to the shared HPO engine with the
-model-agnostic nocturnal objective. Optimizes WQL on the midnight-anchored
-holdout episodes; RMSE/Brier@3.9/MACE are logged per trial.
+Supplies the Moirai-2 search space to the shared HPO engine with the model-
+agnostic nocturnal objective. Optimizes WQL on the midnight-anchored episodes of
+a validation split carved from training data; RMSE/Brier@3.9/MACE are logged per
+trial.
 
 Usage:
     python -m experiments.nocturnal.hpo.moirai2.study create --config <yaml>

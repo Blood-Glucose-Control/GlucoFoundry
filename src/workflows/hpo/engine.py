@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import json
 import logging
 import os
 from collections.abc import Sequence
@@ -30,6 +31,15 @@ from typing import Any, Callable, Dict, Optional
 import numpy as np
 import optuna
 import yaml
+
+from src.workflows.hpo.budget import (
+    COUNTED_STATES,
+    WorkerRecord,
+    budget_plan,
+    counted_trials,
+    record_plan,
+    summarize_budget,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -78,6 +88,29 @@ def _deep_merge(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any
         else:
             result[key] = value
     return result
+
+
+def parse_set_overrides(items: Sequence[str]) -> Dict[str, Any]:
+    """Turn ``["a.b=1", "c=[x, y]"]`` into a nested override dict.
+
+    Values are parsed as YAML, so numbers, booleans, lists and ``null`` work.
+    """
+    overrides: Dict[str, Any] = {}
+    for item in items:
+        key, sep, raw = item.partition("=")
+        if not sep or not key.strip():
+            raise ValueError(f"--set expects KEY=VALUE, got {item!r}")
+        parts = [p.strip() for p in key.split(".")]
+        if any(not p for p in parts):
+            raise ValueError(f"--set has an empty key segment: {item!r}")
+        node = overrides
+        for part in parts[:-1]:
+            child = node.setdefault(part, {})
+            if not isinstance(child, dict):
+                raise ValueError(f"--set conflicts with another override: {item!r}")
+            node = child
+        node[parts[-1]] = yaml.safe_load(raw)
+    return overrides
 
 
 def _parse_objectives(config: Dict[str, Any]):
@@ -472,16 +505,33 @@ def cmd_run(
         is_multi,
     )
     study = create_study(spec, config)
+    plan = budget_plan(config)
+    record_plan(study, plan)
 
     timeout = config.get("timeout")
-    # n_trials <= 0 means "unlimited until timeout" (requires a timeout).
+    max_trials = plan["max_trials"]
+    # n_trials <= 0 means "unlimited until timeout or max_trials".
     effective_n_trials: Optional[int] = n_trials if n_trials and n_trials > 0 else None
-    if effective_n_trials is None and timeout is None:
+    if effective_n_trials is None and timeout is None and max_trials is None:
         raise ValueError(
-            "Set a positive --n-trials or a config 'timeout' so the worker terminates."
+            "Set a positive --n-trials, a config 'timeout' or 'max_trials' so the "
+            "worker terminates."
         )
 
-    callbacks = []
+    callbacks: list[Any] = []
+    if max_trials is not None:
+        done = counted_trials(study)
+        if done >= max_trials:
+            print(
+                f"Study '{study.study_name}' already has {done} finished trials "
+                f"(max_trials={max_trials}); nothing to run."
+            )
+            return 0
+        # Global cap across workers. Trials already running elsewhere still
+        # finish, so the total can overshoot by up to (workers - 1).
+        callbacks.append(
+            optuna.study.MaxTrialsCallback(max_trials, states=COUNTED_STATES)
+        )
     patience = config.get("early_stopping_patience")
     if patience and not is_multi:
         # study.best_value is undefined for multi-objective; skip the callback.
@@ -503,7 +553,18 @@ def cmd_run(
         # Resilience: a single failing trial should be marked FAILED and let the
         # worker keep going. Optuna logs each failure at WARNING level.
         optimize_kwargs["catch"] = (Exception,)
-    study.optimize(objective, **optimize_kwargs)
+    worker = WorkerRecord(
+        study,
+        n_trials_requested=effective_n_trials,
+        gpu_label=gpu_label or os.environ.get("CUDA_VISIBLE_DEVICES", ""),
+    )
+    callbacks.append(worker.callback)
+    try:
+        study.optimize(objective, **optimize_kwargs)
+    finally:
+        # Recorded even when the worker is interrupted, so the budget stays
+        # auditable.
+        worker.write()
 
     print(f"Worker finished. Study now has {len(study.trials)} trials.")
     if is_multi:
@@ -521,14 +582,46 @@ def cmd_run(
     return 0
 
 
+def cmd_budget(config: Dict[str, Any]) -> int:
+    """Print the study's search-budget record as JSON."""
+    study = optuna.load_study(
+        study_name=config["study_name"], storage=_build_storage(config)
+    )
+    print(json.dumps(summarize_budget(study), indent=2, default=str))
+    return 0
+
+
 def build_parser(description: Optional[str] = None) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=description,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("command", choices=["create", "run"], help="Action to run.")
+    parser.add_argument(
+        "command",
+        choices=["create", "run", "budget"],
+        help="Action to run ('budget' prints the study's search-budget record).",
+    )
     parser.add_argument("--config", type=str, default=None, help="YAML config path.")
-    parser.add_argument("--n-trials", type=int, default=10)
+    parser.add_argument(
+        "--set",
+        dest="overrides",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="Override a config value (dotted keys, YAML values); repeatable.",
+    )
+    parser.add_argument(
+        "--n-trials",
+        type=int,
+        default=10,
+        help="Trials for this worker (<= 0: until timeout or max_trials).",
+    )
+    parser.add_argument(
+        "--max-trials",
+        type=int,
+        default=None,
+        help="Global cap on finished trials across all workers of the study.",
+    )
     parser.add_argument("--gpu-label", type=str, default="")
     parser.add_argument("--study-name", type=str, default=None)
     parser.add_argument("--storage", type=str, default=None)
@@ -561,6 +654,8 @@ def run_main(
     logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(message)s")
     args = build_parser(description).parse_args(argv)
     config = load_config(spec, args.config, smoke=args.smoke)
+    if args.overrides:
+        config = _deep_merge(config, parse_set_overrides(args.overrides))
 
     # CLI overrides take precedence over config/defaults.
     if args.study_name:
@@ -575,7 +670,11 @@ def run_main(
         config["keep_models"] = True
     if args.patient_limit is not None:
         config.setdefault("data", {})["patient_limit"] = args.patient_limit
+    if args.max_trials is not None:
+        config["max_trials"] = args.max_trials
 
     if args.command == "create":
         return cmd_create(spec, config)
+    if args.command == "budget":
+        return cmd_budget(config)
     return cmd_run(spec, config, n_trials=args.n_trials, gpu_label=args.gpu_label)

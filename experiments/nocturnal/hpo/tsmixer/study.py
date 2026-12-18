@@ -5,7 +5,8 @@
 
 Supplies the TSMixer (Darts) search space to the shared HPO engine with the
 model-agnostic nocturnal objective. Optimizes WQL on the midnight-anchored
-holdout episodes; RMSE/Brier@3.9/MACE are logged per trial.
+episodes of a validation split carved from training data; RMSE/Brier@3.9/MACE
+are logged per trial.
 
 Usage:
     python -m experiments.nocturnal.hpo.tsmixer.study create --config <yaml>

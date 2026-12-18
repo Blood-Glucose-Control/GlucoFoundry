@@ -1,0 +1,521 @@
+"""Nocturnal HPO selection: validation split, fixed input sets, export (#179)."""
+
+from __future__ import annotations
+
+import importlib
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, Dict, List
+
+import numpy as np
+import optuna
+import pandas as pd
+import pytest
+import yaml
+
+from experiments.nocturnal.hpo import export_best
+from experiments.nocturnal.hpo._shared import objective as objective_mod
+from experiments.nocturnal.hpo._shared.covariates import covariates_for_input_set
+from experiments.nocturnal.hpo._shared.data import (
+    NocturnalData,
+    ValidationSplitConfig,
+    _limit_patients,
+    split_validation,
+)
+from experiments.nocturnal.hpo._shared.objective import (
+    NocturnalObjective,
+    should_fit,
+)
+from experiments.nocturnal.hpo._shared.study_base import (
+    SELECTION_SPLIT,
+    SELECTION_SPLIT_ATTR,
+    check_study_compatible,
+)
+
+FAMILIES = (
+    "chronos2",
+    "deepar",
+    "gbm",
+    "moirai",
+    "moirai2",
+    "naive_baseline",
+    "patchtst",
+    "statistical",
+    "tft",
+    "tide",
+    "timesfm",
+    "tsmixer",
+)
+
+
+def _train_frame(lengths: Dict[str, int]) -> pd.DataFrame:
+    frames = []
+    for patient, n in lengths.items():
+        frames.append(
+            pd.DataFrame(
+                {
+                    "patient_id": patient,
+                    "datetime": pd.date_range("2024-01-01", periods=n, freq="5min"),
+                    "bg_mM": np.linspace(5.0, 8.0, n),
+                }
+            )
+        )
+    return pd.concat(frames, ignore_index=True)
+
+
+def _keys(frame: pd.DataFrame) -> set:
+    return set(zip(frame["patient_id"], frame["datetime"]))
+
+
+CFG = ValidationSplitConfig(
+    patient_percentage=0.2, temporal_percentage=0.1, min_tail_rows=50, min_fit_rows=50
+)
+
+
+class TestValidationSplit:
+    def test_partitions_rows_without_overlap(self):
+        df = _train_frame({f"p{i}": 1000 for i in range(10)})
+        fit, val, summary = split_validation(df, CFG)
+
+        assert _keys(fit).isdisjoint(_keys(val))
+        assert _keys(fit) | _keys(val) == _keys(df)
+        assert len(summary.validation_patients) == 2
+        assert len(summary.tail_patients) == 8
+        assert summary.fit_rows + summary.validation_rows == len(df)
+        # Whole validation patients never appear in the fit rows.
+        assert not set(summary.validation_patients) & set(fit["patient_id"])
+
+    def test_tail_is_the_latest_rows(self):
+        df = _train_frame({f"p{i}": 1000 for i in range(10)})
+        fit, val, summary = split_validation(df, CFG)
+        for patient in summary.tail_patients:
+            fit_times = fit.loc[fit["patient_id"] == patient, "datetime"]
+            val_times = val.loc[val["patient_id"] == patient, "datetime"]
+            assert len(val_times) == 100
+            assert fit_times.max() < val_times.min()
+
+    def test_short_series_are_fit_only_and_tails_grow_to_minimum(self):
+        df = _train_frame({"a": 1000, "b": 300, "c": 80})
+        cfg = ValidationSplitConfig(
+            patient_percentage=0.0,
+            temporal_percentage=0.1,
+            min_tail_rows=50,
+            min_fit_rows=50,
+        )
+        _fit, val, summary = split_validation(df, cfg)
+        # b: 10% is 30 rows, grown to 50; c: 80 - 50 < 50 fit rows -> fit only.
+        assert summary.tail_patients == ["a", "b"]
+        assert summary.fit_only_patients == ["c"]
+        assert (val["patient_id"] == "b").sum() == 50
+
+    def test_selection_is_seeded_and_ignores_row_order(self):
+        df = _train_frame({f"p{i}": 400 for i in range(10)})
+        shuffled = df.sample(frac=1.0, random_state=3)
+        _, _, first = split_validation(df, CFG)
+        _, _, second = split_validation(shuffled, CFG)
+        assert first.validation_patients == second.validation_patients
+        _, _, other_seed = split_validation(
+            df,
+            ValidationSplitConfig(
+                patient_percentage=0.2,
+                temporal_percentage=0.1,
+                min_tail_rows=50,
+                min_fit_rows=50,
+                seed=7,
+            ),
+        )
+        assert other_seed.validation_patients != first.validation_patients
+
+    def test_keeps_one_fit_patient(self):
+        df = _train_frame({"a": 400, "b": 400})
+        cfg = ValidationSplitConfig(patient_percentage=0.9, temporal_percentage=0.0)
+        fit, val, summary = split_validation(df, cfg)
+        assert len(summary.validation_patients) == 1
+        assert fit["patient_id"].nunique() == 1
+        assert val["patient_id"].nunique() == 1
+
+    def test_single_patient_gets_only_a_tail(self):
+        df = _train_frame({"a": 1000})
+        _fit, _val, summary = split_validation(df, CFG)
+        assert summary.validation_patients == []
+        assert summary.tail_patients == ["a"]
+
+    def test_missing_patient_id_rejected(self):
+        df = _train_frame({"a": 100})
+        df.loc[0, "patient_id"] = None
+        with pytest.raises(ValueError, match="missing"):
+            split_validation(df, CFG)
+
+    def test_config_rejects_bad_values(self):
+        with pytest.raises(ValueError, match="patient_percentage"):
+            ValidationSplitConfig(patient_percentage=1.0)
+        with pytest.raises(ValueError, match="Unknown"):
+            ValidationSplitConfig.from_config({"seeed": 1})
+        assert ValidationSplitConfig.from_config(None) == ValidationSplitConfig()
+
+    def test_limit_patients_spans_datasets(self):
+        frames = {
+            "d1": _train_frame({"a": 10}),
+            "d2": _train_frame({"b": 10, "c": 10}),
+            "d3": _train_frame({"d": 10}),
+        }
+        limited = _limit_patients(frames, 2)
+        assert list(limited) == ["d1", "d2"]
+        assert list(limited["d2"]["patient_id"].unique()) == ["b"]
+
+
+class TestInputSets:
+    def test_columns(self):
+        assert covariates_for_input_set("glucose", "deepar") == []
+        assert covariates_for_input_set("iob", "tft") == ["iob"]
+        assert covariates_for_input_set("iob_cob", "chronos2") == ["iob", "cob"]
+
+    def test_rejects_models_that_drop_covariates(self):
+        with pytest.raises(ValueError, match="glucose-only"):
+            covariates_for_input_set("iob", "deepar")
+
+    def test_rejects_unknown_set(self):
+        with pytest.raises(ValueError, match="Unknown input_set"):
+            covariates_for_input_set("insulin", "tft")
+
+    @pytest.mark.parametrize("family", FAMILIES)
+    def test_search_spaces_do_not_tune_covariates(self, family):
+        module = importlib.import_module(
+            f"experiments.nocturnal.hpo.{family}.search_space"
+        )
+        bounds_cls = next(
+            getattr(module, name) for name in dir(module) if name.endswith("Bounds")
+        )
+        study = optuna.create_study(sampler=optuna.samplers.RandomSampler(seed=0))
+        point = bounds_cls().suggest(study.ask())
+        assert "covariate_cols" not in point
+
+
+def test_should_fit():
+    zero_shot = SimpleNamespace(supports_zero_shot=True)
+    trained = SimpleNamespace(supports_zero_shot=False)
+    assert should_fit(trained, {})
+    assert not should_fit(zero_shot, {})
+    assert not should_fit(zero_shot, {"training_mode": "zero_shot"})
+    assert should_fit(zero_shot, {"training_mode": "fine_tune"})
+
+
+class _Bounds:
+    def __init__(self, point: Dict[str, Any]):
+        self.point = point
+
+    def suggest(self, trial):
+        return dict(self.point)
+
+
+class _FakeModel:
+    def __init__(self, supports_zero_shot: bool):
+        self.supports_zero_shot = supports_zero_shot
+        self.fit_frames: List[pd.DataFrame] = []
+
+    def fit(self, train_data, output_dir):
+        self.fit_frames.append(train_data)
+
+
+@pytest.fixture
+def fake_pipeline(monkeypatch):
+    calls: Dict[str, Any] = {"models": [], "eval": []}
+
+    def create(model_type, **kwargs):
+        model = _FakeModel(supports_zero_shot=calls.get("zero_shot", False))
+        calls["models"].append((model_type, kwargs, model))
+        return model, None
+
+    def evaluate(**kwargs):
+        calls["eval"].append(kwargs)
+        return {"overall_wql": 0.5, "overall_rmse": 1.0, "per_episode": []}
+
+    def build(model_type, model_kwargs, *, fine_tune):
+        calls.setdefault("fine_tune", []).append(fine_tune)
+        return create(model_type, **model_kwargs)[0]
+
+    monkeypatch.setattr(objective_mod, "build_trial_model", build)
+    monkeypatch.setattr(objective_mod, "evaluate_nocturnal_forecasting", evaluate)
+    return calls
+
+
+def _data() -> NocturnalData:
+    return NocturnalData(
+        train=_train_frame({"fit": 10}),
+        validation=_train_frame({"val": 10}),
+        datasets=["d"],
+    )
+
+
+class TestObjective:
+    def _objective(self, tmp_path, point, **kwargs):
+        return NocturnalObjective(
+            _data(),
+            _Bounds(point),
+            tmp_path,
+            forecast_length=12,
+            **kwargs,
+        )
+
+    def test_scores_validation_with_fixed_input_set(self, tmp_path, fake_pipeline):
+        objective = self._objective(
+            tmp_path,
+            {"context_length": 64, "lr": 0.01},
+            model_type="tft",
+            input_set="iob",
+        )
+        data = objective.data
+        study = optuna.create_study()
+        study.optimize(objective, n_trials=1)
+
+        evaluated = fake_pipeline["eval"][0]
+        assert evaluated["holdout_data"] is data.validation
+        assert evaluated["covariate_cols"] == ["iob"]
+        _model_type, kwargs, model = fake_pipeline["models"][0]
+        assert kwargs["covariate_cols"] == ["iob"]
+        assert model.fit_frames == [data.train]
+
+        attrs = study.trials[0].user_attrs
+        assert attrs["input_set"] == "iob"
+        assert attrs["covariate_cols"] == ["iob"]
+        assert attrs["fitted"] is True
+        assert attrs["model_kwargs"]["lr"] == 0.01
+        assert attrs["model_kwargs"]["forecast_length"] == 12
+        assert attrs["fit_seconds"] >= 0 and attrs["eval_seconds"] >= 0
+        assert study.trials[0].value == 0.5
+
+    def test_zero_shot_fine_tune_is_fitted(self, tmp_path, fake_pipeline):
+        fake_pipeline["zero_shot"] = True
+        study = optuna.create_study()
+        study.optimize(
+            self._objective(
+                tmp_path,
+                {"context_length": 64, "training_mode": "fine_tune"},
+                model_type="chronos2",
+            ),
+            n_trials=1,
+        )
+        assert fake_pipeline["models"][0][2].fit_frames
+        assert fake_pipeline["models"][0][1]["covariate_cols"] == []
+        study.optimize(
+            self._objective(tmp_path, {"context_length": 64}, model_type="chronos2"),
+            n_trials=1,
+        )
+        assert not fake_pipeline["models"][1][2].fit_frames
+        assert fake_pipeline["fine_tune"] == [True, False]
+
+    def test_rejects_covariates_in_point(self, tmp_path, fake_pipeline):
+        objective = self._objective(
+            tmp_path,
+            {"context_length": 64, "covariate_cols": ["iob"]},
+            model_type="tft",
+        )
+        with pytest.raises(ValueError, match="input_set"):
+            objective(optuna.create_study().ask())
+
+    def test_rejects_covariates_for_glucose_only_model(self, tmp_path):
+        with pytest.raises(ValueError, match="glucose-only"):
+            self._objective(
+                tmp_path, {"context_length": 64}, model_type="deepar", input_set="iob"
+            )
+
+
+def test_config_accepts_covariates():
+    from experiments.nocturnal.hpo._shared.objective import config_accepts_covariates
+
+    assert config_accepts_covariates("chronos2")
+    assert config_accepts_covariates("tft")
+    assert not config_accepts_covariates("timesfm")
+
+
+def test_glucose_timesfm_gets_no_covariate_key(tmp_path, fake_pipeline):
+    objective = NocturnalObjective(
+        _data(),
+        _Bounds({"context_length": 64, "training_mode": "fine_tune"}),
+        tmp_path,
+        model_type="timesfm",
+        forecast_length=12,
+    )
+    optuna.create_study().optimize(objective, n_trials=1)
+    assert "covariate_cols" not in fake_pipeline["models"][0][1]
+
+
+class TestBuildTrialModel:
+    @pytest.fixture
+    def routes(self, monkeypatch):
+        seen: Dict[str, Any] = {}
+
+        def finetune_config(**kwargs):
+            seen["finetune_config"] = kwargs
+            return "cfg"
+
+        monkeypatch.setattr(
+            objective_mod.ModelFactory,
+            "create_finetune_config",
+            staticmethod(finetune_config),
+        )
+        monkeypatch.setattr(
+            objective_mod.ModelFactory,
+            "create_model",
+            staticmethod(lambda config: ("finetune-model", config)),
+        )
+        monkeypatch.setattr(
+            objective_mod,
+            "create_model_and_config",
+            lambda model_type, **kw: (("default-model", model_type, kw), None),
+        )
+        return seen
+
+    def test_zero_shot_type_fine_tunes_through_finetune_config(self, routes):
+        kwargs = {
+            "context_length": 256,
+            "forecast_length": 96,
+            "training_mode": "fine_tune",
+            "fine_tune_steps": 100,
+            "covariate_cols": [],
+        }
+        model = objective_mod.build_trial_model("chronos2", kwargs, fine_tune=True)
+        assert model == ("finetune-model", "cfg")
+        cfg = routes["finetune_config"]
+        assert cfg["context_length"] == 256 and cfg["forecast_length"] == 96
+        assert cfg["extra_config"]["training_mode"] == "fine_tune"
+        assert cfg["extra_config"]["covariate_cols"] == []
+        assert kwargs["context_length"] == 256  # caller's dict untouched
+
+    @pytest.mark.parametrize(
+        ("model_type", "fine_tune"),
+        [("chronos2", False), ("moirai2", True), ("tft", False)],
+    )
+    def test_other_cases_use_create_model_and_config(
+        self, routes, model_type, fine_tune
+    ):
+        model = objective_mod.build_trial_model(
+            model_type, {"context_length": 64}, fine_tune=fine_tune
+        )
+        assert model[0] == "default-model"
+        assert "finetune_config" not in routes
+
+
+class TestStudyCompatibility:
+    def test_refuses_studies_scored_on_holdout(self):
+        study = optuna.create_study(study_name="old")
+        study.add_trial(optuna.trial.create_trial(value=1.0))
+        with pytest.raises(ValueError, match="final holdout"):
+            check_study_compatible(study, {"input_set": "glucose"})
+
+    def test_refuses_other_input_set(self):
+        study = optuna.create_study(study_name="arm")
+        study.set_user_attr(SELECTION_SPLIT_ATTR, SELECTION_SPLIT)
+        study.set_user_attr("input_set", "glucose")
+        study.add_trial(optuna.trial.create_trial(value=1.0))
+        check_study_compatible(study, {"input_set": "glucose"})
+        with pytest.raises(ValueError, match="one study per input set"):
+            check_study_compatible(study, {"input_set": "iob"})
+
+    def test_new_study_is_fine(self):
+        check_study_compatible(optuna.create_study(), {"input_set": "iob"})
+
+
+def _exportable_study() -> optuna.Study:
+    study = optuna.create_study(study_name="tft_iob")
+    study.set_metric_names(["wql"])
+    study.set_user_attr(SELECTION_SPLIT_ATTR, SELECTION_SPLIT)
+    study.set_user_attr("model_type", "tft")
+    for value, lr in ((0.4, 0.001), (0.3, 0.002)):
+        study.add_trial(
+            optuna.trial.create_trial(
+                value=value,
+                user_attrs={
+                    "model_kwargs": {
+                        "context_length": 256,
+                        "forecast_length": 96,
+                        "lr": lr,
+                        "hidden_dim": 32,
+                        "covariate_cols": ["iob"],
+                    },
+                    "input_set": "iob",
+                    "covariate_cols": ["iob"],
+                    "fitted": True,
+                },
+            )
+        )
+    return study
+
+
+class TestExport:
+    def test_best_trial_export(self, tmp_path: Path):
+        study = _exportable_study()
+        trial = export_best.select_trial(study)
+        assert trial.number == 1
+        export = export_best.build_export(study, trial)
+        assert export["model_config"] == {
+            "lr": 0.002,
+            "hidden_dim": 32,
+            "covariate_cols": ["iob"],
+        }
+
+        output = tmp_path / "tft" / "best.yaml"
+        sidecar = export_best.write_export(export, output)
+        text = output.read_text()
+        assert text.startswith("# Selected by nocturnal HPO study 'tft_iob', trial 1.")
+        assert "final\n# holdout was not used" in text
+        assert "--checkpoint <trained model>" in text  # fitted trial
+        assert yaml.safe_load(text) == export["model_config"]
+
+        provenance = json.loads(sidecar.read_text())
+        assert provenance["validation_values"] == [0.3]
+        assert provenance["budget"]["n_trials_counted"] == 2
+        assert provenance["evaluation_flags"] == [
+            "--model",
+            "tft",
+            "--context-length",
+            "256",
+            "--forecast-length",
+            "96",
+            "--covariate-cols",
+            "iob",
+            "--strict-covariates",
+        ]
+
+    def test_schema_failure_writes_nothing(self, tmp_path: Path):
+        export = export_best.build_export(*_study_and_best())
+        export["model_config"]["not_a_tft_field"] = 1
+        output = tmp_path / "bad.yaml"
+        with pytest.raises(ValueError, match="TFTModelConfigSchema"):
+            export_best.write_export(export, output)
+        assert not output.exists()
+        assert list(tmp_path.iterdir()) == []
+
+    def test_refuses_holdout_scored_study(self):
+        study = _exportable_study()
+        study.set_user_attr(SELECTION_SPLIT_ATTR, "holdout")
+        with pytest.raises(ValueError, match="validation split"):
+            export_best.build_export(study, study.best_trial)
+
+    def test_explicit_trial_must_be_complete(self):
+        study = _exportable_study()
+        study.add_trial(optuna.trial.create_trial(state=optuna.trial.TrialState.FAIL))
+        assert export_best.select_trial(study, 0).number == 0
+        with pytest.raises(ValueError, match="FAIL"):
+            export_best.select_trial(study, 2)
+        with pytest.raises(ValueError, match="no trial 9"):
+            export_best.select_trial(study, 9)
+
+
+def _study_and_best():
+    study = _exportable_study()
+    return study, study.best_trial
+
+
+def test_sparse_covariates_warn(caplog):
+    from experiments.nocturnal.hpo._shared.objective import warn_on_sparse_covariates
+
+    frame = _train_frame({"a": 5, "b": 5})
+    frame["iob"] = 1.0
+    frame["cob"] = np.where(frame["patient_id"] == "a", 2.0, np.nan)
+    with caplog.at_level("WARNING"):
+        fractions = warn_on_sparse_covariates(frame, ["iob", "cob", "absent"])
+    assert fractions == {"iob": 1.0, "cob": 0.5, "absent": 0.0}
+    assert "'cob' has data for only 50%" in caplog.text
+    assert "'iob'" not in caplog.text

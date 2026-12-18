@@ -24,6 +24,74 @@ Each family defines its `MODEL_TYPE`, a `DEFAULT_CONFIG`, and a search space und
 `JournalStorage` under the experiment's own `results/`, and the experiment's
 summarizer turns completed trials into the best configuration and a leaderboard.
 
+**Tuning budget.** `--max-trials N` caps finished trials (complete, pruned or
+failed) across every worker of a study, so two studies compared against each
+other can get the same budget. `--n-trials` still limits a single worker. Trials
+already running when the cap is reached still finish, so a study can overshoot
+by up to one trial per extra worker. Each worker records its host, GPU, git
+commit, wall time and trial numbers on the study, and
+
+```bash
+python -m experiments.nocturnal.hpo.<family>.study budget --study-name <name>
+```
+
+prints the planned and spent budget as JSON. `--set key=value` overrides any
+config value (dotted keys, YAML values), e.g. `--set data.validation.seed=7`.
+
+## Nocturnal sweeps: selection without the holdout
+
+Nocturnal sweeps choose hyperparameters without touching the final holdout
+(`configs/data/holdout_10pct`):
+
+- **Validation split.** Trials fit on part of each dataset's *training* split and
+  are scored on midnight-anchored episodes of a validation split carved from the
+  rest of it. Per dataset, about 10% of training patients are held out whole,
+  and the latest 10% of every other patient's training rows (at least 608 rows,
+  leaving at least 608 to fit on) are held out too. Configure it under
+  `data.validation` (`patient_percentage`, `temporal_percentage`,
+  `min_tail_rows`, `min_fit_rows`, `seed`; the seed is 1042 by default, not the
+  holdout's 42). On the default three datasets this holds out about 19% of the
+  training rows.
+- **Fixed input set.** Which covariates a model sees is a study setting,
+  `input_set` (`glucose`, `iob` or `iob_cob`), not a tuned hyperparameter.
+  Tuning it would confound the covariate effect with the architecture. Run one
+  study per input set; the launcher names the study `<family>_<input_set>`:
+
+  ```bash
+  INPUT_SET=iob MAX_TRIALS=200 \
+    experiments/nocturnal/scripts/sweeps/optuna/launch_nocturnal_sweep.sh tft 50 0
+  ```
+
+  A covariate input set for a model that drops past covariates (DeepAR,
+  PatchTST, TiDE, GBM) fails at start-up, and a worker with a different
+  `input_set` from its study's is refused. Brown 2019 has no COB data, so pooled
+  `iob_cob` studies warn that COB is empty for those patients.
+- **Fine-tuning foundation models.** A trial fits whenever the model is not
+  zero-shot, or the family's point sets `training_mode: fine_tune` (Chronos-2,
+  Moirai, Moirai 2, TimesFM). Those sweeps therefore fine-tune in every trial and
+  cost much more than zero-shot scoring.
+- **Old studies.** A study whose trials were scored on the holdout (from before
+  this change) is refused; use a new study name.
+
+Each trial stores `input_set`, `covariate_cols`, `model_kwargs`, `fitted`,
+`fit_seconds` and `eval_seconds`. To evaluate the selected configuration on the
+holdout, export it:
+
+```bash
+python -m experiments.nocturnal.hpo.export_best --study-name tft_iob \
+  --output experiments/nocturnal/configs/models/tft/hpo_tft_iob.yaml
+```
+
+The YAML holds the trial's model config, checked against the model's config
+schema, with a comment header naming the study, trial, validation score and the
+`run_evaluation.py` flags to use (`--context-length`, `--covariate-cols`,
+`--strict-covariates`). Trial weights are not kept (unless `keep_models` is
+set), so a fitted or fine-tuned selection is retrained on the full training
+split with this YAML and evaluated with `--checkpoint`; a zero-shot selection
+is evaluated directly with `--model-config`. A `.provenance.json` sidecar records the same, plus the
+tuning budget. Pass `--trial N` to export a specific trial, which you must do
+for multi-objective studies.
+
 ## Covariates in nocturnal evaluation
 
 A comparison of models with and without insulin and carbohydrate covariates is

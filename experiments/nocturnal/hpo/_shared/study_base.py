@@ -16,6 +16,7 @@ from typing import Any, Dict, Optional, Sequence, Type
 
 import optuna
 
+from experiments.nocturnal.hpo._shared.covariates import DEFAULT_INPUT_SET
 from experiments.nocturnal.hpo._shared.data import build_data as _build_data
 from experiments.nocturnal.hpo._shared.objective import (
     build_objective as _build_objective,
@@ -24,6 +25,11 @@ from src.experiments.registry import get_experiment_paths
 from src.workflows.hpo.engine import StudySpec, _parse_objectives
 
 EXPERIMENT = "nocturnal"
+
+# Study user attr marking how trials are scored. Studies from before the
+# validation split scored trials on the final holdout and must not be extended.
+SELECTION_SPLIT_ATTR = "selection_split"
+SELECTION_SPLIT = "validation"
 
 
 def _experiment_storage() -> str:
@@ -45,11 +51,17 @@ _BASE_CONFIG: Dict[str, Any] = {
     "keep_models": False,
     "compute_dilate": False,
     "early_stopping_patience": None,
+    # Fixed covariate input set for the whole study (glucose / iob / iob_cob).
+    # Not tuned: run one study per input set, with the set in the study name.
+    "input_set": DEFAULT_INPUT_SET,
     "data": {
         "datasets": ["aleppo_2017", "brown_2019", "lynch_2022"],
         "holdout_config_dir": "configs/data/holdout_10pct",
         "forecast_length": 96,
         "patient_limit": None,
+        # Validation split carved from training rows; see
+        # experiments.nocturnal.hpo._shared.data.ValidationSplitConfig.
+        "validation": {},
     },
     "search_space": {},
     "smoke": {
@@ -88,8 +100,32 @@ def base_default_config(
     return config
 
 
-def _dashboard_fn(model_name: str, bounds_cls: Type[Any]):
+def check_study_compatible(study: optuna.Study, config: Dict[str, Any]) -> None:
+    """Refuse to extend a study scored differently from this worker.
+
+    Raises:
+        ValueError: If the study already has trials scored on the final holdout
+            (from before the validation split), or was run with another
+            ``input_set``.
+    """
+    attrs = study.user_attrs
+    if study.trials and attrs.get(SELECTION_SPLIT_ATTR) != SELECTION_SPLIT:
+        raise ValueError(
+            f"Study '{study.study_name}' has trials scored on the final holdout "
+            "(it predates the validation split). Start a new study name."
+        )
+    input_set = config.get("input_set", DEFAULT_INPUT_SET)
+    recorded = attrs.get("input_set")
+    if recorded is not None and recorded != input_set:
+        raise ValueError(
+            f"Study '{study.study_name}' uses input_set={recorded!r}, but this "
+            f"worker has input_set={input_set!r}. Use one study per input set."
+        )
+
+
+def _dashboard_fn(model_name: str, bounds_cls: Type[Any], model_type: str = ""):
     def _apply(study: optuna.Study, config: Dict[str, Any]) -> None:
+        check_study_compatible(study, config)
         metric_names, directions = _parse_objectives(config)
         try:
             study.set_metric_names(list(metric_names))
@@ -99,8 +135,14 @@ def _dashboard_fn(model_name: str, bounds_cls: Type[Any]):
         data = config.get("data", {})
         objective_desc = ", ".join(f"{d} {m}" for m, d in zip(metric_names, directions))
         study.set_user_attr("model", model_name)
+        if model_type:
+            study.set_user_attr("model_type", model_type)
+        study.set_user_attr(SELECTION_SPLIT_ATTR, SELECTION_SPLIT)
+        study.set_user_attr("input_set", config.get("input_set", DEFAULT_INPUT_SET))
         study.set_user_attr(
-            "objective", f"{objective_desc} on midnight-anchored nocturnal holdout"
+            "objective",
+            f"{objective_desc} on midnight-anchored episodes of a validation "
+            "split carved from training data (the final holdout is not used)",
         )
         study.set_user_attr("datasets", ", ".join(data.get("datasets", [])))
         study.set_user_attr(
@@ -149,5 +191,5 @@ def make_study(
         build_bounds=build_bounds,
         build_objective=build_objective,
         build_data=_build_data,
-        apply_dashboard_metadata=_dashboard_fn(model_name, bounds_cls),
+        apply_dashboard_metadata=_dashboard_fn(model_name, bounds_cls, model_type),
     )

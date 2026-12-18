@@ -42,5 +42,4 @@ class TimesFMSearchSpaceBounds:
             "batch_size": trial.suggest_categorical(
                 "batch_size", list(self.batch_size_choices)
             ),
-            "covariate_cols": [],
         }
