@@ -201,19 +201,19 @@ def process_single_patient_file(patient_file_tuple: tuple) -> tuple:
     occur when using class methods with ProcessPoolExecutor.
 
     Args:
-        patient_file_tuple (tuple): Tuple containing (filename, interim_path, processed_path)
-            where filename is the CSV filename, interim_path is the source directory,
-            and processed_path is the destination directory.
+        patient_file_tuple (tuple): Tuple containing (filename, interim_path) where
+            filename is the CSV filename and interim_path is the source directory.
 
     Returns:
         tuple: Tuple containing (patient_id, df) where patient_id is the patient ID
-            and df is the processed DataFrame.
+            and df is the processed DataFrame. Saving is left to the caller, which
+            publishes all patients together as one processed snapshot.
     """
-    filename, interim_path, processed_path = patient_file_tuple
+    filename, interim_path = patient_file_tuple
 
     df = pd.read_csv(interim_path / filename)
 
-    # Process the patient first to get the formatted patient_id for the output filename
+    # Process the patient first to get the formatted patient_id
     df = process_one_patient(df)
 
     if df is None or df.empty:
@@ -222,19 +222,6 @@ def process_single_patient_file(patient_file_tuple: tuple) -> tuple:
     raw_patient_id = df[ColumnNames.P_NUM.value].iloc[0]
     patient_id = format_patient_id("aleppo_2017", raw_patient_id)
     df[ColumnNames.P_NUM.value] = patient_id
-
-    # Use formatted patient ID for output filename
-    save_path = processed_path / f"{patient_id}_full.csv"
-
-    # Don't process if already exists
-    if save_path.exists():
-        # Read the existing file and return it
-        df = pd.read_csv(save_path, index_col=0)
-        logger.info(f"Skipping pid {patient_id} because {save_path} already exists.")
-        return (patient_id, df)
-
-    # Save the processed data
-    df.to_csv(save_path, index=True)
     logger.info(f"Done processing pid {patient_id}")
 
     return (patient_id, df)
@@ -243,16 +230,14 @@ def process_single_patient_file(patient_file_tuple: tuple) -> tuple:
 # We can parallelize this by using multiprocessing because each patient is independent of each other.
 def clean_all_patients(
     interim_path: Path,
-    processed_path: Path,
     parallel: bool = True,
     max_workers: int | None = None,
 ) -> dict[str, pd.DataFrame]:
     """
-    Clean all patients' data in the interim path and save the processed data to the processed path.
+    Clean all patients' data in the interim path.
 
     Args:
         interim_path: Path to directory containing interim patient data files
-        processed_path: Path to directory where processed data will be saved
         parallel: Whether to use parallel processing (default: True)
         max_workers: Maximum number of worker processes (None = use default)
 
@@ -260,7 +245,6 @@ def clean_all_patients(
         Dictionary mapping patient IDs to processed DataFrames
     """
     processed_data = {}
-    os.makedirs(processed_path, exist_ok=True)
 
     # Get all filenames
     filenames = list(os.listdir(interim_path))
@@ -271,17 +255,12 @@ def clean_all_patients(
             f"Processing {total_patients} patients in parallel with {max_workers} workers"
         )
         with ProcessPoolExecutor(max_workers=max_workers) as executor:
-            # Prepare data tuples for parallel processing
-            patient_file_tuples = [
-                (filename, interim_path, processed_path) for filename in filenames
-            ]
-
             # Submit all tasks
             future_to_filename = {
                 executor.submit(
-                    process_single_patient_file, patient_tuple
-                ): patient_tuple[0]
-                for patient_tuple in patient_file_tuples
+                    process_single_patient_file, (filename, interim_path)
+                ): filename
+                for filename in filenames
             }
 
             # Collect results
@@ -294,21 +273,15 @@ def clean_all_patients(
                     logger.info(
                         f"Successfully processed patient {patient_id} from {filename} {progress}"
                     )
-                    logger.info(
-                        f"{'-' * 10}Done processing pid {filename} {progress} {'-' * 10}"
-                    )
                 except Exception as exc:
-                    logger.error(f"Patient {filename} generated an exception: {exc}")
                     logger.error(
                         f"Error processing patient {filename} {progress}: {exc}"
                     )
     else:
-        # Sequential processing (original code)
         for index, filename in enumerate(filenames, 1):
             progress = f"({index}/{total_patients})"
             df = pd.read_csv(interim_path / filename)
 
-            # Process to get formatted patient_id for output filename
             df = process_one_patient(df)
             if df is None or df.empty:
                 logger.error(
@@ -319,22 +292,7 @@ def clean_all_patients(
             raw_patient_id = df[ColumnNames.P_NUM.value].iloc[0]
             patient_id = format_patient_id("aleppo_2017", raw_patient_id)
             df[ColumnNames.P_NUM.value] = patient_id
-
-            # Use formatted patient ID for output filename
-            save_path = processed_path / f"{patient_id}_full.csv"
-
-            # Don't save if the processed data already exists
-            if save_path.exists():
-                logger.info(
-                    f"Skipping pid {patient_id} because {save_path} already exists {progress}."
-                )
-                df = pd.read_csv(save_path, index_col=0)
-                processed_data[patient_id] = df
-                continue
-
-            # Save the processed data
             processed_data[patient_id] = df
-            df.to_csv(save_path, index=True)
             logger.info(
                 f"{'-' * 10}Done processing pid {patient_id} {progress} {'-' * 10}"
             )
@@ -344,14 +302,12 @@ def clean_all_patients(
 
 def clean_dataset_data(
     interim_path: Path,
-    processed_path: Path,
     parallel: bool = True,
     max_workers: int | None = None,
 ) -> dict[str, pd.DataFrame]:
     """Canonical cleaner helper name for Aleppo 2017 raw inputs."""
     return clean_all_patients(
         interim_path=interim_path,
-        processed_path=processed_path,
         parallel=parallel,
         max_workers=max_workers,
     )

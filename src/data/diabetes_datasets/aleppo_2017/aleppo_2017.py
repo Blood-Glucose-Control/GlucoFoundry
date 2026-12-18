@@ -141,14 +141,8 @@ class Aleppo2017DataLoader(DatasetBase):
         """
         1.Transform the raw data from text to csv by patients (saved to interim folder)
         2.Do the processing on the csv files.
-        3.Save the processed data to the cache.
+        3.Save the processed data to the cache as one snapshot.
         """
-
-        processed_path = self.cache_manager.get_absolute_path_by_type(
-            self.dataset_name, "processed"
-        )
-        processed_path.mkdir(parents=True, exist_ok=True)
-
         interim_path = self.cache_manager.get_absolute_path_by_type(
             self.dataset_name, "interim"
         )
@@ -163,14 +157,14 @@ class Aleppo2017DataLoader(DatasetBase):
                 )
             create_aleppo_csv(self.raw_data_path)
 
-        # interim -> processed ({pid}_full.csv)
+        # interim -> processed
         logger.info(
-            f"Cleaning all patients from {interim_path} to {processed_path} with parallel={self.parallel} and max_workers={self.max_workers}"
+            f"Cleaning all patients from {interim_path} with parallel={self.parallel} and max_workers={self.max_workers}"
         )
-        # clean and save
-        return clean_dataset_data(
+        processed = clean_dataset_data(
             interim_path,
-            processed_path,
             parallel=self.parallel,
             max_workers=self.max_workers,
         )
+        self.cache_manager.save_full_processed_data(self.dataset_name, processed)
+        return processed

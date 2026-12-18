@@ -50,10 +50,11 @@ def test_metabonet_loader_processes_train_cache_without_load_all(
 ):
     cache_manager = CacheManager(cache_root=str(tmp_path))
     raw_path = cache_manager.get_absolute_path_by_type("metabonet", "raw")
-    processed_path = cache_manager.get_absolute_path_by_type("metabonet", "processed")
-    processed_path.mkdir(parents=True, exist_ok=True)
+    policy_root = cache_manager.get_absolute_path_by_type("metabonet", "processed")
+    policy_root.mkdir(parents=True, exist_ok=True)
+    # A pre-snapshot cache is ignored, not read or deleted.
     pd.DataFrame({"patient_id": ["stale"]}).to_csv(
-        processed_path / "540_static_covariates.csv", index=False
+        policy_root / "540_static_covariates.csv", index=False
     )
     _write_metabonet_split_files(raw_path)
 
@@ -67,6 +68,13 @@ def test_metabonet_loader_processes_train_cache_without_load_all(
 
     assert loader.processed_data == {}
 
+    snapshot = cache_manager.current_snapshot("metabonet")
+    assert snapshot is not None
+    assert snapshot.layout == metabonet_module.METABONET_SNAPSHOT_LAYOUT
+    assert snapshot.patient_count == 2
+    assert snapshot.extra == {"split_static_covariates": True}
+    assert "bg_mM" in snapshot.manifest["columns"]
+    processed_path = snapshot.path
     partitions_path = processed_path / metabonet_module.PROCESSED_PATIENT_PARQUET_DIR
     cached_patient_partitions = sorted(
         path.name for path in partitions_path.iterdir() if path.is_dir()
@@ -80,15 +88,13 @@ def test_metabonet_loader_processes_train_cache_without_load_all(
     for partition_name in cached_patient_partitions:
         partition_path = partitions_path / partition_name
         assert sorted(path.name for path in partition_path.glob("*.parquet"))
-    assert (processed_path / metabonet_module.PROCESSED_COMPLETE_MARKER).read_text(
-        encoding="utf-8"
-    ) == "2"
     static_covariates_df = pd.read_csv(
         processed_path / metabonet_module.STATIC_COVARIATES_FILE
     )
     piecewise_covariates_df = pd.read_parquet(
         processed_path / metabonet_module.PIECEWISE_STATIC_COVARIATES_FILE
     )
+    assert (policy_root / "540_static_covariates.csv").exists()
     assert not (processed_path / "540_static_covariates.csv").exists()
     static_patient_id_prefixes = sorted(
         {
@@ -177,9 +183,9 @@ def test_metabonet_skips_table_persistence_when_reprocessed_during_read(
 
     read_cache = MetabonetDataLoader._load_cached_processed_data
 
-    def _read_while_reprocessed(self):
+    def _read_while_reprocessed(self, *args):
         cache_manager.invalidate_patient_tables("metabonet")
-        return read_cache(self)
+        return read_cache(self, *args)
 
     monkeypatch.setattr(
         MetabonetDataLoader, "_load_cached_processed_data", _read_while_reprocessed
@@ -273,13 +279,13 @@ def test_metabonet_loader_uses_fixed_static_covariate_column_policy(
     assert "age_of_diagnosis" not in patient_df.columns
     assert "treatment_group" not in patient_df.columns
     assert "cgm_device" not in patient_df.columns
+    snapshot = cache_manager.current_snapshot("metabonet")
+    assert snapshot is not None
     static_covariates_df = pd.read_csv(
-        cache_manager.get_absolute_path_by_type("metabonet", "processed")
-        / metabonet_module.STATIC_COVARIATES_FILE
+        snapshot.path / metabonet_module.STATIC_COVARIATES_FILE
     )
     piecewise_covariates_df = pd.read_parquet(
-        cache_manager.get_absolute_path_by_type("metabonet", "processed")
-        / metabonet_module.PIECEWISE_STATIC_COVARIATES_FILE
+        snapshot.path / metabonet_module.PIECEWISE_STATIC_COVARIATES_FILE
     )
     patient_101_static = static_covariates_df.loc[
         static_covariates_df["patient_id"].astype(str) == patient_101_id
@@ -375,9 +381,10 @@ def test_metabonet_loader_drops_all_null_static_columns_and_is_test(
     assert "ethnicity" not in patient_df.columns
     assert "treatment_group" not in patient_df.columns
 
+    snapshot = cache_manager.current_snapshot("metabonet")
+    assert snapshot is not None
     static_covariates_df = pd.read_csv(
-        cache_manager.get_absolute_path_by_type("metabonet", "processed")
-        / metabonet_module.STATIC_COVARIATES_FILE
+        snapshot.path / metabonet_module.STATIC_COVARIATES_FILE
     )
     patient_static = static_covariates_df.loc[
         static_covariates_df["patient_id"].astype(str) == patient_101_id
@@ -387,18 +394,18 @@ def test_metabonet_loader_drops_all_null_static_columns_and_is_test(
     assert patient_static["treatment_group"].isna().all()
 
 
-def test_metabonet_loader_load_all_cached_path_respects_completion_marker(
+def test_metabonet_loader_load_all_reprocesses_without_usable_snapshot(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     cache_manager = CacheManager(cache_root=str(tmp_path))
     monkeypatch.setattr(metabonet_module, "get_cache_manager", lambda: cache_manager)
 
-    checked_cache_marker = {"called": False}
+    checked_snapshot = {"called": False}
     processed_called = {"called": False}
 
-    def _fake_cache_exists(self: MetabonetDataLoader) -> bool:
-        checked_cache_marker["called"] = True
-        return False
+    def _fake_usable_snapshot(self: MetabonetDataLoader):
+        checked_snapshot["called"] = True
+        return None
 
     def _fake_process(self: MetabonetDataLoader):
         processed_called["called"] = True
@@ -417,8 +424,8 @@ def test_metabonet_loader_load_all_cached_path_respects_completion_marker(
 
     monkeypatch.setattr(
         MetabonetDataLoader,
-        "_processed_cache_exists",
-        _fake_cache_exists,
+        "_usable_snapshot",
+        _fake_usable_snapshot,
     )
     monkeypatch.setattr(
         MetabonetDataLoader,
@@ -432,51 +439,62 @@ def test_metabonet_loader_load_all_cached_path_respects_completion_marker(
         eager_load_test_data=False,
     )
 
-    assert checked_cache_marker["called"] is True
+    assert checked_snapshot["called"] is True
     assert processed_called["called"] is True
     assert loader.processed_data is not None
     assert "synthetic_1" in loader.processed_data
 
 
-def test_reset_processed_patient_cache_removes_legacy_static_files(tmp_path: Path):
-    loader = object.__new__(MetabonetDataLoader)
-    processed_path = tmp_path / "processed"
-    processed_path.mkdir(parents=True, exist_ok=True)
-    (processed_path / metabonet_module.PROCESSED_COMPLETE_MARKER).write_text(
-        "2", encoding="utf-8"
+def test_interrupted_processing_keeps_previous_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    cache_manager = CacheManager(cache_root=str(tmp_path))
+    _write_metabonet_split_files(
+        cache_manager.get_absolute_path_by_type("metabonet", "raw")
     )
-    (processed_path / metabonet_module.STATIC_COVARIATES_FILE).write_text(
-        "patient_id\n", encoding="utf-8"
-    )
-    (processed_path / metabonet_module.PIECEWISE_STATIC_COVARIATES_FILE).write_bytes(
-        b"parquet"
-    )
-    (processed_path / "540_static_covariates.csv").write_text(
-        "patient_id\n", encoding="utf-8"
-    )
-    (processed_path / "123_static_covariates.csv").write_text(
-        "patient_id\n", encoding="utf-8"
-    )
-    (processed_path / "101_full.csv").write_text("datetime,bg_mM\n", encoding="utf-8")
-    (processed_path / "101_full.parquet").write_bytes(b"parquet")
+    monkeypatch.setattr(metabonet_module, "get_cache_manager", lambda: cache_manager)
+    kwargs = {"load_all": True, "eager_load_test_data": False}
+    MetabonetDataLoader(use_cached=False, **kwargs)
+    before = cache_manager.current_snapshot("metabonet")
+    assert before is not None
 
-    partitions_path = processed_path / metabonet_module.PROCESSED_PATIENT_PARQUET_DIR
-    partition_dir = partitions_path / "patient_id=101_source-abc"
-    partition_dir.mkdir(parents=True, exist_ok=True)
-    (partition_dir / "part-000000.parquet").write_bytes(b"parquet")
+    def _fail(self, *args, **kwargs):
+        raise RuntimeError("interrupted")
 
-    loader._reset_processed_patient_cache(processed_path)
+    with monkeypatch.context() as patch:
+        patch.setattr(MetabonetDataLoader, "_save_piecewise_static_covariates", _fail)
+        with pytest.raises(RuntimeError, match="interrupted"):
+            MetabonetDataLoader(use_cached=False, **kwargs)
 
-    assert not (processed_path / metabonet_module.PROCESSED_COMPLETE_MARKER).exists()
-    assert not (processed_path / metabonet_module.STATIC_COVARIATES_FILE).exists()
-    assert not (
-        processed_path / metabonet_module.PIECEWISE_STATIC_COVARIATES_FILE
-    ).exists()
-    assert not (processed_path / "540_static_covariates.csv").exists()
-    assert not (processed_path / "123_static_covariates.csv").exists()
-    assert not (processed_path / "101_full.csv").exists()
-    assert not (processed_path / "101_full.parquet").exists()
-    assert not partitions_path.exists()
+    after = cache_manager.current_snapshot("metabonet")
+    assert after is not None and after.snapshot_id == before.snapshot_id
+    leftovers = [p.name for p in before.path.parent.iterdir()]
+    assert leftovers == [before.snapshot_id]  # no temporary directory left behind
+    reloaded = MetabonetDataLoader(use_cached=True, **kwargs)
+    assert len(reloaded.processed_data) == 2
+
+
+def test_snapshot_built_with_other_static_split_is_reprocessed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    cache_manager = CacheManager(cache_root=str(tmp_path))
+    _write_metabonet_split_files(
+        cache_manager.get_absolute_path_by_type("metabonet", "raw")
+    )
+    monkeypatch.setattr(metabonet_module, "get_cache_manager", lambda: cache_manager)
+    kwargs = {"load_all": True, "eager_load_test_data": False}
+    MetabonetDataLoader(use_cached=False, **kwargs)
+    first = cache_manager.current_snapshot("metabonet")
+    assert first is not None
+
+    unsplit = MetabonetDataLoader(
+        use_cached=True, split_static_covariates=False, **kwargs
+    )
+    second = cache_manager.current_snapshot("metabonet")
+    assert second is not None and second.snapshot_id != first.snapshot_id
+    assert second.extra == {"split_static_covariates": False}
+    patient_df = next(iter(unsplit.processed_data.values()))
+    assert "age" in patient_df.columns
 
 
 def test_save_piecewise_static_covariates_empty_keeps_value_type_column(
@@ -485,15 +503,12 @@ def test_save_piecewise_static_covariates_empty_keeps_value_type_column(
     loader = object.__new__(MetabonetDataLoader)
     loader.cache_manager = CacheManager(cache_root=str(tmp_path))
 
-    loader._save_piecewise_static_covariates([])
+    loader._save_piecewise_static_covariates([], tmp_path)
 
     assert loader.piecewise_static_covariates is not None
     assert "value_type" in loader.piecewise_static_covariates.columns
 
-    piecewise_path = (
-        loader.cache_manager.get_absolute_path_by_type("metabonet", "processed")
-        / metabonet_module.PIECEWISE_STATIC_COVARIATES_FILE
-    )
+    piecewise_path = tmp_path / metabonet_module.PIECEWISE_STATIC_COVARIATES_FILE
     saved_piecewise = pd.read_parquet(piecewise_path)
     assert "value_type" in saved_piecewise.columns
     assert saved_piecewise.empty

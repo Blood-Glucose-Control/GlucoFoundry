@@ -32,6 +32,8 @@ from typing import Dict, List, Optional
 import numpy as np
 import pandas as pd
 
+from src.data.cache_manager import ProcessedSnapshot, read_current_snapshot
+from src.data.diabetes_datasets.metabonet.metabonet import METABONET_SNAPSHOT_LAYOUT
 from src.utils.unit import GLUCOSE_CONVERSION_POLICY
 
 from .features import (
@@ -56,6 +58,30 @@ STATIC_COVARIATES_FILE = "static_covariates.csv"
 PIECEWISE_STATIC_COVARIATES_FILE = "piecewise_static_covariates.parquet"
 PATIENT_PARQUET_DIR = "patient_timeseries_parquet"
 PATIENT_PARTITION_PREFIX = "patient_id="
+
+
+def resolve_processed_snapshot(processed_path: str | Path) -> ProcessedSnapshot:
+    """Current MetaboNet snapshot under ``processed_path`` (the dataset's ``processed`` dir).
+
+    Raises:
+        FileNotFoundError: If no snapshot has been published for the current glucose
+            policy (including caches written before snapshots existed). Build one by
+            loading the dataset with ``MetabonetDataLoader(use_cached=True)``.
+    """
+    policy_root = Path(processed_path) / GLUCOSE_CONVERSION_POLICY
+    snapshot = read_current_snapshot(policy_root)
+    if snapshot is None:
+        raise FileNotFoundError(
+            f"No processed MetaboNet snapshot under {policy_root}. Build it with "
+            "MetabonetDataLoader(use_cached=True) before running this script."
+        )
+    if snapshot.layout != METABONET_SNAPSHOT_LAYOUT:
+        raise ValueError(
+            f"Processed snapshot {snapshot.path} has layout {snapshot.layout!r}, "
+            f"not {METABONET_SNAPSHOT_LAYOUT!r}"
+        )
+    return snapshot
+
 
 # Static covariate candidates the search may select (from static_covariates.csv).
 STATIC_COVARIATE_CANDIDATES: tuple[str, ...] = (
@@ -147,7 +173,9 @@ class MetabonetData:
         feature_cache_dir: Optional[str] = None,
         seed: int = 42,
     ) -> None:
-        self.processed_path = Path(processed_path) / GLUCOSE_CONVERSION_POLICY
+        self.snapshot = resolve_processed_snapshot(processed_path)
+        # Directory of the current processed snapshot; every cache file is read from it.
+        self.processed_path = self.snapshot.path
         self.forecast_length = forecast_length
         self.max_context = max_context
         self.min_context = min_context
@@ -170,8 +198,11 @@ class MetabonetData:
         )
         # Directory for the persisted per-patient engineered-feature cache
         # (IOB/COB kinetics etc.), so features aren't recomputed per worker/run.
+        # Keyed by snapshot, so features are never reused across reprocessed data.
         self._feature_cache_dir = (
-            Path(feature_cache_dir) / GLUCOSE_CONVERSION_POLICY
+            Path(feature_cache_dir)
+            / GLUCOSE_CONVERSION_POLICY
+            / self.snapshot.snapshot_id
             if feature_cache_dir
             else None
         )

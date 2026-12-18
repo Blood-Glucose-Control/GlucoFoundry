@@ -5,13 +5,12 @@ from __future__ import annotations
 
 import logging
 import os
-import shutil
 from pathlib import Path
 
 import pandas as pd
 from tqdm import tqdm
 
-from ...cache_manager import get_cache_manager
+from ...cache_manager import ProcessedSnapshot, SnapshotWriter, get_cache_manager
 from ...dataset_configs import DatasetConfig, get_dataset_config
 from ..dataset_base import DatasetBase, ProcessedPatientDataFrames
 from .data_cleaner import (
@@ -20,7 +19,8 @@ from .data_cleaner import (
 )
 
 logger = logging.getLogger(__name__)
-PROCESSED_COMPLETE_MARKER = ".metabonet_train_cache_complete"
+#: Snapshot layout: Parquet fragments per patient plus static-covariate tables.
+METABONET_SNAPSHOT_LAYOUT = "metabonet_patient_parquet"
 STATIC_COVARIATES_FILE = "static_covariates.csv"
 PIECEWISE_STATIC_COVARIATES_FILE = "piecewise_static_covariates.parquet"
 PROCESSED_PATIENT_PARQUET_DIR = "patient_timeseries_parquet"
@@ -105,40 +105,28 @@ class MetabonetDataLoader(DatasetBase):
     def load_data(self) -> None:
         self._cache_generation = None
         self._reset_patient_tables()
-        if self.use_cached:
+        # Resolve the snapshot once, so every file below comes from the same one.
+        snapshot = self._usable_snapshot() if self.use_cached else None
+        if snapshot is not None:
             if self.load_all:
-                if self._processed_cache_exists():
-                    generation = self._current_cache_generation()
-                    cached_data = self._load_cached_processed_data()
-                    if cached_data is None:
-                        raise ValueError(
-                            "Metabonet cache marker exists but cached processed data could not be loaded."
-                        )
-                    self.processed_data = cached_data
-                    self._cache_generation = self._generation_unchanged_since(
-                        generation
+                generation = self._current_cache_generation()
+                cached_data = self._load_cached_processed_data(snapshot)
+                if cached_data is None:
+                    raise ValueError(
+                        f"Metabonet snapshot {snapshot.path} has no patient data."
                     )
-                    self.static_covariates = self._load_static_covariates_from_cache()
-                    self.piecewise_static_covariates = (
-                        self._load_piecewise_static_covariates_from_cache()
-                    )
-                else:
-                    self.processed_data = self._apply_keep_columns_filter(
-                        self._process_and_cache_data()
-                    )
+                self.processed_data = cached_data
+                self._cache_generation = self._generation_unchanged_since(generation)
             else:
-                if self._processed_cache_exists():
-                    logger.info(
-                        "Found cached processed data for %s; skipping in-memory load because load_all=False.",
-                        self.dataset_name,
-                    )
-                    self.processed_data = {}
-                    self.static_covariates = self._load_static_covariates_from_cache()
-                    self.piecewise_static_covariates = (
-                        self._load_piecewise_static_covariates_from_cache()
-                    )
-                else:
-                    self.processed_data = self._process_and_cache_data()
+                logger.info(
+                    "Found cached processed data for %s; skipping in-memory load because load_all=False.",
+                    self.dataset_name,
+                )
+                self.processed_data = {}
+            self.static_covariates = self._load_static_covariates_from_cache(snapshot)
+            self.piecewise_static_covariates = (
+                self._load_piecewise_static_covariates_from_cache(snapshot)
+            )
         else:
             self.processed_data = self._apply_keep_columns_filter(
                 self._process_and_cache_data()
@@ -187,13 +175,16 @@ class MetabonetDataLoader(DatasetBase):
         self.cache_manager.save_nested_test_data(self.dataset_name, nested_test_data)
         return self._apply_keep_columns_to_nested_data(nested_test_data)
 
-    def _load_cached_processed_data(self) -> ProcessedPatientDataFrames | None:
+    def _load_cached_processed_data(
+        self, snapshot: ProcessedSnapshot | None = None
+    ) -> ProcessedPatientDataFrames | None:
         import pyarrow.parquet as pq
 
-        processed_path = self.cache_manager.get_absolute_path_by_type(
-            self.dataset_name, "processed"
-        )
-        partition_dirs = self._list_cached_patient_partition_dirs(processed_path)
+        if snapshot is None:
+            snapshot = self._usable_snapshot()
+        if snapshot is None:
+            return None
+        partition_dirs = self._list_cached_patient_partition_dirs(snapshot.path)
         if not partition_dirs:
             return None
 
@@ -267,7 +258,11 @@ class MetabonetDataLoader(DatasetBase):
         return cached_data if cached_data else None
 
     def _process_and_cache_data(self) -> ProcessedPatientDataFrames:
-        self._invalidate_persisted_patient_tables()
+        """Process the train split into a new snapshot and return it when ``load_all``.
+
+        Everything is written into one snapshot that is published only if processing
+        finishes, so an interrupted run leaves the previous snapshot in place.
+        """
         raw_path = self.cache_manager.get_absolute_path_by_type(
             self.dataset_name, "raw"
         )
@@ -277,16 +272,59 @@ class MetabonetDataLoader(DatasetBase):
             file_name=self.train_file_name,
         )
 
-        if train_file_path.suffix != ".parquet":
-            raw_train_df = self._load_file(train_file_path)
-            normalized_train_df = normalize_metabonet_dataframe(
-                raw_train_df,
-                split_name="train",
-                require_bg=True,
-            )
-            return self._split_train_by_patient_with_progress(normalized_train_df)
+        with self.cache_manager.write_snapshot(
+            self.dataset_name, layout=METABONET_SNAPSHOT_LAYOUT
+        ) as writer:
+            writer.extra["split_static_covariates"] = self.split_static_covariates
+            if train_file_path.suffix != ".parquet":
+                raw_train_df = self._load_file(train_file_path)
+                normalized_train_df = normalize_metabonet_dataframe(
+                    raw_train_df,
+                    split_name="train",
+                    require_bg=True,
+                )
+                return_data = self._split_train_by_patient_with_progress(
+                    normalized_train_df, writer
+                )
+            else:
+                self._process_train_parquet_by_patient(train_file_path, writer)
+                return_data = None
 
-        return self._process_train_parquet_by_patient(train_file_path)
+        if not self.load_all:
+            return {}
+        if return_data is not None:
+            return return_data
+        # Parquet input is written patient fragment by fragment; read the result back.
+        cached_data = self._load_cached_processed_data(writer.snapshot)
+        if cached_data is None:
+            raise ValueError(
+                "Expected cached Metabonet train data after processing, but no cache was found."
+            )
+        return cached_data
+
+    def _usable_snapshot(self) -> ProcessedSnapshot | None:
+        """Current snapshot if it was written by this loader with the same options."""
+        snapshot = self.cache_manager.current_snapshot(self.dataset_name)
+        if snapshot is None:
+            return None
+        if snapshot.layout != METABONET_SNAPSHOT_LAYOUT:
+            logger.warning(
+                "Ignoring Metabonet snapshot %s with layout %r",
+                snapshot.path,
+                snapshot.layout,
+            )
+            return None
+        if (
+            snapshot.extra.get("split_static_covariates")
+            != self.split_static_covariates
+        ):
+            logger.info(
+                "Metabonet snapshot %s was built with split_static_covariates=%s; reprocessing",
+                snapshot.path,
+                snapshot.extra.get("split_static_covariates"),
+            )
+            return None
+        return snapshot
 
     def _load_raw_test_split(self, raw_path: Path) -> pd.DataFrame:
         return self._read_split_frame(
@@ -296,7 +334,7 @@ class MetabonetDataLoader(DatasetBase):
         )
 
     def _split_train_by_patient_with_progress(
-        self, normalized_train_df: pd.DataFrame
+        self, normalized_train_df: pd.DataFrame, writer: SnapshotWriter
     ) -> ProcessedPatientDataFrames:
         grouped = normalized_train_df.groupby("patient_id", sort=False)
         total_patients = int(normalized_train_df["patient_id"].nunique())
@@ -307,13 +345,8 @@ class MetabonetDataLoader(DatasetBase):
             tuple[str, str], list[tuple[pd.Timestamp, object]]
         ] = {}
 
-        processed_path = self.cache_manager.get_absolute_path_by_type(
-            self.dataset_name, "processed"
-        )
-        processed_path.mkdir(parents=True, exist_ok=True)
-        self._reset_processed_patient_cache(processed_path)
-        patient_partitions_path = self._get_patient_partitions_path(processed_path)
-        patient_partitions_path.mkdir(parents=True, exist_ok=True)
+        processed_path = writer.path
+        self._get_patient_partitions_path(processed_path).mkdir()
 
         for patient_id, patient_df in tqdm(
             grouped,
@@ -349,6 +382,7 @@ class MetabonetDataLoader(DatasetBase):
                 timeseries_df=timeseries_df,
                 fragment_id="000000",
             )
+            writer.record_columns(timeseries_df)
             if self.load_all:
                 train_data[normalized_patient_id] = timeseries_df
 
@@ -356,17 +390,18 @@ class MetabonetDataLoader(DatasetBase):
             observation_map=piecewise_observations,
             completed_rows=piecewise_rows,
         )
-        self._save_static_covariates(list(static_covariates_by_patient.values()))
-        self._save_piecewise_static_covariates(piecewise_rows)
-        self._write_processed_completion_marker(total_patients)
-        if self.load_all:
-            return train_data
-        return {}
+        self._save_static_covariates(
+            list(static_covariates_by_patient.values()), processed_path
+        )
+        self._save_piecewise_static_covariates(piecewise_rows, processed_path)
+        writer.patient_count = total_patients
+        return train_data
 
     def _process_train_parquet_by_patient(
         self,
         train_file_path: Path,
-    ) -> ProcessedPatientDataFrames:
+        writer: SnapshotWriter,
+    ) -> None:
         import pyarrow.parquet as pq
 
         thread_count = self._configure_pyarrow_threads()
@@ -378,13 +413,8 @@ class MetabonetDataLoader(DatasetBase):
                 "Metabonet train parquet must include either 'patient_id' or 'id' column."
             )
 
-        processed_path = self.cache_manager.get_absolute_path_by_type(
-            self.dataset_name, "processed"
-        )
-        processed_path.mkdir(parents=True, exist_ok=True)
-        self._reset_processed_patient_cache(processed_path)
-        patient_partitions_path = self._get_patient_partitions_path(processed_path)
-        patient_partitions_path.mkdir(parents=True, exist_ok=True)
+        processed_path = writer.path
+        self._get_patient_partitions_path(processed_path).mkdir()
 
         static_covariates_by_patient: dict[str, dict[str, object]] = {}
         piecewise_rows: list[dict[str, object]] = []
@@ -442,6 +472,7 @@ class MetabonetDataLoader(DatasetBase):
                     timeseries_df=timeseries_df,
                     fragment_id=f"{batch_index:06d}",
                 )
+                writer.record_columns(timeseries_df)
                 if normalized_patient_id not in seen_patients:
                     seen_patients.add(normalized_patient_id)
                     patient_progress.update(1)
@@ -454,18 +485,11 @@ class MetabonetDataLoader(DatasetBase):
             observation_map=piecewise_observations,
             completed_rows=piecewise_rows,
         )
-        self._save_static_covariates(list(static_covariates_by_patient.values()))
-        self._save_piecewise_static_covariates(piecewise_rows)
-        self._write_processed_completion_marker(len(seen_patients))
-
-        if self.load_all:
-            cached_data = self._load_cached_processed_data()
-            if cached_data is None:
-                raise ValueError(
-                    "Expected cached Metabonet train data after processing, but no cache was found."
-                )
-            return cached_data
-        return {}
+        self._save_static_covariates(
+            list(static_covariates_by_patient.values()), processed_path
+        )
+        self._save_piecewise_static_covariates(piecewise_rows, processed_path)
+        writer.patient_count = len(seen_patients)
 
     def _apply_keep_columns_to_nested_data(
         self, nested_data: dict[str, dict[str, pd.DataFrame]]
@@ -540,74 +564,6 @@ class MetabonetDataLoader(DatasetBase):
             f"Unsupported Metabonet file format for {file_path}. Expected .parquet or .csv."
         )
 
-    def _processed_cache_exists(self) -> bool:
-        processed_path = self.cache_manager.get_absolute_path_by_type(
-            self.dataset_name, "processed"
-        )
-        if not processed_path.exists():
-            return False
-        marker_path = processed_path / PROCESSED_COMPLETE_MARKER
-        if not marker_path.exists():
-            return False
-
-        if self.split_static_covariates:
-            if not (processed_path / STATIC_COVARIATES_FILE).exists():
-                return False
-            if not (processed_path / PIECEWISE_STATIC_COVARIATES_FILE).exists():
-                return False
-
-        patient_partition_dirs = self._list_cached_patient_partition_dirs(
-            processed_path
-        )
-        if not patient_partition_dirs:
-            return False
-
-        try:
-            expected_count = int(marker_path.read_text(encoding="utf-8").strip())
-        except ValueError:
-            return False
-        if expected_count <= 0:
-            return False
-
-        cached_patient_count = sum(
-            1
-            for partition_dir in patient_partition_dirs
-            if any(partition_dir.glob(f"*{PATIENT_PARQUET_SUFFIX}"))
-        )
-        return cached_patient_count >= expected_count
-
-    def _write_processed_completion_marker(self, patient_count: int) -> None:
-        processed_path = self.cache_manager.get_absolute_path_by_type(
-            self.dataset_name, "processed"
-        )
-        processed_path.mkdir(parents=True, exist_ok=True)
-        marker_path = processed_path / PROCESSED_COMPLETE_MARKER
-        marker_path.write_text(str(patient_count), encoding="utf-8")
-        # The cache is complete; supersede generations captured while it was written.
-        self._invalidate_persisted_patient_tables()
-
-    def _reset_processed_patient_cache(self, processed_path: Path) -> None:
-        marker_path = processed_path / PROCESSED_COMPLETE_MARKER
-        if marker_path.exists():
-            marker_path.unlink()
-        current_static_covariates = processed_path / STATIC_COVARIATES_FILE
-        if current_static_covariates.exists():
-            current_static_covariates.unlink()
-        piecewise_static_covariates = processed_path / PIECEWISE_STATIC_COVARIATES_FILE
-        if piecewise_static_covariates.exists():
-            piecewise_static_covariates.unlink()
-        for stale_static_covariates in processed_path.glob("*_static_covariates.csv"):
-            if stale_static_covariates.name == STATIC_COVARIATES_FILE:
-                continue
-            stale_static_covariates.unlink()
-        for patient_csv in processed_path.glob("*_full.csv"):
-            patient_csv.unlink()
-        for patient_parquet in processed_path.glob("*_full.parquet"):
-            patient_parquet.unlink()
-        patient_partitions_path = self._get_patient_partitions_path(processed_path)
-        if patient_partitions_path.exists():
-            shutil.rmtree(patient_partitions_path)
-
     def _get_patient_partitions_path(self, processed_path: Path) -> Path:
         return processed_path / PROCESSED_PATIENT_PARQUET_DIR
 
@@ -679,7 +635,9 @@ class MetabonetDataLoader(DatasetBase):
             errors="ignore",
         )
 
-    def _save_static_covariates(self, static_rows: list[dict[str, object]]) -> None:
+    def _save_static_covariates(
+        self, static_rows: list[dict[str, object]], snapshot_dir: Path
+    ) -> None:
         if not static_rows:
             self.static_covariates = pd.DataFrame(columns=["patient_id"])
         else:
@@ -687,26 +645,21 @@ class MetabonetDataLoader(DatasetBase):
                 subset=["patient_id"]
             )
 
-        processed_path = self.cache_manager.get_absolute_path_by_type(
-            self.dataset_name, "processed"
-        )
-        processed_path.mkdir(parents=True, exist_ok=True)
         self.static_covariates.to_csv(
-            processed_path / STATIC_COVARIATES_FILE,
+            snapshot_dir / STATIC_COVARIATES_FILE,
             index=False,
         )
 
-    def _load_static_covariates_from_cache(self) -> pd.DataFrame | None:
-        processed_path = self.cache_manager.get_absolute_path_by_type(
-            self.dataset_name, "processed"
-        )
-        static_covariates_path = processed_path / STATIC_COVARIATES_FILE
+    def _load_static_covariates_from_cache(
+        self, snapshot: ProcessedSnapshot
+    ) -> pd.DataFrame | None:
+        static_covariates_path = snapshot.path / STATIC_COVARIATES_FILE
         if not static_covariates_path.exists():
             return None
         return pd.read_csv(static_covariates_path, low_memory=False)
 
     def _save_piecewise_static_covariates(
-        self, piecewise_rows: list[dict[str, object]]
+        self, piecewise_rows: list[dict[str, object]], snapshot_dir: Path
     ) -> None:
         if not piecewise_rows:
             self.piecewise_static_covariates = pd.DataFrame(
@@ -732,20 +685,15 @@ class MetabonetDataLoader(DatasetBase):
                 )
             )
 
-        processed_path = self.cache_manager.get_absolute_path_by_type(
-            self.dataset_name, "processed"
-        )
-        processed_path.mkdir(parents=True, exist_ok=True)
         self.piecewise_static_covariates.to_parquet(
-            processed_path / PIECEWISE_STATIC_COVARIATES_FILE,
+            snapshot_dir / PIECEWISE_STATIC_COVARIATES_FILE,
             index=False,
         )
 
-    def _load_piecewise_static_covariates_from_cache(self) -> pd.DataFrame | None:
-        processed_path = self.cache_manager.get_absolute_path_by_type(
-            self.dataset_name, "processed"
-        )
-        piecewise_covariates_path = processed_path / PIECEWISE_STATIC_COVARIATES_FILE
+    def _load_piecewise_static_covariates_from_cache(
+        self, snapshot: ProcessedSnapshot
+    ) -> pd.DataFrame | None:
+        piecewise_covariates_path = snapshot.path / PIECEWISE_STATIC_COVARIATES_FILE
         if not piecewise_covariates_path.exists():
             return None
         return pd.read_parquet(piecewise_covariates_path)

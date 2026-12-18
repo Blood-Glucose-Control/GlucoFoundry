@@ -14,7 +14,13 @@ cache/
     └── <dataset_name>/
         ├── raw/          # original downloaded or copied files
         └── processed/
-            └── glucose-v1/  # cleaned outputs and derived tables
+            └── glucose-v1/              # one glucose conversion policy
+                ├── CURRENT              # id of the snapshot loaders read
+                ├── snapshots/
+                │   └── <snapshot_id>/   # one complete processed dataset
+                │       ├── manifest.json
+                │       └── ...          # patient files (layout named in the manifest)
+                └── patient_tables/      # derived demographics tables
 ```
 
 ## Processed-cache versioning
@@ -25,7 +31,48 @@ policy directory, so `use_cached=True` never loads processed data written
 under a different glucose conversion or stored precision; the dataset is
 rebuilt from raw instead. Bump the policy whenever conversion or stored
 glucose precision changes. Metabonet sweeps take the parent `processed/` as
-`processed_path` and append the policy to it and to the feature-cache root.
+`processed_path`, read the current snapshot under the policy directory, and key
+their feature cache by policy and snapshot id.
+
+## Processed snapshots
+
+Each processing run publishes a new snapshot rather than rewriting files in
+place:
+
+1. `CacheManager.write_snapshot(dataset)` hands the writer a private
+   `snapshots/<id>.tmp/` directory.
+2. When the `with` block exits without error, it writes `manifest.json`
+   (format version, layout, glucose policy, patient count, column dtypes,
+   creation time, git commit and any writer-specific `extra` options), renames
+   the directory to `snapshots/<id>/` and atomically replaces `CURRENT`.
+3. If the block raises, the temporary directory is removed and `CURRENT` is
+   unchanged.
+
+Loaders resolve `CURRENT` once (`CacheManager.current_snapshot`) and read only
+that snapshot, so a load that overlaps a reprocessing run reads either the old
+or the new dataset, never a mix. Snapshot ids sort by creation time. A
+superseded snapshot stays on disk until it is deleted.
+
+Writers:
+
+- `save_full_processed_data(dataset, data)` writes one CSV per patient
+  (`<patient_id>_full.csv`, layout `patient_csv`). It does not cache empty
+  data, and it rejects patient ids that cannot be file names.
+- Loaders with their own layout, such as Metabonet's per-patient Parquet
+  fragments plus static-covariate tables, write under `writer.path`, set
+  `writer.patient_count`, and record their options in `writer.extra`. Metabonet
+  reprocesses when `split_static_covariates` differs from the snapshot's.
+
+No code outside `CacheManager` builds a processed path;
+`tests/cache_manager/test_processed_snapshots.py` scans `src/`, `experiments/`
+and `scripts/` to enforce this.
+
+A processed directory without `CURRENT` counts as missing. That includes a
+cache written before snapshots existed: the loader logs a warning naming the
+old files and reprocesses into a snapshot. The old files are not deleted, so
+remove them by hand once the snapshot exists. A snapshot whose manifest has
+another format version, or whose patient files don't match its patient count,
+also counts as missing.
 
 ## How raw data is resolved
 
@@ -86,6 +133,8 @@ for the full loader contract.
 - **Manual-download error**: the dataset's `source` requires you to place its
   `required_files` under `cache/data/<dataset>/raw/` yourself; follow the path in
   the raised error and the dataset's `README.md`.
+- **Reprocessing a dataset**: load it with `use_cached=False`; the new
+  snapshot replaces the old one for later loads.
 - **Corrupted cache**: clear it with `cache.clear_cache("<dataset>")` (or
   `cache.clear_cache()` for everything), then re-run; check disk space and
   directory permissions.
