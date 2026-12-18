@@ -287,6 +287,18 @@ def _trial_parameters(attrs: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     }
 
 
+def _trial_flops(attrs: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The forward-FLOPs proxy an objective logged as a trial attr, if any."""
+    value = attrs.get("forward_flops_per_episode")
+    if value is None:
+        return None
+    return {
+        "kind": "forward_flops_per_episode",
+        "value": value,
+        "method": "torch FlopCounterMode over a predict_batch probe",
+    }
+
+
 def _trial_status(state: Any) -> str:
     """Map an Optuna trial state to a run-manifest status.
 
@@ -396,6 +408,7 @@ def _maybe_tracking_callback(
                         "fit_seconds": attrs.get("fit_seconds"),
                         "evaluate_seconds": attrs.get("eval_seconds"),
                     },
+                    compute_proxy=_trial_flops(attrs),
                     hpo_budget_ref={
                         "study_name": study_name,
                         "storage": config.get("storage"),

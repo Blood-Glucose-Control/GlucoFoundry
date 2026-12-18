@@ -270,6 +270,38 @@ class TestNocturnalBestRuns:
         assert by_m.loc["tft+iob_cob", "rmse"] == pytest.approx(3.1)
         assert by_m.loc["tft+iob_cob", "input_set"] == "iob_cob"
 
+    def test_compute_columns_from_run_manifest(self, tmp_path):
+        from src.workflows.runtime.compute import build_compute_block
+
+        new = _make_run(
+            tmp_path, "512ctx_72fh", "tft", "2026-02-21_2100_d_m", _RESULTS_TEMPLATE
+        )
+        compute = build_compute_block(
+            parameters={"total": 1234, "trainable": 1234, "method": "torch:model"},
+            timings={"evaluate_seconds": 7.5},
+            compute_proxy={
+                "kind": "forward_flops_per_episode",
+                "value": 2.5e9,
+                "method": "probe",
+            },
+            hardware={"gpu_available": True, "gpu_count": 1, "gpu_names": ["G"]},
+        )
+        (new / "run_manifest.json").write_text(json.dumps({"compute": compute}))
+        _make_run(
+            tmp_path, "512ctx_72fh", "tft", "2026-02-21_2101_d_m", _RESULTS_TEMPLATE
+        )
+
+        df = NocturnalSummarizer(tmp_path).summarize().set_index("run_id")
+        row = df.loc["2026-02-21_2100_d_m"]
+        assert row["n_parameters"] == 1234
+        assert row["forward_flops_per_episode"] == pytest.approx(2.5e9)
+        assert row["evaluate_seconds"] == pytest.approx(7.5)
+        assert row["gpu_name"] == "G"
+        old = df.loc["2026-02-21_2101_d_m"]
+        assert pd.isna(old["n_parameters"]) and pd.isna(
+            old["forward_flops_per_episode"]
+        )
+
     def test_best_by_model(self, tmp_path):
         self._populate(tmp_path)
         result = NocturnalSummarizer(tmp_path).best_runs()

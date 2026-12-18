@@ -45,6 +45,7 @@ from src.evaluation.metrics.probabilistic import (
     compute_wql,
 )
 from src.evaluation.metrics.shape import DILATE_COLUMNS, compute_dilate_metrics
+from src.models.flops import count_torch_flops, forward_flops_proxy
 
 # Constants
 STEPS_PER_HOUR = 60 // SAMPLING_INTERVAL_MINUTES
@@ -63,6 +64,29 @@ def _covariate_coverage(
     return {c: sum(c in s for s in sets) / len(sets) for c in covariate_cols}
 
 
+def _probe_forward_flops(
+    model: Any,
+    panel_df: pd.DataFrame,
+    episode_col: str,
+    predict_kwargs: Dict[str, Any],
+    n_episodes: int,
+) -> Optional[Dict[str, Any]]:
+    """Forward FLOPs per episode of predicting the first *n_episodes* episodes."""
+    episode_ids = list(pd.unique(pd.Series(panel_df[episode_col])))[:n_episodes]
+    if not episode_ids:
+        return None
+    probe = panel_df[panel_df[episode_col].isin(episode_ids).to_numpy()]
+    total = count_torch_flops(
+        lambda: model.predict_batch(probe, episode_col=episode_col, **predict_kwargs)
+    )
+    proxy = forward_flops_proxy(total, len(episode_ids))
+    if proxy is None:
+        logger.info("FLOP probe: no torch operators counted for this model")
+    else:
+        logger.info("Forward FLOPs per episode: %.3g", proxy["value"])
+    return proxy
+
+
 def evaluate_nocturnal_forecasting(
     model,
     holdout_data: pd.DataFrame,
@@ -76,6 +100,7 @@ def evaluate_nocturnal_forecasting(
     episode_context_length: Optional[int] = None,
     anchor: Anchor = time(0, 0),
     sleep_evidence: Optional[SleepEvidenceConfig] = None,
+    flop_probe_episodes: int = 0,
 ) -> Dict[str, Any]:
     """Evaluate model on overnight-anchored nocturnal forecasting task.
 
@@ -104,6 +129,11 @@ def evaluate_nocturnal_forecasting(
             compute WQL/Brier alongside RMSE.
         compute_dilate: If False, skip Soft-DTW/DILATE metrics (saves
             O(n_episodes * forecast_length^2) work on large runs).
+        flop_probe_episodes: When positive, re-predict the first this-many
+            episodes under torch's FLOP counter after the main prediction (so
+            stochastic models' forecasts are unaffected) and add
+            ``compute_proxy`` (forward FLOPs per episode, or ``None``) to the
+            results.
         episode_context_length: When set to a value larger than context_length,
             episodes are built requiring this many steps of history (stricter
             filtering). Each episode's context_df is then trimmed to the last
@@ -263,11 +293,19 @@ def evaluate_nocturnal_forecasting(
             HYPO_THRESHOLD_MMOL,
             quantile_levels,
         )
-        batch_results = model.predict_batch(
-            panel_df, episode_col=episode_col, quantile_levels=quantile_levels
-        )
+        predict_kwargs: Dict[str, Any] = {"quantile_levels": quantile_levels}
     else:
-        batch_results = model.predict_batch(panel_df, episode_col=episode_col)
+        predict_kwargs = {}
+    batch_results = model.predict_batch(
+        panel_df, episode_col=episode_col, **predict_kwargs
+    )
+    compute_proxy = (
+        _probe_forward_flops(
+            model, panel_df, episode_col, predict_kwargs, flop_probe_episodes
+        )
+        if flop_probe_episodes > 0
+        else None
+    )
 
     # Build episode_id -> context-BG lookups for quick access
     ctx_bg_by_id = {
@@ -429,6 +467,8 @@ def evaluate_nocturnal_forecasting(
             covariate_cols, [ep["covariates_present"] for ep in all_episode_results]
         ),
     }
+    if flop_probe_episodes > 0:
+        results["compute_proxy"] = compute_proxy
 
     # Overall DILATE means (computed for all modes — only needs point forecasts)
     if compute_dilate:

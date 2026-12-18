@@ -50,6 +50,28 @@ config value (dotted keys, YAML values), e.g. `--set data.validation.seed=7`.
 Repeating a key keeps the last value; setting both a key and a key inside it
 (`--set data=null --set data.validation.seed=7`) is an error.
 
+## Score versus compute
+
+Each nocturnal run's manifest records the model's parameter count and forward
+FLOPs per episode (see the
+[compute block](../experiment-tracking.md#the-compute-block)), and the
+nocturnal summarizer adds them as `n_parameters`, `forward_flops_per_episode`,
+`evaluate_seconds` and `gpu_name` columns. To find the models no other model
+beats at a lower cost:
+
+```python
+from experiments.nocturnal.summarize import NocturnalSummarizer
+from src.evaluation.compute import pareto_front, plot_score_vs_compute
+
+best = NocturnalSummarizer().best_runs(metric="wql")["by_model"]
+front = pareto_front(best, score="wql", cost="forward_flops_per_episode")
+plot_score_vs_compute(best, score="wql", cost="forward_flops_per_episode")
+```
+
+Prefer FLOPs or parameters over wall-clock time, which depends on the machine
+and its load. Rows without a cost (older runs, models with no counted torch
+operators) are left out of the front.
+
 ## Nocturnal sweeps: selection without the holdout
 
 Nocturnal sweeps choose hyperparameters without touching the final holdout

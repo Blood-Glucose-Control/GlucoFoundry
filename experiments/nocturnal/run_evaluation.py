@@ -240,6 +240,16 @@ def parse_arguments() -> argparse.Namespace:
         help="Context window length in steps (default: 512)",
     )
     parser.add_argument(
+        "--flop-probe-episodes",
+        type=int,
+        default=8,
+        help=(
+            "Re-predict this many episodes under torch's FLOP counter after the "
+            "main prediction and record forward FLOPs per episode in the run "
+            "manifest (0 disables)."
+        ),
+    )
+    parser.add_argument(
         "--episode-context-length",
         type=int,
         default=None,
@@ -671,8 +681,9 @@ def main() -> int:
             episode_context_length=args.episode_context_length,
             anchor=anchor,
             sleep_evidence=SleepEvidenceConfig(),
+            flop_probe_episodes=args.flop_probe_episodes,
         )
-        # Episodes, prediction and metrics (plus DILATE unless disabled).
+        # Episodes, prediction and metrics (plus DILATE and the FLOP probe).
         timings["evaluate_seconds"] = time.perf_counter() - phase_start
 
         # Log overall results
@@ -811,6 +822,7 @@ def main() -> int:
             compute=build_compute_block(
                 parameters=parameter_count,
                 timings=timings,
+                compute_proxy=(results or {}).get("compute_proxy"),
                 hpo_budget_ref=hpo_budget_ref(args.model_config),
             ),
         )
