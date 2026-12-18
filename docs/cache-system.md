@@ -16,11 +16,13 @@ cache/
         └── processed/
             └── glucose-v1/              # one glucose conversion policy
                 ├── CURRENT              # id of the snapshot loaders read
-                ├── snapshots/
-                │   └── <snapshot_id>/   # one complete processed dataset
-                │       ├── manifest.json
-                │       └── patients/    # batch-00000.parquet, ... (default layout)
-                └── patient_tables/      # derived demographics tables
+                ├── .lock                # held while processing (flock)
+                └── snapshots/
+                    └── <snapshot_id>/   # one complete processed dataset
+                        ├── manifest.json
+                        ├── patients/        # batch-00000.parquet, ... (default layout)
+                        ├── patient_tables/  # derived demographics tables
+                        └── SUPERSEDED_AT    # only once a newer snapshot is current
 ```
 
 ## Processed-cache versioning
@@ -50,8 +52,43 @@ place:
 
 Loaders resolve `CURRENT` once (`CacheManager.current_snapshot`) and read only
 that snapshot, so a load that overlaps a reprocessing run reads either the old
-or the new dataset, never a mix. Snapshot ids sort by creation time. A
-superseded snapshot stays on disk until it is deleted.
+or the new dataset, never a mix. Snapshot ids sort by creation time.
+
+### Processing lock
+
+Processing a dataset holds an exclusive lock on `processed/<policy>/.lock`
+(`CacheManager.processing_lock`, an `fcntl.flock`). A loader that finds no
+usable snapshot takes the lock, checks the cache again, and processes only if
+it is still missing. When several jobs start on a cold cache at once, the first
+one processes and the rest wait (logging "Waiting for another process…"), then
+load the snapshot it published. Reprocessing with `use_cached=False` also takes
+the lock, so two writers never run at the same time. Reading a snapshot does
+not take the lock.
+
+The lock is reentrant within a thread, so `write_snapshot` can be called while
+the loader already holds it. `flock` is released when the process exits, even
+if it crashes, so a killed job does not leave the dataset locked. It needs a
+filesystem that supports `flock` across the processes that share the cache; on
+platforms without `fcntl` the lock only serialises threads in one process.
+
+### Garbage collection
+
+Publishing a snapshot writes a `SUPERSEDED_AT` timestamp into the snapshot it
+replaced, then runs `CacheManager.collect_snapshots(dataset)` under the lock.
+Collection:
+
+- deletes snapshots superseded more than `SNAPSHOT_RETENTION_SECONDS`
+  (24 hours) ago, which leaves a long-running reader of an old snapshot time to
+  finish;
+- deletes `*.tmp` directories left by writers that died mid-write (safe because
+  no writer can be running while collection holds the lock);
+- marks any other snapshot that is not current and has no marker, so its
+  retention period starts then;
+- never touches the current snapshot.
+
+A reader that keeps an old snapshot open for longer than the retention period
+can find its files gone. Collection failures are logged and do not fail the
+publish.
 
 Writers:
 
@@ -61,6 +98,11 @@ Writers:
 - `layout="patient_csv"` writes one CSV per patient (`<patient_id>_full.csv`),
   the format used before #196. It is kept for benchmark comparisons, and
   `load_processed_data` reads either layout.
+- `save_patient_tables(snapshot, key, ...)` and `load_patient_tables(snapshot,
+  key)` store the derived demographics and attribute tables under
+  `<snapshot>/patient_tables/<key>/`. Tables live with the snapshot they were
+  built from, so reprocessing (a new snapshot) never serves stale tables and GC
+  removes them together with their snapshot.
 - Loaders with their own layout, such as Metabonet's per-patient Parquet
   fragments plus static-covariate tables, write under `writer.path`, set
   `writer.patient_count`, and record their options in `writer.extra`. Metabonet

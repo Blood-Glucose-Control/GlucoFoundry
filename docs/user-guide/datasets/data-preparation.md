@@ -127,11 +127,12 @@ continuous) and a `temporality`:
 
 Both tables are derived from per-row columns after `load_data()`, built on
 first access, and cached on the loader. When the data was loaded from the
-processed cache, they are also saved as Parquet under the dataset's
-`processed/<policy>/patient_tables/` directory and read back on later loads instead of
-being rebuilt. Reprocessing the dataset discards them. Reprocessing publishes
-a new [processed snapshot](../../cache-system.md#processed-snapshots), so a
-concurrent load reads either the old or the new data, never a mix. A
+processed cache, they are also saved as Parquet inside the
+[processed snapshot](../../cache-system.md#processed-snapshots) they were built
+from (`snapshots/<id>/patient_tables/`) and read back on later loads instead of
+being rebuilt. Reprocessing publishes a new snapshot without tables, so they
+are rebuilt from the new data, and a concurrent load reads either the old or
+the new data, never a mix. A
 loader exposes demographics by naming per-row columns with the canonical field
 names, or by setting `DEMOGRAPHIC_COLUMN_MAP` to map raw column names onto
 canonical ones.

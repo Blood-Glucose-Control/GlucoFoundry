@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import ast
+import fcntl
 import json
 import logging
+import multiprocessing
+import time
 from pathlib import Path
 
 import numpy as np
@@ -23,6 +26,7 @@ from src.data.cache_manager import (
     SNAPSHOTS_DIRNAME,
     CacheManager,
 )
+from src.data.diabetes_datasets.dataset_base import DatasetBase
 
 DATASET = "aleppo_2017"
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -138,25 +142,6 @@ def test_failed_write_keeps_previous_snapshot(
     assert [p.name for p in snapshots_dir.iterdir()] == [before.snapshot_id]
     loaded = manager.load_processed_data(DATASET)
     assert loaded is not None and loaded["p1"]["bg_mM"].iloc[0] == 5.0
-
-
-def test_failed_table_invalidation_leaves_no_temporary_directory(
-    manager: CacheManager, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    manager.save_full_processed_data(DATASET, {"p1": _frame(5.0)})
-    before = manager.current_snapshot(DATASET)
-    assert before is not None
-
-    def _fail(dataset_name: str) -> None:
-        raise OSError("read-only tables")
-
-    monkeypatch.setattr(manager, "invalidate_patient_tables", _fail)
-    with pytest.raises(OSError, match="read-only tables"):
-        manager.save_full_processed_data(DATASET, {"p1": _frame(9.0)})
-
-    assert manager.current_snapshot(DATASET) == before
-    snapshots_dir = _root(manager) / SNAPSHOTS_DIRNAME
-    assert [p.name for p in snapshots_dir.iterdir()] == [before.snapshot_id]
 
 
 @pytest.mark.parametrize("layout", PATIENT_LAYOUTS)
@@ -387,10 +372,169 @@ def test_interrupted_nested_test_data_write_keeps_the_previous_file(
     assert [p.name for p in _root(manager).iterdir()] == ["nested_test_data.pkl.gz"]
 
 
-def test_saving_advances_patient_table_generation(manager: CacheManager) -> None:
-    before = manager.patient_tables_generation(DATASET)
+# ---------------------------------------------------------------------------
+# Processing lock and snapshot garbage collection.
+# ---------------------------------------------------------------------------
+
+
+def _hold_lock_then_record(cache_root: str, log: str, name: str, hold: float) -> None:
+    manager = CacheManager(cache_root=cache_root)
+    with manager.processing_lock(DATASET):
+        with open(log, "a") as handle:
+            handle.write(f"{name}-in {time.time()}\n")
+        time.sleep(hold)
+        with open(log, "a") as handle:
+            handle.write(f"{name}-out {time.time()}\n")
+
+
+def test_processing_lock_serialises_processes(tmp_path: Path) -> None:
+    ctx = multiprocessing.get_context("fork")
+    log = tmp_path / "log.txt"
+    first = ctx.Process(
+        target=_hold_lock_then_record, args=(str(tmp_path), str(log), "a", 1.0)
+    )
+    first.start()
+    deadline = time.time() + 10
+    while not log.exists() and time.time() < deadline:
+        time.sleep(0.01)
+    second = ctx.Process(
+        target=_hold_lock_then_record, args=(str(tmp_path), str(log), "b", 0.0)
+    )
+    second.start()
+    first.join(20)
+    second.join(20)
+    events = dict(line.split() for line in log.read_text().splitlines())
+    assert float(events["b-in"]) >= float(events["a-out"])
+
+
+def test_processing_lock_is_reentrant_and_released(manager: CacheManager) -> None:
+    with manager.processing_lock(DATASET):
+        with manager.processing_lock(DATASET):  # e.g. a loader calling write_snapshot
+            manager.save_full_processed_data(DATASET, {"p1": _frame(5.0)})
+    assert not cache_module._held_flocks
+    lock_file = _root(manager) / cache_module.PROCESSING_LOCK_FILE
+    with open(lock_file) as handle:  # released: another descriptor can take it
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+class _CountingLoader(DatasetBase):
+    """Counts processing runs in a file, so separate processes can be compared."""
+
+    def __init__(self, cache_root: str, counter: str) -> None:
+        super().__init__()
+        self.cache_manager = CacheManager(cache_root=cache_root)
+        self.counter = Path(counter)
+        self.use_cached = True
+
+    @property
+    def dataset_name(self) -> str:
+        return DATASET
+
+    @property
+    def description(self) -> str:
+        return "counting"
+
+    def load_raw(self):
+        return None
+
+    def _process_and_cache_data(self):
+        with open(self.counter, "a") as handle:
+            handle.write("processed\n")
+        time.sleep(0.5)
+        data = {"p1": _frame(5.0)}
+        self.cache_manager.save_full_processed_data(DATASET, data)
+        return data
+
+
+def _cold_start(cache_root: str, counter: str) -> None:
+    loader = _CountingLoader(cache_root, counter)
+    loader.load_data()
+    assert loader.processed_data and "p1" in loader.processed_data
+
+
+def test_concurrent_cold_starts_process_once(tmp_path: Path) -> None:
+    ctx = multiprocessing.get_context("fork")
+    counter = tmp_path / "counter.txt"
+    workers = [
+        ctx.Process(target=_cold_start, args=(str(tmp_path), str(counter)))
+        for _ in range(3)
+    ]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(30)
+    assert [worker.exitcode for worker in workers] == [0, 0, 0]
+    assert counter.read_text().splitlines() == ["processed"]
+
+
+def test_use_cached_false_still_reprocesses(tmp_path: Path) -> None:
+    counter = tmp_path / "counter.txt"
+    _CountingLoader(str(tmp_path), str(counter)).load_data()
+    loader = _CountingLoader(str(tmp_path), str(counter))
+    loader.use_cached = False
+    loader.load_data()
+    assert counter.read_text().splitlines() == ["processed", "processed"]
+
+
+def _snapshot_dirs(manager: CacheManager) -> list[str]:
+    return sorted(p.name for p in (_root(manager) / SNAPSHOTS_DIRNAME).iterdir())
+
+
+def test_superseded_snapshots_are_kept_for_the_retention_period(
+    manager: CacheManager,
+) -> None:
     manager.save_full_processed_data(DATASET, {"p1": _frame(5.0)})
-    assert manager.patient_tables_generation(DATASET) != before
+    first = manager.current_snapshot(DATASET)
+    manager.save_full_processed_data(DATASET, {"p1": _frame(6.0)})
+    second = manager.current_snapshot(DATASET)
+    assert (first.path / cache_module.SUPERSEDED_MARKER).exists()
+    assert _snapshot_dirs(manager) == [first.snapshot_id, second.snapshot_id]
+
+    # A reader that resolved the first snapshot can still read it.
+    assert (
+        manager.load_processed_data(DATASET, snapshot=first)["p1"]["bg_mM"].iloc[0]
+        == 5.0
+    )
+    assert manager.collect_snapshots(DATASET) == []
+    assert manager.collect_snapshots(DATASET, retention_seconds=0) == [first.path]
+    assert _snapshot_dirs(manager) == [second.snapshot_id]
+
+
+def test_publishing_collects_expired_snapshots(
+    manager: CacheManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manager.save_full_processed_data(DATASET, {"p1": _frame(5.0)})
+    manager.save_full_processed_data(DATASET, {"p1": _frame(6.0)})
+    second = manager.current_snapshot(DATASET)
+    monkeypatch.setattr(cache_module, "SNAPSHOT_RETENTION_SECONDS", 0)
+    manager.save_full_processed_data(DATASET, {"p1": _frame(7.0)})
+    third = manager.current_snapshot(DATASET)
+    # The first expired; the second was superseded just now and is cleared
+    # because retention is zero; the current one always stays.
+    assert _snapshot_dirs(manager) == [third.snapshot_id]
+    assert second.snapshot_id != third.snapshot_id
+
+
+def test_gc_removes_abandoned_tmp_dirs_and_marks_unmarked_snapshots(
+    manager: CacheManager,
+) -> None:
+    manager.save_full_processed_data(DATASET, {"p1": _frame(5.0)})
+    current = manager.current_snapshot(DATASET)
+    snapshots_dir = _root(manager) / SNAPSHOTS_DIRNAME
+    abandoned = snapshots_dir / "20200101T000000000000Z-deadbeef.tmp"
+    (abandoned / "patients").mkdir(parents=True)
+    unmarked = snapshots_dir / "20200101T000000000000Z-cafef00d"
+    unmarked.mkdir()
+    legacy = _root(manager) / "p1_full.csv"
+    legacy.write_text("x")
+
+    removed = manager.collect_snapshots(DATASET)
+    assert removed == [abandoned]
+    # A snapshot that was never marked starts its retention period now.
+    assert (unmarked / cache_module.SUPERSEDED_MARKER).exists()
+    assert current.path.is_dir() and legacy.exists()
+    assert manager.collect_snapshots(DATASET, retention_seconds=0) == [unmarked]
+    assert manager.current_snapshot(DATASET) == current
 
 
 # ---------------------------------------------------------------------------

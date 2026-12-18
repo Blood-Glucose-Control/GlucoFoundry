@@ -148,7 +148,7 @@ def test_metabonet_loader_load_all_materializes_processed_data(
     assert "cgm_device" not in loader.processed_data[patient_101_id].columns
 
 
-def test_metabonet_persists_patient_tables_on_cache_hit_and_drops_on_reprocess(
+def test_metabonet_persists_patient_tables_in_the_snapshot(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     cache_manager = CacheManager(cache_root=str(tmp_path))
@@ -159,18 +159,21 @@ def test_metabonet_persists_patient_tables_on_cache_hit_and_drops_on_reprocess(
     kwargs = {"load_all": True, "eager_load_test_data": False}
 
     MetabonetDataLoader(use_cached=False, **kwargs)
+    first = cache_manager.current_snapshot("metabonet")
     cached = MetabonetDataLoader(use_cached=True, **kwargs)
-    assert cached._cache_generation is not None
+    assert cached._cache_snapshot == first
     _ = cached.patient_demographics
     key = cached._patient_tables_key()
-    assert cache_manager.load_patient_tables("metabonet", key) is not None
+    assert cache_manager.load_patient_tables(first, key) is not None
 
     fresh = MetabonetDataLoader(use_cached=False, **kwargs)
-    assert fresh._cache_generation is None
-    assert cache_manager.load_patient_tables("metabonet", key) is None
+    assert fresh._cache_snapshot is None
+    second = cache_manager.current_snapshot("metabonet")
+    assert second.snapshot_id != first.snapshot_id
+    assert cache_manager.load_patient_tables(second, key) is None
 
 
-def test_metabonet_skips_table_persistence_when_reprocessed_during_read(
+def test_metabonet_cache_hit_without_load_all_has_no_table_snapshot(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     cache_manager = CacheManager(cache_root=str(tmp_path))
@@ -178,21 +181,12 @@ def test_metabonet_skips_table_persistence_when_reprocessed_during_read(
         cache_manager.get_absolute_path_by_type("metabonet", "raw")
     )
     monkeypatch.setattr(metabonet_module, "get_cache_manager", lambda: cache_manager)
-    kwargs = {"load_all": True, "eager_load_test_data": False}
-    MetabonetDataLoader(use_cached=False, **kwargs)
-
-    read_cache = MetabonetDataLoader._load_cached_processed_data
-
-    def _read_while_reprocessed(self, *args):
-        cache_manager.invalidate_patient_tables("metabonet")
-        return read_cache(self, *args)
-
-    monkeypatch.setattr(
-        MetabonetDataLoader, "_load_cached_processed_data", _read_while_reprocessed
+    MetabonetDataLoader(use_cached=False, load_all=True, eager_load_test_data=False)
+    loader = MetabonetDataLoader(
+        use_cached=True, load_all=False, eager_load_test_data=False
     )
-    loader = MetabonetDataLoader(use_cached=True, **kwargs)
-    assert loader.processed_data
-    assert loader._cache_generation is None
+    assert loader.processed_data == {}
+    assert loader._cache_snapshot is None
 
 
 def test_metabonet_loader_load_test_data_returns_nested_segments(

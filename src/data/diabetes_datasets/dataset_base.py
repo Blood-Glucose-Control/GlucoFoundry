@@ -47,13 +47,14 @@ import hashlib
 import json
 import logging
 from abc import ABC, abstractmethod
+from contextlib import nullcontext
 from typing import Any, Mapping, TypeGuard
 
 import numpy as np
 import pandas as pd
 
 from ...utils.unit import mg_dl_to_mmol_l
-from ..cache_manager import CacheManager
+from ..cache_manager import CacheManager, ProcessedSnapshot
 from ..demographics import CANONICAL_DEMOGRAPHICS, FieldKind, Temporality
 
 PatientID = str
@@ -220,9 +221,9 @@ class DatasetBase(ABC):
         self.raw_data: Any = None
         self._patient_demographics_cache: pd.DataFrame | None = None
         self._patient_attributes_cache: pd.DataFrame | None = None
-        # Processed-cache generation processed_data was read under, or None when it was
-        # freshly processed; only cache-backed data persists/reuses the patient tables.
-        self._cache_generation: str | None = None
+        # Processed snapshot processed_data was read from, or None when it was freshly
+        # processed; only snapshot-backed data persists/reuses the patient tables.
+        self._cache_snapshot: ProcessedSnapshot | None = None
 
     #: Per-dataset mapping of a raw per-row column name -> canonical demographic
     #: field name (see :data:`src.data.demographics.CANONICAL_DEMOGRAPHICS`).
@@ -437,36 +438,45 @@ class DatasetBase(ABC):
 
         The default flow is:
         1. Try loading cached processed data when `use_cached=True`.
-        2. If no cache is available, call the subclass `_process_and_cache_data()`.
+        2. If no cache is available, take the dataset's processing lock, check the
+           cache again (another process may have just built it), and otherwise
+           call the subclass `_process_and_cache_data()`.
         3. Split `processed_data` into train/validation dictionaries.
 
         Side Effects:
             Sets self.processed_data
         """
-        if getattr(self, "use_cached", False):
-            generation = self._current_cache_generation()
-            cached_data = self._load_cached_processed_data()
-            if cached_data is not None:
-                self.processed_data = cached_data
-                self._cache_generation = self._generation_unchanged_since(generation)
-                self._reset_patient_tables()
+        use_cached = getattr(self, "use_cached", False)
+        if use_cached and self._use_cached_processed_data():
+            return
+        with self._processing_lock():
+            if use_cached and self._use_cached_processed_data():
                 return
-
-        self._invalidate_persisted_patient_tables()
-        try:
             processed_data = self._process_and_cache_data()
-        finally:
-            # Again once the new files are written (or processing failed part-way),
-            # so tables built from a part-written cache are never current.
-            self._invalidate_persisted_patient_tables()
         if not self._is_processed_patient_data(processed_data):
             raise TypeError(
                 "Processed data must be a dict[str, DataFrame]. "
                 "Child loader returned an invalid processed data shape."
             )
         self.processed_data = self._apply_keep_columns_filter(processed_data)
-        self._cache_generation = None
+        self._cache_snapshot = None
         self._reset_patient_tables()
+
+    def _use_cached_processed_data(self) -> bool:
+        """Load processed data from the cache; False when there is none."""
+        self._cache_snapshot = None
+        cached_data = self._load_cached_processed_data()
+        if cached_data is None:
+            return False
+        self.processed_data = cached_data
+        self._reset_patient_tables()
+        return True
+
+    def _processing_lock(self):
+        """The dataset's processing lock, or a no-op without a cache manager."""
+        cache_manager = getattr(self, "cache_manager", None)
+        lock = getattr(cache_manager, "processing_lock", None)
+        return lock(self.dataset_name) if lock is not None else nullcontext()
 
     def get_patient_dataframe(self, patient_id: str) -> pd.DataFrame | None:
         """Get processed data for a single patient.
@@ -514,11 +524,11 @@ class DatasetBase(ABC):
         A dataset exposes demographics either by naming its per-row columns with a
         canonical field or by declaring :attr:`DEMOGRAPHIC_COLUMN_MAP`. The table is
         computed on first access after the dataset is loaded and cached in memory;
-        when the processed data came from the processed cache it is also persisted
-        there as Parquet, keyed by the settings it depends on (``keep_columns``,
-        :attr:`DEMOGRAPHIC_COLUMN_MAP` and the canonical field definitions) and by
-        the processed-cache generation it was read under, and dropped whenever the
-        dataset is reprocessed. It is **not** cached while
+        when the processed data came from a processed snapshot it is also persisted
+        as Parquet inside that snapshot, keyed by the settings it depends on
+        (``keep_columns``, :attr:`DEMOGRAPHIC_COLUMN_MAP` and the canonical field
+        definitions), so it is only reused with the data it was built from. It is
+        **not** cached while
         ``processed_data`` is absent, so accessing it before
         ``load_data()`` returns an empty frame and a later access after loading
         recomputes rather than returning a stale empty result.
@@ -532,41 +542,16 @@ class DatasetBase(ABC):
         self._patient_demographics_cache = None
         self._patient_attributes_cache = None
 
-    def _invalidate_persisted_patient_tables(self) -> None:
-        """Start a new processed-cache generation, dropping persisted patient tables.
-
-        Loaders may write processed files without ``save_full_processed_data``, so
-        fresh processing invalidates the derived tables here as well.
-        """
-        cache_manager: CacheManager | None = getattr(self, "cache_manager", None)
-        if cache_manager is not None:
-            cache_manager.invalidate_patient_tables(self.dataset_name)
-
-    def _current_cache_generation(self) -> str | None:
-        """Generation to record before reading the processed cache (None without one)."""
-        cache_manager: CacheManager | None = getattr(self, "cache_manager", None)
-        if cache_manager is None:
-            return None
-        return cache_manager.patient_tables_generation(self.dataset_name)
-
-    def _generation_unchanged_since(self, captured: str | None) -> str | None:
-        """``captured`` if no reprocessing began during the cache read, else None.
-
-        Data read while the cache was being rewritten builds its tables in memory
-        only, rather than reusing or publishing tables under the captured key.
-        """
-        return captured if self._current_cache_generation() == captured else None
-
     def _patient_tables_key(self) -> str:
         """Identify the persisted patient tables by their inputs.
 
-        Covers the processed-cache generation and the settings the tables depend on,
-        including value maps and vocabularies, so changing either rebuilds the tables.
+        Covers the settings the tables depend on, including value maps and
+        vocabularies, so changing them rebuilds the tables. The tables are stored
+        inside the snapshot they were built from, so the data itself needs no key.
         Column-map order is kept because earlier mapped columns take precedence.
         """
         payload = {
             "format": PATIENT_TABLES_FORMAT_VERSION,
-            "generation": self._cache_generation,
             "keep_columns": self._get_effective_keep_columns(),
             "column_map": list(self.DEMOGRAPHIC_COLUMN_MAP.items()),
             "value_map": self.DEMOGRAPHIC_VALUE_MAP,
@@ -590,20 +575,21 @@ class DatasetBase(ABC):
             return
 
         cache_manager: CacheManager | None = getattr(self, "cache_manager", None)
-        if cache_manager is None or self._cache_generation is None:
+        snapshot = self._cache_snapshot
+        if cache_manager is None or snapshot is None:
             tables = (
                 self._build_patient_demographics(),
                 self._build_patient_attributes(),
             )
         else:
             key = self._patient_tables_key()
-            loaded = cache_manager.load_patient_tables(self.dataset_name, key)
+            loaded = cache_manager.load_patient_tables(snapshot, key)
             if loaded is None:
                 loaded = (
                     self._build_patient_demographics(),
                     self._build_patient_attributes(),
                 )
-                cache_manager.save_patient_tables(self.dataset_name, key, *loaded)
+                cache_manager.save_patient_tables(snapshot, key, *loaded)
             elif loaded[1].empty:
                 # Parquet does not preserve the empty table's datetime unit; restore its schema.
                 loaded = (loaded[0], _empty_attributes_table())
@@ -803,14 +789,18 @@ class DatasetBase(ABC):
                 "Cache manager is not initialized. Child class must set self.cache_manager."
             )
 
-        keep_columns = self._get_effective_keep_columns()
+        # Resolve the snapshot once; the patient tables are tied to it.
+        snapshot = cache_manager.current_snapshot(self.dataset_name)
+        if snapshot is None:
+            return None
         cached_data = cache_manager.load_processed_data(
             self.dataset_name,
-            file_format="csv",
-            keep_columns=keep_columns,
+            keep_columns=self._get_effective_keep_columns(),
+            snapshot=snapshot,
         )
         if cached_data is None:
             return None
+        self._cache_snapshot = snapshot
         return cached_data
 
     def _get_effective_keep_columns(self) -> list[str] | None:

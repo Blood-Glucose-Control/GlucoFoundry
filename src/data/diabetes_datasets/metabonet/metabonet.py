@@ -150,20 +150,27 @@ class MetabonetDataLoader(DatasetBase):
         )
 
     def load_data(self) -> None:
-        self._cache_generation = None
+        self._cache_snapshot = None
         self._reset_patient_tables()
         # Resolve the snapshot once, so every file below comes from the same one.
         snapshot = self._usable_snapshot() if self.use_cached else None
+        if snapshot is None:
+            with self.cache_manager.processing_lock(self.dataset_name):
+                # Another process may have published one while this one waited.
+                snapshot = self._usable_snapshot() if self.use_cached else None
+                if snapshot is None:
+                    self.processed_data = self._apply_keep_columns_filter(
+                        self._process_and_cache_data()
+                    )
         if snapshot is not None:
             if self.load_all:
-                generation = self._current_cache_generation()
                 cached_data = self._load_cached_processed_data(snapshot)
                 if cached_data is None:
                     raise ValueError(
                         f"Metabonet snapshot {snapshot.path} has no patient data."
                     )
                 self.processed_data = cached_data
-                self._cache_generation = self._generation_unchanged_since(generation)
+                self._cache_snapshot = snapshot
             else:
                 logger.info(
                     "Found cached processed data for %s; skipping in-memory load because load_all=False.",
@@ -173,10 +180,6 @@ class MetabonetDataLoader(DatasetBase):
             self.static_covariates = self._load_static_covariates_from_cache(snapshot)
             self.piecewise_static_covariates = (
                 self._load_piecewise_static_covariates_from_cache(snapshot)
-            )
-        else:
-            self.processed_data = self._apply_keep_columns_filter(
-                self._process_and_cache_data()
             )
 
         if self.eager_load_test_data and not self.test_data:
