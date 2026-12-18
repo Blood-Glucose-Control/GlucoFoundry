@@ -158,6 +158,10 @@ def _record_parameters(trial: optuna.Trial, model: Any) -> ParameterCount:
     else:
         trial.set_user_attr("n_parameters", params.total)
         trial.set_user_attr("n_trainable_parameters", params.trainable)
+        # A lazy pipeline counted before its first prediction left a reason;
+        # Optuna can't delete attrs, so clear it once the recount succeeds.
+        if "parameter_count_reason" in trial.user_attrs:
+            trial.set_user_attr("parameter_count_reason", None)
     return params
 
 

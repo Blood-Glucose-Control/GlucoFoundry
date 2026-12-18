@@ -112,6 +112,18 @@ def build_compute_block(
     }
 
 
+#: Columns :func:`compute_summary` adds to a run summary, in order.
+COMPUTE_SUMMARY_FIELDS: tuple[str, ...] = (
+    "n_parameters",
+    "n_trainable_parameters",
+    "fit_seconds",
+    "evaluate_seconds",
+    "gpu_name",
+    "compute_proxy_kind",
+    "compute_proxy_value",
+)
+
+
 def compute_summary(compute: Any) -> dict[str, Any]:
     """Flat columns for run summaries; tolerant of manifests without the block."""
     block = compute if isinstance(compute, Mapping) else {}

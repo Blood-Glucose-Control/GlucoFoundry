@@ -85,9 +85,10 @@ glucofoundry runs best --metric rmse
 glucofoundry runs best --metric auroc --maximize
 ```
 
-The table shows `n_parameters` and `gpu_name` next to each run; JSON and CSV
-output also include `n_trainable_parameters`, `fit_seconds`,
-`evaluate_seconds` and the compute proxy.
+The table shows `n_parameters` and `gpu_name` next to each run. CSV output also
+includes `n_trainable_parameters`, `fit_seconds`, `evaluate_seconds`,
+`compute_proxy_kind` and `compute_proxy_value`; JSON includes every summary
+field.
 
 By default it scans `GLUCOFOUNDRY_ARTIFACTS_ROOT` (or the repository
 `experiments/` directory). Malformed manifests are skipped with a warning, so

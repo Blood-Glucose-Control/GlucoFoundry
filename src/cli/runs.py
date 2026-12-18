@@ -19,6 +19,7 @@ import json
 from pathlib import Path
 from typing import Any, Sequence
 
+from src.workflows.runtime.compute import COMPUTE_SUMMARY_FIELDS
 from src.workflows.runtime.manifest_reader import (
     RunRecord,
     best_run,
@@ -36,6 +37,11 @@ _DISPLAY_FIELDS: tuple[str, ...] = (
     "duration_seconds",
     "n_parameters",
     "gpu_name",
+)
+#: CSV adds every compute column; the table keeps the short list above.
+_CSV_FIELDS: tuple[str, ...] = (
+    *_DISPLAY_FIELDS,
+    *(f for f in COMPUTE_SUMMARY_FIELDS if f not in _DISPLAY_FIELDS),
 )
 
 
@@ -109,7 +115,7 @@ def _run_list(args: argparse.Namespace) -> int:
     if args.format == "json":
         print(json.dumps(rows, indent=2, default=str))
     elif args.format == "csv":
-        print(_render_csv(rows, columns))
+        print(_render_csv(rows, [*_CSV_FIELDS, *selected_metrics]))
     else:
         print(_render_table(rows, columns))
     return 0
