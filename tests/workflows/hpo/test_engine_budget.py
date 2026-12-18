@@ -13,13 +13,20 @@ optuna = pytest.importorskip("optuna")
 
 from src.workflows.hpo.budget import (  # noqa: E402
     BUDGET_PLAN_ATTR,
+    CLAIM_INFIX,
     WORKER_ATTR_PREFIX,
+    budget_plan,
+    record_plan,
     summarize_budget,
 )
 from src.workflows.hpo.engine import StudySpec, cmd_budget, cmd_run  # noqa: E402
 
 
-def _spec(fail_on: int | None = None) -> StudySpec:
+def _spec(fail_on: int | None = None, built: list | None = None) -> StudySpec:
+    def build_data(config):
+        if built is not None:
+            built.append("data")
+
     def build_objective(config, data, bounds, gpu_label, metric_names, is_multi):
         def objective(trial):
             x = trial.suggest_float("x", 0.0, 1.0)
@@ -33,7 +40,7 @@ def _spec(fail_on: int | None = None) -> StudySpec:
         default_config={},
         build_bounds=lambda config: None,
         build_objective=build_objective,
-        build_data=lambda config: None,
+        build_data=build_data,
     )
 
 
@@ -104,8 +111,107 @@ def test_max_trials_alone_terminates_worker(tmp_path) -> None:
 
 def test_workers_must_agree_on_the_plan(tmp_path) -> None:
     cmd_run(_spec(), _config(tmp_path, max_trials=4), n_trials=1, gpu_label="")
-    with pytest.raises(ValueError, match="planned with"):
+    with pytest.raises(ValueError, match="recorded with"):
         cmd_run(_spec(), _config(tmp_path, max_trials=8), n_trials=1, gpu_label="")
+
+
+def test_full_study_exits_before_building_data(tmp_path) -> None:
+    config = _config(tmp_path, max_trials=2)
+    built: list = []
+    cmd_run(_spec(built=built), config, n_trials=5, gpu_label="")
+    assert built == ["data"]
+    assert cmd_run(_spec(built=built), config, n_trials=5, gpu_label="") == 0
+    assert built == ["data"]  # the surplus worker loaded nothing
+
+
+def test_refused_worker_exits_before_building_data(tmp_path) -> None:
+    built: list = []
+    cmd_run(_spec(), _config(tmp_path, max_trials=4), n_trials=1, gpu_label="")
+    with pytest.raises(ValueError, match="recorded with"):
+        cmd_run(
+            _spec(built=built),
+            _config(tmp_path, max_trials=8),
+            n_trials=1,
+            gpu_label="",
+        )
+    assert built == []
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [("max_trials", 0), ("max_trials", -3), ("timeout", 0), ("timeout", -1.0)],
+)
+def test_non_positive_limits_are_rejected(tmp_path, key, value) -> None:
+    with pytest.raises(ValueError, match=f"{key} must be positive"):
+        budget_plan({key: value})
+    with pytest.raises(ValueError, match="must be positive"):
+        cmd_run(_spec(), _config(tmp_path, **{key: value}), n_trials=1, gpu_label="")
+    assert budget_plan({}) == {"max_trials": None, "worker_timeout_s": None}
+
+
+def _claims(study) -> list:
+    prefix = f"{BUDGET_PLAN_ATTR}{CLAIM_INFIX}"
+    return [v for k, v in study.user_attrs.items() if k.startswith(prefix)]
+
+
+def test_racing_workers_with_different_plans_cannot_both_proceed() -> None:
+    # Worker B has written its claim but not yet re-read the claims when worker
+    # A starts, so neither sees a recorded plan.
+    plan_a, plan_b = budget_plan({"max_trials": 4}), budget_plan({"max_trials": 8})
+    study = optuna.create_study(study_name="race")
+    study.set_user_attr(f"{BUDGET_PLAN_ATTR}{CLAIM_INFIX}worker-b", plan_b)
+
+    with pytest.raises(ValueError, match="started with different"):
+        record_plan(study, plan_a)
+    # B now re-reads and sees A's claim: refused too, and no plan is recorded.
+    with pytest.raises(ValueError, match="started with different"):
+        record_plan(study, plan_b)
+    assert BUDGET_PLAN_ATTR not in study.user_attrs
+
+
+def test_racing_workers_with_the_same_plan_proceed() -> None:
+    plan = budget_plan({"max_trials": 4})
+    study = optuna.create_study(study_name="race")
+    study.set_user_attr(f"{BUDGET_PLAN_ATTR}{CLAIM_INFIX}worker-b", plan)
+    record_plan(study, plan)
+    assert study.user_attrs[BUDGET_PLAN_ATTR] == plan
+    # Later workers compare with the recorded plan and add no claims.
+    record_plan(study, plan)
+    assert len(_claims(study)) == 2
+    with pytest.raises(ValueError, match="recorded with"):
+        record_plan(study, budget_plan({"max_trials": 8}))
+
+
+def test_concurrent_workers_never_proceed_with_different_plans(tmp_path) -> None:
+    import threading
+
+    from src.workflows.hpo.engine import _build_storage
+
+    config = _config(tmp_path)
+    optuna.create_study(study_name="race", storage=_build_storage(config))
+    plans = [budget_plan({"max_trials": 4 if i % 2 else 8}) for i in range(8)]
+    barrier = threading.Barrier(len(plans))
+    proceeded: list = []
+
+    def worker(plan) -> None:
+        study = optuna.load_study(study_name="race", storage=_build_storage(config))
+        barrier.wait()
+        try:
+            record_plan(study, plan)
+        except ValueError:
+            return
+        proceeded.append(plan)
+
+    threads = [threading.Thread(target=worker, args=(plan,)) for plan in plans]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert len({p["max_trials"] for p in proceeded}) <= 1
+    recorded = _load({**config, "study_name": "race"}).user_attrs.get(BUDGET_PLAN_ATTR)
+    if proceeded:
+        assert recorded == proceeded[0]
 
 
 def test_budget_command_prints_json(tmp_path, capsys) -> None:

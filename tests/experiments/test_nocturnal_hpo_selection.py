@@ -28,9 +28,12 @@ from experiments.nocturnal.hpo._shared.objective import (
     should_fit,
 )
 from experiments.nocturnal.hpo._shared.study_base import (
+    SELECTION_CONFIG_ATTR,
     SELECTION_SPLIT,
     SELECTION_SPLIT_ATTR,
     check_study_compatible,
+    default_output_root,
+    selection_config,
 )
 
 FAMILIES = (
@@ -163,6 +166,25 @@ class TestValidationSplit:
         limited = _limit_patients(frames, 2)
         assert list(limited) == ["d1", "d2"]
         assert list(limited["d2"]["patient_id"].unique()) == ["b"]
+
+
+def test_build_data_loads_training_rows_only(monkeypatch):
+    from experiments.nocturnal.hpo._shared import data as data_mod
+
+    class _Registry:
+        def __init__(self, holdout_config_dir):
+            self.holdout_config_dir = holdout_config_dir
+
+        def load_training_data_only(self, dataset):
+            return _train_frame({f"{dataset}_{i}": 2000 for i in range(4)})
+
+        def load_dataset_with_split(self, dataset):
+            raise AssertionError("sweeps must not build the holdout frame")
+
+    monkeypatch.setattr(data_mod, "DatasetRegistry", _Registry)
+    data = data_mod.build_data({"data": {"datasets": ["a", "b"]}})
+    assert data.datasets == ["a", "b"]
+    assert not data.validation.empty and not data.train.empty
 
 
 class TestInputSets:
@@ -321,6 +343,43 @@ class TestObjective:
             )
 
 
+@pytest.mark.parametrize(
+    ("model_type", "input_set", "dim"),
+    [("moirai", "iob", 1), ("moirai2", "iob_cob", 2), ("moirai", "glucose", 0)],
+)
+def test_moirai_covariate_dim_matches_input_set(
+    tmp_path, fake_pipeline, model_type, input_set, dim
+):
+    from src.config.schemas.model_configs import build_model_runtime_config
+
+    objective = NocturnalObjective(
+        _data(),
+        _Bounds({"context_length": 64}),
+        tmp_path,
+        model_type=model_type,
+        forecast_length=12,
+        input_set=input_set,
+    )
+    optuna.create_study().optimize(objective, n_trials=1)
+    kwargs = fake_pipeline["models"][0][1]
+    assert kwargs["past_covariate_dim"] == dim == len(kwargs["covariate_cols"])
+    # The runtime schema accepts what the trial would build.
+    build_model_runtime_config(model_type, {"model_type": model_type, **kwargs})
+
+
+def test_covariate_dim_only_for_configs_that_declare_it(tmp_path, fake_pipeline):
+    objective = NocturnalObjective(
+        _data(),
+        _Bounds({"context_length": 64}),
+        tmp_path,
+        model_type="tft",
+        forecast_length=12,
+        input_set="iob",
+    )
+    optuna.create_study().optimize(objective, n_trials=1)
+    assert "past_covariate_dim" not in fake_pipeline["models"][0][1]
+
+
 def test_config_accepts_covariates():
     from experiments.nocturnal.hpo._shared.objective import config_accepts_covariates
 
@@ -415,6 +474,91 @@ class TestStudyCompatibility:
 
     def test_new_study_is_fine(self):
         check_study_compatible(optuna.create_study(), {"input_set": "iob"})
+
+    @staticmethod
+    def _recorded(config, model_type="tft") -> optuna.Study:
+        study = optuna.create_study(study_name="arm")
+        study.set_user_attr(SELECTION_SPLIT_ATTR, SELECTION_SPLIT)
+        study.set_user_attr(SELECTION_CONFIG_ATTR, selection_config(config, model_type))
+        study.add_trial(optuna.trial.create_trial(value=1.0))
+        return study
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            {"validation": {"seed": 7}},
+            {"validation": {"patient_percentage": 0.2}},
+            {"validation": {"min_tail_rows": 100}},
+            {"datasets": ["aleppo_2017"]},
+            {"holdout_config_dir": "configs/data/holdout"},
+            {"forecast_length": 72},
+            {"patient_limit": 2},
+        ],
+    )
+    def test_refuses_other_selection_data(self, change):
+        study = self._recorded({"input_set": "glucose"})
+        check_study_compatible(study, {"input_set": "glucose"}, "tft")
+        # The resolved defaults compare equal to an empty validation block.
+        check_study_compatible(
+            study,
+            {"input_set": "glucose", "data": {"validation": {"seed": 1042}}},
+            "tft",
+        )
+        with pytest.raises(ValueError, match="data.validation settings"):
+            check_study_compatible(
+                study, {"input_set": "glucose", "data": change}, "tft"
+            )
+
+    def test_refuses_other_model_family(self):
+        study = self._recorded({"input_set": "glucose"}, model_type="tft")
+        with pytest.raises(ValueError, match="one study per model family"):
+            check_study_compatible(study, {"input_set": "glucose"}, "deepar")
+        legacy = optuna.create_study(study_name="legacy")
+        legacy.set_user_attr("model_type", "tft")
+        with pytest.raises(ValueError, match="one study per model family"):
+            check_study_compatible(legacy, {"input_set": "glucose"}, "deepar")
+
+    def test_workers_of_other_family_or_data_are_refused_before_overwriting(self):
+        tft = importlib.import_module("experiments.nocturnal.hpo.tft.study").SPEC
+        tide = importlib.import_module("experiments.nocturnal.hpo.tide.study").SPEC
+        study = optuna.create_study(study_name="shared")
+        config = json.loads(json.dumps(tft.default_config))
+        tft.apply_dashboard_metadata(study, config)
+        tft.apply_dashboard_metadata(study, config)  # same settings: fine
+        recorded = dict(study.user_attrs)
+
+        with pytest.raises(ValueError, match="model family"):
+            tide.apply_dashboard_metadata(study, config)
+        other = json.loads(json.dumps(config))
+        other["data"]["validation"] = {"seed": 7}
+        with pytest.raises(ValueError, match="data.validation"):
+            tft.apply_dashboard_metadata(study, other)
+        assert study.user_attrs == recorded
+
+
+class TestOutputRoot:
+    def test_follows_the_final_study_name(self):
+        spec = importlib.import_module("experiments.nocturnal.hpo.tft.study").SPEC
+        roots = {}
+        for name in ("tft_glucose", "tft_iob"):
+            config = json.loads(json.dumps(spec.default_config))
+            config["study_name"] = name  # what run_main does for --study-name
+            objective = spec.build_objective(
+                config, _data(), _Bounds({}), "", ["wql"], False
+            )
+            roots[name] = objective.output_root
+        assert roots["tft_glucose"] != roots["tft_iob"]
+        assert roots["tft_iob"] == Path(default_output_root("tft_iob"))
+        assert roots["tft_iob"].name == "nocturnal_tft_iob_models"
+
+    def test_explicit_output_root_is_kept(self, tmp_path):
+        spec = importlib.import_module("experiments.nocturnal.hpo.tft.study").SPEC
+        config = json.loads(json.dumps(spec.default_config))
+        config["output_root"] = str(tmp_path)
+        objective = spec.build_objective(
+            config, _data(), _Bounds({}), "", ["wql"], False
+        )
+        assert objective.output_root == tmp_path
 
 
 def _exportable_study() -> optuna.Study:

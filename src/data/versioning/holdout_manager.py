@@ -56,6 +56,8 @@ class HoldoutManager:
         data: Union[pd.DataFrame, Dict[str, pd.DataFrame]],
         patient_col: str = "patient_id",
         time_col: str = "time",
+        *,
+        include_holdout: bool = True,
     ) -> Tuple[pd.DataFrame, pd.DataFrame]:
         """Split data into training and holdout sets.
 
@@ -63,6 +65,9 @@ class HoldoutManager:
             data: Either a multi-patient DataFrame or dict of patient DataFrames
             patient_col: Column name for patient IDs (if DataFrame)
             time_col: Column name for timestamps
+            include_holdout: When False, the holdout frame is not built and an
+                empty DataFrame is returned in its place; the training frame is
+                identical either way.
 
         Returns:
             Tuple of (train_data, holdout_data)
@@ -77,11 +82,17 @@ class HoldoutManager:
 
         # Apply holdout strategy
         if self.config.holdout_type == HoldoutType.TEMPORAL:
-            return self._apply_temporal_split(patient_data, time_col)
+            return self._apply_temporal_split(
+                patient_data, time_col, include_holdout=include_holdout
+            )
         elif self.config.holdout_type == HoldoutType.PATIENT_BASED:
-            return self._apply_patient_split(patient_data)
+            return self._apply_patient_split(
+                patient_data, include_holdout=include_holdout
+            )
         elif self.config.holdout_type == HoldoutType.HYBRID:
-            return self._apply_hybrid_split(patient_data, time_col)
+            return self._apply_hybrid_split(
+                patient_data, time_col, include_holdout=include_holdout
+            )
         else:
             raise ValueError(f"Unknown holdout type: {self.config.holdout_type}")
 
@@ -121,6 +132,8 @@ class HoldoutManager:
         self,
         patient_data: Dict[str, pd.DataFrame],
         time_col: str,
+        *,
+        include_holdout: bool = True,
     ) -> Tuple[pd.DataFrame, pd.DataFrame]:
         """Apply temporal split to each patient's data.
 
@@ -183,7 +196,7 @@ class HoldoutManager:
             )
 
         vectorized_split = self._try_vectorized_temporal_split(
-            patient_data, split_bounds, time_col
+            patient_data, split_bounds, time_col, include_holdout=include_holdout
         )
         if vectorized_split is None:
             train_dfs = []
@@ -211,7 +224,8 @@ class HoldoutManager:
 
                 n_train, _ = split_bounds[patient_id]
                 train_dfs.append(df_sorted.iloc[:n_train].copy())
-                holdout_dfs.append(df_sorted.iloc[n_train:].copy())
+                if include_holdout:
+                    holdout_dfs.append(df_sorted.iloc[n_train:].copy())
 
             train_data = (
                 pd.concat([df.reset_index() for df in train_dfs], ignore_index=True)
@@ -228,9 +242,13 @@ class HoldoutManager:
 
         logger.info("  Temporal split:")
         logger.info(f"  - {len(train_data):,} train samples")
-        logger.info(
-            f"  - {len(holdout_data):,} holdout samples from {len(split_bounds)} patients"
-        )
+        if include_holdout:
+            logger.info(
+                f"  - {len(holdout_data):,} holdout samples from "
+                f"{len(split_bounds)} patients"
+            )
+        else:
+            logger.info("  - holdout not built (training data only)")
 
         n_skipped = len(self._split_metadata["skipped_patients"])
         n_adjusted = len(self._split_metadata["adjusted_patients"])
@@ -253,6 +271,8 @@ class HoldoutManager:
         patient_data: Dict[str, pd.DataFrame],
         split_bounds: Dict[str, Tuple[int, int]],
         time_col: str,
+        *,
+        include_holdout: bool = True,
     ) -> Optional[Tuple[pd.DataFrame, pd.DataFrame]]:
         """Split homogeneous patient frames in one concat and grouped pass."""
         if not split_bounds:
@@ -318,6 +338,8 @@ class HoldoutManager:
             .drop(columns=patient_order_column)
             .reset_index(drop=True)
         )
+        if not include_holdout:
+            return train_data, pd.DataFrame()
         holdout_data = (
             stacked.loc[~train_mask]
             .drop(columns=patient_order_column)
@@ -365,6 +387,8 @@ class HoldoutManager:
     def _apply_patient_split(
         self,
         patient_data: Dict[str, pd.DataFrame],
+        *,
+        include_holdout: bool = True,
     ) -> Tuple[pd.DataFrame, pd.DataFrame]:
         """Apply patient-based split.
 
@@ -375,7 +399,11 @@ class HoldoutManager:
         train_patients, holdout_patients = self._select_patients(patient_data)
 
         train_data = self._concat_patient_frames(patient_data, train_patients)
-        holdout_data = self._concat_patient_frames(patient_data, holdout_patients)
+        holdout_data = (
+            self._concat_patient_frames(patient_data, holdout_patients)
+            if include_holdout
+            else pd.DataFrame()
+        )
         self._log_patient_split(patient_data, train_patients, holdout_patients)
         return train_data, holdout_data
 
@@ -458,6 +486,8 @@ class HoldoutManager:
         self,
         patient_data: Dict[str, pd.DataFrame],
         time_col: str,
+        *,
+        include_holdout: bool = True,
     ) -> Tuple[pd.DataFrame, pd.DataFrame]:
         """Apply hybrid split (both patient-based and temporal).
 
@@ -474,14 +504,10 @@ class HoldoutManager:
         self._log_patient_split(
             patient_data, self._train_patients, self._holdout_patients
         )
-        holdout_patients_data = self._concat_patient_frames(
-            patient_data, self._holdout_patients
-        )
-
         # Apply temporal split to training patients only
         train_patient_data = {p: patient_data[p] for p in self._train_patients}
         train_data, temporal_holdout_data = temp_manager._apply_temporal_split(
-            train_patient_data, time_col
+            train_patient_data, time_col, include_holdout=include_holdout
         )
         temp_metadata = temp_manager.get_split_metadata()
         self._split_metadata["skipped_patients"].update(
@@ -491,6 +517,16 @@ class HoldoutManager:
             temp_metadata["adjusted_patients"]
         )
 
+        if not include_holdout:
+            logger.info(
+                f"Hybrid split: {len(train_data):,} train samples from "
+                f"{len(self._train_patients)} patients (holdout not built)"
+            )
+            return train_data, pd.DataFrame()
+
+        holdout_patients_data = self._concat_patient_frames(
+            patient_data, self._holdout_patients
+        )
         # Combine temporal holdout with patient holdout
         # Both DataFrames should already have datetime as a column from their respective split methods
         holdout_data = pd.concat(
@@ -537,6 +573,32 @@ class HoldoutManager:
     def get_holdout_patients(self) -> Optional[List[str]]:
         """Get list of holdout patients (for patient-based or hybrid splits)."""
         return self._holdout_patients
+
+    def validate_train_split(
+        self, train_data: pd.DataFrame, patient_col: str = "patient_id"
+    ) -> Dict[str, bool]:
+        """Validate a training frame built with ``include_holdout=False``.
+
+        Checks the training side of :meth:`validate_split`: the frame is not
+        empty, and (for patient-based and hybrid splits) no selected holdout
+        patient appears in it.
+        """
+        results = {"no_overlap": True, "train_not_empty": len(train_data) > 0}
+        if self.config.holdout_type == HoldoutType.TEMPORAL:
+            return results
+        if self._holdout_patients is None or patient_col not in train_data.columns:
+            logger.warning(
+                "Cannot validate the training split: patient column or holdout "
+                "patient list not available"
+            )
+            results["no_overlap"] = False
+            return results
+        train_patients = {str(p) for p in train_data[patient_col].unique()}
+        overlap = set(self._holdout_patients) & train_patients
+        if overlap:
+            logger.error(f"Holdout patients found in training set: {overlap}")
+            results["no_overlap"] = False
+        return results
 
     def validate_split(
         self,

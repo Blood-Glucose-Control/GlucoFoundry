@@ -222,7 +222,10 @@ class DatasetRegistry:
         """Load only the training portion of a dataset.
 
         This is the primary method to use when training models to ensure
-        holdout data is never accidentally used.
+        holdout data is never accidentally used. The training rows are the same
+        as :meth:`load_dataset_with_split`'s, but the holdout frame is never
+        built (the processed dataset is still read whole, since the cache
+        stores it unsplit).
 
         Args:
             dataset_name: Name of dataset to load
@@ -232,9 +235,29 @@ class DatasetRegistry:
         Returns:
             Training data only
         """
-        train_data, _ = self.load_dataset_with_split(
-            dataset_name, patient_col=patient_col, time_col=time_col
+        logger.info(f"Loading `{dataset_name}` training data (holdout not built)...")
+        full_data = self.load_dataset(dataset_name)
+        config = self.get_holdout_config(dataset_name)
+        if config is None:
+            raise ValueError(
+                f"No holdout configuration found for {dataset_name}. "
+                f"Run scripts/data_processing/generate_holdout_configs.py first."
+            )
+
+        manager = HoldoutManager(config)
+        train_data, _ = manager.split_data(
+            full_data,
+            patient_col=patient_col,
+            time_col=time_col,
+            include_holdout=False,
         )
+        validation = manager.validate_train_split(train_data, patient_col)
+        if not all(validation.values()):
+            logger.error(f"Split validation failed: {validation}")
+            raise ValueError("Invalid data split detected")
+
+        self._split_metadata[dataset_name] = manager.get_split_metadata()
+        logger.info(f"Loaded {dataset_name}: {len(train_data):,} train samples")
         return train_data
 
     def load_holdout_data_only(

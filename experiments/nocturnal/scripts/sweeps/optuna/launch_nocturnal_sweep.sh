@@ -18,7 +18,9 @@
 # Environment:
 #   INPUT_SET   Fixed covariate input set (glucose | iob | iob_cob). Default:
 #               glucose. The study is named <family>_<input_set> so each arm is
-#               its own study; STUDY_NAME overrides the name.
+#               its own study; STUDY_NAME overrides the name. Trial models go
+#               to trained_models/nocturnal_<study name>_models, so arms
+#               running at once never share trial directories.
 #   MAX_TRIALS  Global trial cap shared by every worker of the study, so arms
 #               get the same tuning budget.
 #   CONFIG      YAML overrides layered on the family defaults.

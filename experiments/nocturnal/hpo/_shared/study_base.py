@@ -12,16 +12,23 @@ objective, and dashboard metadata.
 from __future__ import annotations
 
 import copy
+import dataclasses
 from typing import Any, Dict, Optional, Sequence, Type
 
 import optuna
 
 from experiments.nocturnal.hpo._shared.covariates import DEFAULT_INPUT_SET
+from experiments.nocturnal.hpo._shared.data import (
+    DEFAULT_DATASETS,
+    DEFAULT_HOLDOUT_CONFIG_DIR,
+    ValidationSplitConfig,
+)
 from experiments.nocturnal.hpo._shared.data import build_data as _build_data
 from experiments.nocturnal.hpo._shared.objective import (
     build_objective as _build_objective,
 )
 from src.experiments.registry import get_experiment_paths
+from src.workflows.hpo.budget import agree_study_attr
 from src.workflows.hpo.engine import StudySpec, _parse_objectives
 
 EXPERIMENT = "nocturnal"
@@ -30,6 +37,9 @@ EXPERIMENT = "nocturnal"
 # validation split scored trials on the final holdout and must not be extended.
 SELECTION_SPLIT_ATTR = "selection_split"
 SELECTION_SPLIT = "validation"
+# Study user attr holding the selection config (model family, input set and
+# selection data) that every worker of the study must share.
+SELECTION_CONFIG_ATTR = "selection_config"
 
 
 def _experiment_storage() -> str:
@@ -71,6 +81,17 @@ _BASE_CONFIG: Dict[str, Any] = {
 }
 
 
+def default_output_root(study_name: str) -> str:
+    """Per-study trial model directory under the experiment's trained_models/.
+
+    Keyed on the study name the worker actually runs (after ``--study-name``),
+    so concurrent studies of one family (e.g. ``tft_glucose`` and ``tft_iob``)
+    never share ``trial_NNNNN`` directories.
+    """
+    trained_models = get_experiment_paths(EXPERIMENT).trained_models
+    return str(trained_models / f"nocturnal_{study_name}_models")
+
+
 def base_default_config(
     study_name: str,
     *,
@@ -83,13 +104,13 @@ def base_default_config(
 
     Storage and per-trial model output both resolve under the nocturnal
     experiment's own artifact dirs (``experiments/nocturnal/{results,trained_models}/``).
+    Pass *output_root* only to pin one directory regardless of study name.
     """
     config = copy.deepcopy(_BASE_CONFIG)
     config["study_name"] = study_name
     config["storage"] = _experiment_storage()
-    if output_root is None:
-        trained_models = get_experiment_paths(EXPERIMENT).trained_models
-        output_root = str(trained_models / f"nocturnal_{study_name}_models")
+    # None: derived from the final study name when the objective is built (see
+    # default_output_root), so a --study-name override gets its own directory.
     config["output_root"] = output_root
     if search_space:
         config["search_space"] = search_space
@@ -100,13 +121,54 @@ def base_default_config(
     return config
 
 
-def check_study_compatible(study: optuna.Study, config: Dict[str, Any]) -> None:
+def selection_config(
+    config: Dict[str, Any], model_type: Optional[str] = None
+) -> Dict[str, Any]:
+    """What decides how this worker's trials are scored.
+
+    Every trial of a study must share it, or best-trial comparisons mix
+    validation populations. ``data.validation`` is resolved to its full
+    settings, so ``{}`` and the explicit defaults compare equal.
+    """
+    data = config.get("data", {}) or {}
+    split = ValidationSplitConfig.from_config(data.get("validation"))
+    return {
+        "model_type": model_type,
+        "input_set": config.get("input_set", DEFAULT_INPUT_SET),
+        "data": {
+            "datasets": list(data.get("datasets", DEFAULT_DATASETS)),
+            "holdout_config_dir": data.get(
+                "holdout_config_dir", DEFAULT_HOLDOUT_CONFIG_DIR
+            ),
+            "forecast_length": int(data.get("forecast_length", 96)),
+            "patient_limit": data.get("patient_limit"),
+            "validation": dataclasses.asdict(split),
+        },
+    }
+
+
+_SELECTION_HINTS = {
+    "model_type": "Use one study per model family.",
+    "input_set": "Use one study per input set.",
+    "data": "Use the same datasets and data.validation settings for every "
+    "worker, or a new study name.",
+}
+
+
+def check_study_compatible(
+    study: optuna.Study, config: Dict[str, Any], model_type: Optional[str] = None
+) -> None:
     """Refuse to extend a study scored differently from this worker.
+
+    Compares this worker's :func:`selection_config` with the one recorded on the
+    study (falling back to the ``input_set`` / ``model_type`` attrs of studies
+    that predate it). ``model_type=None`` skips the family check.
 
     Raises:
         ValueError: If the study already has trials scored on the final holdout
-            (from before the validation split), or was run with another
-            ``input_set``.
+            (from before the validation split), or was run with another model
+            family, ``input_set``, or selection data (datasets, holdout config,
+            forecast length, patient limit or ``data.validation``).
     """
     attrs = study.user_attrs
     if study.trials and attrs.get(SELECTION_SPLIT_ATTR) != SELECTION_SPLIT:
@@ -114,18 +176,32 @@ def check_study_compatible(study: optuna.Study, config: Dict[str, Any]) -> None:
             f"Study '{study.study_name}' has trials scored on the final holdout "
             "(it predates the validation split). Start a new study name."
         )
-    input_set = config.get("input_set", DEFAULT_INPUT_SET)
-    recorded = attrs.get("input_set")
-    if recorded is not None and recorded != input_set:
-        raise ValueError(
-            f"Study '{study.study_name}' uses input_set={recorded!r}, but this "
-            f"worker has input_set={input_set!r}. Use one study per input set."
-        )
+    expected = selection_config(config, model_type)
+    recorded = attrs.get(SELECTION_CONFIG_ATTR) or {
+        "model_type": attrs.get("model_type") or None,
+        "input_set": attrs.get("input_set"),
+    }
+    for key, hint in _SELECTION_HINTS.items():
+        have, want = recorded.get(key), expected[key]
+        if have is not None and want is not None and have != want:
+            raise ValueError(
+                f"Study '{study.study_name}' uses {key}={have!r}, but this "
+                f"worker has {key}={want!r}. {hint}"
+            )
 
 
 def _dashboard_fn(model_name: str, bounds_cls: Type[Any], model_type: str = ""):
     def _apply(study: optuna.Study, config: Dict[str, Any]) -> None:
-        check_study_compatible(study, config)
+        check_study_compatible(study, config, model_type or None)
+        # Race-safe record of the selection config: two workers starting a new
+        # study together with different settings cannot both proceed.
+        agree_study_attr(
+            study,
+            SELECTION_CONFIG_ATTR,
+            selection_config(config, model_type or None),
+            hint="Every worker of a study must use the same model family, "
+            "input_set, datasets and data.validation settings.",
+        )
         metric_names, directions = _parse_objectives(config)
         try:
             study.set_metric_names(list(metric_names))
@@ -176,6 +252,11 @@ def make_study(
         metric_names: Sequence[str],
         is_multi: bool,
     ) -> Any:
+        if not config.get("output_root"):
+            config = {
+                **config,
+                "output_root": default_output_root(config["study_name"]),
+            }
         return _build_objective(
             config,
             data,

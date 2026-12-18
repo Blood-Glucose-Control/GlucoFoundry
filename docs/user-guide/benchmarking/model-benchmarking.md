@@ -26,9 +26,15 @@ summarizer turns completed trials into the best configuration and a leaderboard.
 
 **Tuning budget.** `--max-trials N` caps finished trials (complete, pruned or
 failed) across every worker of a study, so two studies compared against each
-other can get the same budget. `--n-trials` still limits a single worker. Trials
-already running when the cap is reached still finish, so a study can overshoot
-by up to one trial per extra worker. Each worker records its host, GPU, git
+other can get the same budget. `N` must be positive (zero or a negative value is
+an error, not "no cap"), and so must a configured `timeout`. `--n-trials` still
+limits a single worker. Trials already running when the cap is reached still
+finish, so a study can overshoot by up to one trial per extra worker. A worker
+checks the study's plan and cap before it loads any data, so one started on a
+full study exits at once. Every worker of a study must use the same
+`max_trials` and `timeout`; a worker that disagrees is refused, even when
+workers start at the same moment (see `agree_study_attr` in
+`src/workflows/hpo/budget.py`). Each worker records its host, GPU, git
 commit, wall time and trial numbers on the study, and
 
 ```bash
@@ -45,8 +51,10 @@ Nocturnal sweeps choose hyperparameters without touching the final holdout
 
 - **Validation split.** Trials fit on part of each dataset's *training* split and
   are scored on midnight-anchored episodes of a validation split carved from the
-  rest of it. Per dataset, about 10% of training patients are held out whole,
-  and the latest 10% of every other patient's training rows (at least 608 rows,
+  rest of it. Sweeps load training rows only
+  (`DatasetRegistry.load_training_data_only`); the holdout frame is never
+  built. Per dataset, about 10% of training patients are held out whole, and
+  the latest 10% of every other patient's training rows (at least 608 rows,
   leaving at least 608 to fit on) are held out too. Configure it under
   `data.validation` (`patient_percentage`, `temporal_percentage`,
   `min_tail_rows`, `min_fit_rows`, `seed`; the seed is 1042 by default, not the
@@ -63,9 +71,16 @@ Nocturnal sweeps choose hyperparameters without touching the final holdout
   ```
 
   A covariate input set for a model that drops past covariates (DeepAR,
-  PatchTST, TiDE, GBM) fails at start-up, and a worker with a different
-  `input_set` from its study's is refused. Brown 2019 has no COB data, so pooled
-  `iob_cob` studies warn that COB is empty for those patients.
+  PatchTST, TiDE, GBM) fails at start-up. Brown 2019 has no COB data, so pooled
+  `iob_cob` studies warn that COB is empty for those patients. Each study keeps
+  its trial models under `experiments/nocturnal/trained_models/nocturnal_<study
+  name>_models/` (unless `output_root` is set), so arms of one family running at
+  the same time do not share trial directories.
+- **One selection setup per study.** The study records its model family,
+  `input_set` and selection data (datasets, holdout config, forecast length,
+  patient limit and the resolved `data.validation` settings) as
+  `selection_config`. A worker whose settings differ is refused, so every trial
+  of a study is scored on the same validation population.
 - **Fine-tuning foundation models.** A trial fits whenever the model is not
   zero-shot, or the family's point sets `training_mode: fine_tune` (Chronos-2,
   Moirai, Moirai 2, TimesFM). Those sweeps therefore fine-tune in every trial and

@@ -67,3 +67,47 @@ def test_default_reload_drops_stale_runtime_info(loaders) -> None:
     registry.get_dataset_runtime_info("demo")
     assert len(loaders) == 3  # recomputed from a fresh load, not the old summary
     assert loaders[-1].dataset_info_calls == 1
+
+
+def test_load_training_data_only_never_builds_the_holdout(monkeypatch) -> None:
+    from src.data.versioning.holdout_config import (
+        HoldoutConfig,
+        HoldoutType,
+        PatientHoldoutConfig,
+        TemporalHoldoutConfig,
+    )
+
+    data = {
+        p: pd.DataFrame(
+            {"patient_id": p, "bg_mM": [float(i) for i in range(8)]},
+            index=pd.date_range("2024-01-01", periods=8, freq="5min", name="datetime"),
+        )
+        for p in ["p0", "p1", "p2"]
+    }
+    config = HoldoutConfig(
+        dataset_name="demo",
+        holdout_type=HoldoutType.HYBRID,
+        temporal_config=TemporalHoldoutConfig(
+            holdout_percentage=0.25, min_train_samples=2, min_holdout_samples=1
+        ),
+        patient_config=PatientHoldoutConfig(
+            holdout_patients=["p2"], min_train_patients=1, min_holdout_patients=1
+        ),
+    )
+    registry = DatasetRegistry()
+    monkeypatch.setattr(
+        registry,
+        "load_dataset",
+        lambda name, **kw: {k: v.copy() for k, v in data.items()},
+    )
+    monkeypatch.setattr(registry, "get_holdout_config", lambda name: config)
+    expected, _ = registry.load_dataset_with_split("demo")
+
+    def no_holdout(*args, **kwargs):
+        raise AssertionError("the holdout frame must not be built or validated")
+
+    monkeypatch.setattr(registry_module.HoldoutManager, "validate_split", no_holdout)
+    train = registry.load_training_data_only("demo")
+
+    pd.testing.assert_frame_equal(train, expected)
+    assert set(train["patient_id"]) == {"p0", "p1"}

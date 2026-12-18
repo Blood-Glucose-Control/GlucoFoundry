@@ -6,9 +6,9 @@
 Loads each dataset's train split via the core
 :class:`~src.data.versioning.dataset_registry.DatasetRegistry` and carves a
 **validation** split out of those training rows. Trials fit on the remaining
-rows and are scored on the validation rows; the registry's holdout split is
-never loaded here, so selecting hyperparameters cannot leak into the final
-holdout evaluation (#179).
+rows and are scored on the validation rows. The registry's holdout frame is
+never built here (:meth:`~DatasetRegistry.load_training_data_only`), so
+selecting hyperparameters cannot leak into the final holdout evaluation (#179).
 
 The validation split mirrors the hybrid holdout: per dataset, a seeded fraction
 of training patients is held out entirely, and the last fraction of every other
@@ -238,9 +238,8 @@ def build_data(config: Dict[str, Any]) -> NocturnalData:
     registry = DatasetRegistry(holdout_config_dir=holdout_config_dir)
     train_frames: Dict[str, pd.DataFrame] = {}
     for dataset in datasets:
-        # The holdout half is discarded on purpose: selection must not see it.
-        train_df, _holdout = registry.load_dataset_with_split(dataset)
-        train_frames[dataset] = train_df
+        # Training rows only; the holdout frame is never built.
+        train_frames[dataset] = registry.load_training_data_only(dataset)
 
     if patient_limit:
         train_frames = _limit_patients(train_frames, int(patient_limit))

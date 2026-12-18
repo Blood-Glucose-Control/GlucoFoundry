@@ -7,7 +7,8 @@ Model comparisons are only fair when each family's search budget is known.
 The engine records, on every study:
 
 - ``budget_plan``: the study-wide plan (global trial cap, per-worker timeout).
-  Workers must agree on it, so the cap means the same thing for every worker.
+  Workers must agree on it, so the cap means the same thing for every worker
+  (see :func:`agree_study_attr`).
 - ``budget_worker:<host>:<pid>:<start>``: one record per worker run with the
   trials it ran, its elapsed time, the hardware it saw and the git commit.
 
@@ -19,6 +20,7 @@ from __future__ import annotations
 
 import os
 import socket
+import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -40,32 +42,88 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _positive_or_none(config: Dict[str, Any], key: str, cast: Any) -> Any:
+    value = config.get(key)
+    if value is None:
+        return None
+    value = cast(value)
+    if value <= 0:
+        raise ValueError(
+            f"{key} must be positive, got {value}; leave it unset for no limit."
+        )
+    return value
+
+
 def budget_plan(config: Dict[str, Any]) -> Dict[str, Any]:
     """Study-wide budget plan from a run config.
 
     ``max_trials`` caps finished (complete, pruned or failed) trials across all
-    workers; ``timeout`` is each worker's wall-clock limit in seconds.
+    workers; ``timeout`` is each worker's wall-clock limit in seconds. Either
+    may be unset (``None``); a zero or negative value is an error rather than
+    "no limit", so a typo cannot silently lift the cap.
     """
-    max_trials = config.get("max_trials")
-    timeout = config.get("timeout")
     return {
-        "max_trials": int(max_trials) if max_trials else None,
-        "worker_timeout_s": float(timeout) if timeout else None,
+        "max_trials": _positive_or_none(config, "max_trials", int),
+        "worker_timeout_s": _positive_or_none(config, "timeout", float),
     }
+
+
+CLAIM_INFIX = ":claim:"
+
+
+def agree_study_attr(study: optuna.Study, attr: str, value: Any, *, hint: str) -> None:
+    """Record *value* as the study's ``attr``, or refuse a worker that disagrees.
+
+    Optuna storages have no compare-and-set, so a plain "read, then write if
+    missing" lets two workers that start together both see nothing and both
+    write. Instead, while ``attr`` is unset each worker first writes its value
+    under its own claim key (``<attr>:claim:<uuid>``), then re-reads every
+    claim and continues only if all of them equal its value; only then does it
+    write ``attr``. Each worker writes its claim before reading, so of any two
+    racing workers at least the later reader sees the other's claim: two
+    workers with different values can never both continue, and ``attr`` is
+    only ever written with one value. Conflicting claims fail closed: a worker
+    that arrives before ``attr`` is written is refused too, and if the racing
+    workers refuse each other no worker can proceed (use a new study name).
+    Once ``attr`` is set, workers only compare against it.
+
+    Raises:
+        ValueError: If the recorded value, or another worker's claim, differs
+            from *value*. *hint* is appended to the message.
+    """
+    existing = study.user_attrs.get(attr)
+    if existing is None:
+        prefix = f"{attr}{CLAIM_INFIX}"
+        study.set_user_attr(f"{prefix}{uuid.uuid4().hex}", value)
+        conflicts = [
+            claim
+            for key, claim in study.user_attrs.items()
+            if key.startswith(prefix) and claim != value
+        ]
+        if conflicts:
+            raise ValueError(
+                f"Workers of study '{study.study_name}' started with different "
+                f"{attr}: this worker has {value}, others claimed {conflicts}. "
+                f"{hint}"
+            )
+        study.set_user_attr(attr, value)
+        return
+    if existing != value:
+        raise ValueError(
+            f"Study '{study.study_name}' was recorded with {attr}={existing}, but "
+            f"this worker has {value}. {hint}"
+        )
 
 
 def record_plan(study: optuna.Study, plan: Dict[str, Any]) -> None:
     """Store the plan on the study, or check it matches the stored one."""
-    existing = study.user_attrs.get(BUDGET_PLAN_ATTR)
-    if existing is None:
-        study.set_user_attr(BUDGET_PLAN_ATTR, plan)
-        return
-    if existing != plan:
-        raise ValueError(
-            f"Study '{study.study_name}' was planned with {existing}, but this "
-            f"worker's config gives {plan}. Use the same max_trials and timeout "
-            "for every worker, or a new study name."
-        )
+    agree_study_attr(
+        study,
+        BUDGET_PLAN_ATTR,
+        plan,
+        hint="Use the same max_trials and timeout for every worker, or a new "
+        "study name.",
+    )
 
 
 def counted_trials(study: optuna.Study) -> int:

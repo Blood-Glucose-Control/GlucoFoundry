@@ -69,15 +69,27 @@ def should_fit(model: Any, point: Dict[str, Any]) -> bool:
     return point.get("training_mode") == "fine_tune"
 
 
+def _config_has_field(model_type: str, name: str, *, default: bool) -> bool:
+    schema = get_model_config_schema(model_type)
+    if schema is None:
+        return default
+    return name in getattr(schema, "model_fields", {})
+
+
 def config_accepts_covariates(model_type: str) -> bool:
     """Whether *model_type*'s config schema has a ``covariate_cols`` field.
 
     TimesFM's schema rejects the key outright, even as an empty list.
     """
-    schema = get_model_config_schema(model_type)
-    if schema is None:
-        return True
-    return "covariate_cols" in getattr(schema, "model_fields", {})
+    return _config_has_field(model_type, "covariate_cols", default=True)
+
+
+def config_has_covariate_dim(model_type: str) -> bool:
+    """Whether *model_type*'s config declares ``past_covariate_dim``.
+
+    Moirai and Moirai 2 require it to equal ``len(covariate_cols)``.
+    """
+    return _config_has_field(model_type, "past_covariate_dim", default=False)
 
 
 def build_trial_model(
@@ -183,6 +195,7 @@ class NocturnalObjective:
             else covariates_for_input_set(input_set, model_type)
         )
         self.config_has_covariates = config_accepts_covariates(model_type)
+        self.config_has_covariate_dim = config_has_covariate_dim(model_type)
 
     def _result_key(self, metric: str) -> str:
         return _METRIC_KEYS.get(metric, f"overall_{metric}")
@@ -205,6 +218,8 @@ class NocturnalObjective:
         # make a glucose study fit with IOB and then predict without it.
         if covariate_cols or self.config_has_covariates:
             model_kwargs["covariate_cols"] = covariate_cols
+        if self.config_has_covariate_dim:
+            model_kwargs["past_covariate_dim"] = len(covariate_cols)
 
         model = build_trial_model(
             self.model_type,

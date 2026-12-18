@@ -489,21 +489,25 @@ def cmd_create(spec: StudySpec, config: Dict[str, Any]) -> int:
     return 0
 
 
+def _study_full(study: optuna.Study, max_trials: int) -> bool:
+    """True (and say so) when the study already has ``max_trials`` finished."""
+    done = counted_trials(study)
+    if done < max_trials:
+        return False
+    print(
+        f"Study '{study.study_name}' already has {done} finished trials "
+        f"(max_trials={max_trials}); nothing to run."
+    )
+    return True
+
+
 def cmd_run(
     spec: StudySpec, config: Dict[str, Any], n_trials: int, gpu_label: str
 ) -> int:
-    data = spec.build_data(config)
-    bounds = spec.build_bounds(config)
     metric_names, _ = _parse_objectives(config)
     is_multi = len(metric_names) > 1
-    objective = spec.build_objective(
-        config,
-        data,
-        bounds,
-        gpu_label or os.environ.get("CUDA_VISIBLE_DEVICES", ""),
-        metric_names,
-        is_multi,
-    )
+    # Open the study and check its plan and cap before loading data or building
+    # the objective, so a refused or surplus worker exits without that cost.
     study = create_study(spec, config)
     plan = budget_plan(config)
     record_plan(study, plan)
@@ -520,18 +524,27 @@ def cmd_run(
 
     callbacks: list[Any] = []
     if max_trials is not None:
-        done = counted_trials(study)
-        if done >= max_trials:
-            print(
-                f"Study '{study.study_name}' already has {done} finished trials "
-                f"(max_trials={max_trials}); nothing to run."
-            )
+        if _study_full(study, max_trials):
             return 0
         # Global cap across workers. Trials already running elsewhere still
         # finish, so the total can overshoot by up to (workers - 1).
         callbacks.append(
             optuna.study.MaxTrialsCallback(max_trials, states=COUNTED_STATES)
         )
+
+    data = spec.build_data(config)
+    bounds = spec.build_bounds(config)
+    objective = spec.build_objective(
+        config,
+        data,
+        bounds,
+        gpu_label or os.environ.get("CUDA_VISIBLE_DEVICES", ""),
+        metric_names,
+        is_multi,
+    )
+    # Other workers may have filled the study while this one loaded data.
+    if max_trials is not None and _study_full(study, max_trials):
+        return 0
     patience = config.get("early_stopping_patience")
     if patience and not is_multi:
         # study.best_value is undefined for multi-objective; skip the callback.

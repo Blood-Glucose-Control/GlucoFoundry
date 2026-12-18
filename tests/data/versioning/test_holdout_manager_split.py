@@ -520,3 +520,74 @@ def test_patient_selection_still_rejects_insufficient_training_patients(
 
     with pytest.raises(ValueError, match="Not enough training patients: 0"):
         manager.split_data({"p0": _patient_frame("p0", [1, 2])})
+
+
+def _config_for(holdout_type: HoldoutType) -> HoldoutConfig:
+    return HoldoutConfig(
+        dataset_name="golden",
+        holdout_type=holdout_type,
+        temporal_config=TemporalHoldoutConfig(
+            holdout_percentage=0.25, min_train_samples=2, min_holdout_samples=1
+        ),
+        patient_config=PatientHoldoutConfig(
+            holdout_patients=["p4", "p1"],
+            min_train_patients=1,
+            min_holdout_patients=1,
+        ),
+    )
+
+
+def _golden_data(*, homogeneous: bool = True) -> dict[str, pd.DataFrame]:
+    data = {
+        patient_id: _patient_frame(patient_id, list(range(index * 10, index * 10 + 4)))
+        for index, patient_id in enumerate(["p0", "p1", "p2", "p3", "p4"])
+    }
+    if not homogeneous:  # forces the per-patient (non-vectorized) temporal path
+        data["p3"] = data["p3"].assign(extra=1.0)
+    return data
+
+
+@pytest.mark.parametrize("homogeneous", [True, False])
+@pytest.mark.parametrize(
+    "holdout_type",
+    [HoldoutType.TEMPORAL, HoldoutType.PATIENT_BASED, HoldoutType.HYBRID],
+)
+def test_train_only_split_matches_full_split_without_building_holdout(
+    holdout_type: HoldoutType, homogeneous: bool
+) -> None:
+    full = HoldoutManager(_config_for(holdout_type))
+    expected_train, expected_holdout = full.split_data(
+        _golden_data(homogeneous=homogeneous), time_col="datetime"
+    )
+    assert len(expected_holdout) > 0
+
+    manager = HoldoutManager(_config_for(holdout_type))
+    concatenated: list[list[str]] = []
+    original = manager._concat_patient_frames
+
+    def spy(patient_data, patient_ids):
+        concatenated.append(list(patient_ids))
+        return original(patient_data, patient_ids)
+
+    manager._concat_patient_frames = spy  # type: ignore[method-assign]
+    train, holdout = manager.split_data(
+        _golden_data(homogeneous=homogeneous),
+        time_col="datetime",
+        include_holdout=False,
+    )
+
+    assert_frame_equal(train, expected_train)
+    assert holdout.empty
+    assert all("p1" not in ids and "p4" not in ids for ids in concatenated)
+    assert manager.get_split_metadata() == full.get_split_metadata()
+    assert all(manager.validate_train_split(train).values())
+
+
+def test_validate_train_split_flags_holdout_patients_in_training() -> None:
+    manager = HoldoutManager(_config_for(HoldoutType.HYBRID))
+    train, _ = manager.split_data(
+        _golden_data(), time_col="datetime", include_holdout=False
+    )
+    leaked = pd.concat([train, train.assign(patient_id="p4")], ignore_index=True)
+    assert manager.validate_train_split(leaked)["no_overlap"] is False
+    assert manager.validate_train_split(train.iloc[0:0])["train_not_empty"] is False
