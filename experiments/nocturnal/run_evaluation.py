@@ -266,9 +266,10 @@ def parse_arguments() -> argparse.Namespace:
         default=None,
         help=(
             "Covariate column names (e.g., iob cob). Pass the flag with no names "
-            "for a glucose-only run. Default: the model YAML's covariate_cols; "
-            "zero-shot runs otherwise use glucose only, checkpoints the "
-            "covariates they were trained with."
+            "for a glucose-only run. Default: the model YAML's covariate list "
+            "(covariate_cols, or input_features for TTM); zero-shot runs "
+            "otherwise use glucose only, checkpoints the covariates they were "
+            "trained with."
         ),
     )
     parser.add_argument(
@@ -276,9 +277,11 @@ def parse_arguments() -> argparse.Namespace:
         action="store_true",
         default=False,
         help=(
-            "Fail instead of warning when the covariates the model will actually "
-            "use differ from the requested ones (unsupported, missing or all-NaN "
-            "columns, or a checkpoint trained with other covariates)."
+            "Fail instead of warning when the model is not configured for exactly "
+            "the requested covariates (a model that ignores some, or a checkpoint "
+            "trained with others). Requested covariates missing or all-NaN in "
+            "the evaluation data only warn: the run keeps its arm and records "
+            "per-episode coverage for the uplift report to gate on."
         ),
     )
     parser.add_argument(
@@ -316,9 +319,12 @@ def resolve_requested_covariates(
     config_dict: Dict[str, Any],
     *,
     has_checkpoint: bool,
+    model_name: Optional[str] = None,
 ) -> Optional[list[str]]:
     """Covariates requested for a run: the CLI, else the model YAML.
 
+    The YAML field is the one *model_name* reads its covariates from
+    (``input_features`` for TTM, ``covariate_cols`` otherwise).
     ``--covariate-cols`` with no names requests a glucose-only run. When
     neither specifies covariates, zero-shot runs use glucose only (``[]``) and
     checkpoints return ``None``: they use what they were trained with, which is
@@ -326,7 +332,10 @@ def resolve_requested_covariates(
     """
     if cli_covariates is not None:
         return [str(c) for c in cli_covariates]
-    configured = config_dict.get("covariate_cols")
+    field = (covariate_config_field(model_name) if model_name else None) or (
+        "covariate_cols"
+    )
+    configured = config_dict.get(field)
     if configured is not None:
         return [str(c) for c in configured]
     return None if has_checkpoint else []
@@ -441,7 +450,10 @@ def main() -> int:
         model_kwargs.pop("model_type", None)
 
         requested_covariates = resolve_requested_covariates(
-            args.covariate_cols, config_dict, has_checkpoint=bool(args.checkpoint)
+            args.covariate_cols,
+            config_dict,
+            has_checkpoint=bool(args.checkpoint),
+            model_name=args.model,
         )
         if (
             not args.checkpoint
@@ -546,15 +558,17 @@ def main() -> int:
         if covariate_check.problems:
             message = (
                 f"Covariates for {args.model}: requested {covariate_cols}, "
+                f"configured {list(covariate_check.configured)}, "
                 f"effective {list(covariate_check.effective)}; "
                 + "; ".join(covariate_check.problems)
             )
-            if args.strict_covariates:
+            if args.strict_covariates and covariate_check.config_problems:
                 raise ValueError(message)
             logger.warning(message)
         logger.info(
-            "Covariates: requested %s, effective %s (input set: %s)",
+            "Covariates: requested %s, configured %s, effective %s (input set: %s)",
             covariate_cols,
+            list(covariate_check.configured),
             list(covariate_check.effective),
             covariate_check.input_set,
         )
@@ -565,8 +579,11 @@ def main() -> int:
             "context_length": context_length,
             "forecast_length": forecast_length,
             "covariate_cols": covariate_cols,
+            "requested_covariates": covariate_cols,
+            "configured_covariates": list(covariate_check.configured),
             "effective_covariates": list(covariate_check.effective),
             "input_set": covariate_check.input_set,
+            "covariate_problems": list(covariate_check.problems),
         }
 
         # Save experiment configuration
@@ -618,10 +635,11 @@ def main() -> int:
             "timestamp": datetime.now().isoformat(),
             "config": resolved_config,
             "cov_bucket": bucket_from_covariates(
-                mode.lower().replace("-", ""), covariate_check.effective
+                mode.lower().replace("-", ""), covariate_check.configured
             ),
             "input_set": covariate_check.input_set,
             "requested_covariates": covariate_cols,
+            "configured_covariates": list(covariate_check.configured),
             "effective_covariates": list(covariate_check.effective),
             "covariate_problems": list(covariate_check.problems),
         }
@@ -703,6 +721,9 @@ def main() -> int:
                 "probabilistic": args.probabilistic,
                 "no_dilate": args.no_dilate,
                 "covariate_cols": resolved_config.get("covariate_cols", []),
+                "configured_covariates": resolved_config.get(
+                    "configured_covariates", []
+                ),
                 "effective_covariates": resolved_config.get("effective_covariates", []),
                 "input_set": resolved_config.get("input_set"),
                 "strict_covariates": args.strict_covariates,

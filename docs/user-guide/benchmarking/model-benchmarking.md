@@ -32,26 +32,38 @@ evaluator (`experiments/nocturnal/run_evaluation.py`) does this.
 
 **Requesting covariates.** `--covariate-cols iob cob` requests covariates;
 `--covariate-cols` with no names requests a glucose-only run. Without the flag,
-the model YAML's `covariate_cols` applies. If neither sets them, zero-shot runs
+the model YAML's covariate list applies (`covariate_cols`, or `input_features`
+for TTM). If neither sets them, zero-shot runs
 use glucose only (model defaults such as Chronos-2's `["iob"]` don't apply), and
 checkpoints use the covariates they were trained with. Covariates are always
 past-only: future IOB/COB would leak information.
 
-**Effective covariates.** Each run records, in `results_summary.json`,
-`experiment_config.json` and `run_manifest.json`:
+**Configured and effective covariates.** Each run records, in
+`results_summary.json`, `experiment_config.json` and `run_manifest.json`:
 
 - `requested_covariates`: what the run asked for;
-- `effective_covariates`: requested covariates that the model consumes and that
-  have data in the evaluated holdout;
-- `input_set`: `glucose`, `iob`, `iob_cob`, or `other`, from the effective
-  covariates;
-- `covariate_problems`: why the effective covariates differ from the request;
+- `configured_covariates`: requested covariates the model is configured to
+  consume, so it receives them wherever the data has them;
+- `effective_covariates`: configured covariates that have data somewhere in the
+  evaluated holdout;
+- `input_set`: the run's arm, `glucose`, `iob`, `iob_cob` or `other`, from the
+  configured covariates. It is `mismatch` when the model expects covariates the
+  run does not pass (for example a checkpoint trained with IOB evaluated
+  glucose-only), so such a run is never pooled or paired with an arm;
+- `covariate_problems`: why the configured or effective covariates differ from
+  the request;
 - `covariate_coverage`: per covariate, the share of episodes whose model context
   has any data for it. `episodes.parquet` has the per-episode
   `covariates_present`.
 
-A mismatch is logged as a warning. `--strict-covariates` makes it an error, which
-is recommended for covariate comparisons.
+The arm follows the configuration, not the data. An `iob_cob` run on a dataset
+without COB stays `iob_cob`; its coverage shows the gap, and the uplift report
+skips it as `low_coverage`.
+
+Problems are logged as warnings. `--strict-covariates` makes configuration
+problems an error: a model that ignores a requested covariate, or a checkpoint
+trained with others. Use it for covariate comparisons. Missing or all-NaN data
+still only warns.
 
 **Which models consume past covariates.** The capability table in
 `experiments/nocturnal/covariates.py` is checked against AutoGluon's own flags in

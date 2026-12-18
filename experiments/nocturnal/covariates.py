@@ -464,25 +464,49 @@ def consumed_covariates(model_name: str, config: Any) -> list[str]:
     return [str(c) for c in (getattr(config, field, None) or [])]
 
 
+#: ``input_set`` of a run whose model expects covariates the run does not give
+#: it (e.g. a checkpoint trained with IOB evaluated glucose-only). Such a run
+#: belongs to no arm, so it is never pooled or paired with one.
+MISMATCH_INPUT_SET = "mismatch"
+
+
 @dataclass(frozen=True)
 class CovariateCheck:
-    """Requested vs effective covariates for one evaluation run.
+    """Requested, configured and effective covariates for one evaluation run.
+
+    The run's arm (``input_set``) follows what the model is *configured* to
+    receive. Data coverage is kept separate: a requested covariate that is
+    missing or all-NaN in the evaluation data does not move the run to another
+    arm. It shows up in ``effective``, in ``data_problems`` and in per-episode
+    ``covariates_present``, which the uplift report gates on.
 
     Attributes:
         requested: Covariates requested for the run (CLI or config).
         consumed: Covariates the model is configured to consume.
-        effective: Covariates both consumed and present (not all-NaN) in the
-            evaluation data; what the model can actually see.
-        input_set: :func:`input_set_from_covariates` of ``effective``.
-        problems: Human-readable reasons why ``effective`` differs from
-            ``requested``; empty when they match.
+        configured: Requested covariates the model is configured to consume;
+            what it receives wherever the data has them.
+        effective: Configured covariates present (not all-NaN) somewhere in the
+            evaluation data.
+        input_set: :func:`input_set_from_covariates` of ``configured``, or
+            :data:`MISMATCH_INPUT_SET` when the model expects covariates the
+            run does not pass.
+        config_problems: Why the model's configuration differs from the
+            request (unsupported or ignored covariates, checkpoint mismatch).
+        data_problems: Requested covariates missing from the evaluation data.
     """
 
     requested: tuple[str, ...]
     consumed: tuple[str, ...]
+    configured: tuple[str, ...]
     effective: tuple[str, ...]
     input_set: str
-    problems: tuple[str, ...]
+    config_problems: tuple[str, ...]
+    data_problems: tuple[str, ...]
+
+    @property
+    def problems(self) -> tuple[str, ...]:
+        """Every reason ``effective`` differs from ``requested``."""
+        return self.config_problems + self.data_problems
 
 
 def check_covariate_inputs(
@@ -503,34 +527,46 @@ def check_covariate_inputs(
     req = [str(c) for c in requested]
     avail = set(available)
     consumed = consumed_covariates(model_name, config)
-    effective = [c for c in consumed if c in req and c in avail]
-    problems: list[str] = []
-    if req and covariate_config_field(model_name) is None:
-        problems.append(f"{model_name} does not consume past covariates")
+    configured = [c for c in consumed if c in req]
+    effective = [c for c in configured if c in avail]
+    config_problems: list[str] = []
+    data_problems: list[str] = []
     missing = [c for c in req if c not in avail]
     if missing:
-        problems.append(f"not present in the evaluation data: {missing}")
+        data_problems.append(f"not present in the evaluation data: {missing}")
     field = covariate_config_field(model_name)
+    expects_unrequested = False
+    if req and field is None:
+        config_problems.append(f"{model_name} does not consume past covariates")
     if field is not None:
-        ignored = [c for c in req if c in avail and c not in consumed]
+        ignored = [c for c in req if c not in consumed]
         if ignored:
-            problems.append(f"requested but not consumed by the model: {ignored}")
+            config_problems.append(
+                f"requested but not consumed by the model: {ignored}"
+            )
         # TTM's input_features is a menu it filters against the data; only a
         # covariate_cols list (e.g. restored from a checkpoint) expects every entry.
         unrequested = [
             c for c in consumed if c not in req and c.lower() not in _TIME_FEATURES
         ]
         if field == "covariate_cols" and unrequested:
-            problems.append(
+            expects_unrequested = True
+            config_problems.append(
                 "the model is configured for covariates that were not requested "
                 f"(it will not receive them): {unrequested}"
             )
     return CovariateCheck(
         requested=tuple(req),
         consumed=tuple(consumed),
+        configured=tuple(configured),
         effective=tuple(effective),
-        input_set=input_set_from_covariates(effective),
-        problems=tuple(problems),
+        input_set=(
+            MISMATCH_INPUT_SET
+            if expects_unrequested
+            else input_set_from_covariates(configured)
+        ),
+        config_problems=tuple(config_problems),
+        data_problems=tuple(data_problems),
     )
 
 

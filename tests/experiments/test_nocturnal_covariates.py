@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from experiments.nocturnal.covariates import (
+    MISMATCH_INPUT_SET,
     MODEL_PROPERTIES,
     bucket_from_covariates,
     check_covariate_inputs,
@@ -112,33 +113,41 @@ def test_input_set_from_covariates(cov_cols, expected: str) -> None:
 def test_check_covariate_inputs_matches_when_consumed_and_present() -> None:
     config = SimpleNamespace(covariate_cols=["iob", "cob"])
     check = check_covariate_inputs("chronos2", config, ["iob", "cob"], ["iob", "cob"])
-    assert check.effective == ("iob", "cob")
+    assert check.configured == check.effective == ("iob", "cob")
     assert check.input_set == "iob_cob"
     assert check.problems == ()
 
 
-def test_check_covariate_inputs_reports_missing_and_unsupported() -> None:
+def test_missing_data_keeps_the_configured_arm() -> None:
+    # The model still receives a COB channel (all-NaN), so the run is an
+    # iob_cob run with a coverage gap, not an IOB run.
     config = SimpleNamespace(covariate_cols=["iob", "cob"])
     missing = check_covariate_inputs("chronos2", config, ["iob", "cob"], ["iob"])
+    assert missing.configured == ("iob", "cob")
     assert missing.effective == ("iob",)
-    assert missing.input_set == "iob"
-    assert any("not present" in p for p in missing.problems)
+    assert missing.input_set == "iob_cob"
+    assert missing.config_problems == ()
+    assert any("not present" in p for p in missing.data_problems)
+    assert missing.problems == missing.data_problems
 
+
+def test_unsupported_covariates_are_a_configuration_problem() -> None:
     unsupported = check_covariate_inputs(
         "patchtst", SimpleNamespace(covariate_cols=["iob"]), ["iob"], ["iob"]
     )
-    assert unsupported.effective == ()
+    assert unsupported.configured == unsupported.effective == ()
     assert unsupported.input_set == "glucose"
-    assert any("does not consume" in p for p in unsupported.problems)
+    assert any("does not consume" in p for p in unsupported.config_problems)
 
 
 def test_check_covariate_inputs_flags_checkpoint_mismatch() -> None:
     # A checkpoint trained with IOB but evaluated glucose-only would have IOB
-    # filled in by the adapter, so the mismatch must be reported.
+    # filled in by the adapter: the run belongs to neither arm.
     trained = SimpleNamespace(covariate_cols=["iob"])
     check = check_covariate_inputs("tft", trained, [], ["iob"])
     assert check.effective == ()
-    assert any("not requested" in p for p in check.problems)
+    assert check.input_set == MISMATCH_INPUT_SET
+    assert any("not requested" in p for p in check.config_problems)
 
 
 def test_check_covariate_inputs_uses_ttm_input_features() -> None:
@@ -149,8 +158,9 @@ def test_check_covariate_inputs_uses_ttm_input_features() -> None:
     assert glucose.effective == () and glucose.problems == ()
 
     ignored = check_covariate_inputs("ttm", config, ["iob", "ia"], ["iob", "ia"])
-    assert ignored.effective == ("iob",)
-    assert any("not consumed" in p for p in ignored.problems)
+    assert ignored.configured == ignored.effective == ("iob",)
+    assert ignored.input_set == "iob"
+    assert any("not consumed" in p for p in ignored.config_problems)
 
 
 @pytest.mark.parametrize(
@@ -196,3 +206,24 @@ def test_resolve_requested_covariates_precedence() -> None:
     # Unspecified: zero-shot is glucose-only; checkpoints decide after loading.
     assert resolve_requested_covariates(None, {}, has_checkpoint=False) == []
     assert resolve_requested_covariates(None, {}, has_checkpoint=True) is None
+
+
+def test_resolve_requested_covariates_reads_the_models_own_field() -> None:
+    from experiments.nocturnal.run_evaluation import resolve_requested_covariates
+
+    ttm_yaml = {"input_features": ["iob"]}
+    assert resolve_requested_covariates(
+        None, ttm_yaml, has_checkpoint=False, model_name="ttm"
+    ) == ["iob"]
+    # The CLI still wins.
+    assert (
+        resolve_requested_covariates(
+            [], ttm_yaml, has_checkpoint=False, model_name="ttm"
+        )
+        == []
+    )
+    # Models without past covariates still see covariate_cols, so the
+    # "does not support past covariates" check can reject them.
+    assert resolve_requested_covariates(
+        None, {"covariate_cols": ["iob"]}, has_checkpoint=False, model_name="patchtst"
+    ) == ["iob"]
