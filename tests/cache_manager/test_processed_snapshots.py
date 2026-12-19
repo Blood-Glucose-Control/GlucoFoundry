@@ -125,6 +125,25 @@ def test_failed_write_keeps_previous_snapshot(
     assert loaded is not None and loaded["p1"]["bg_mM"].iloc[0] == 5.0
 
 
+def test_failed_table_invalidation_leaves_no_temporary_directory(
+    manager: CacheManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manager.save_full_processed_data(DATASET, {"p1": _frame(5.0)})
+    before = manager.current_snapshot(DATASET)
+    assert before is not None
+
+    def _fail(dataset_name: str) -> None:
+        raise OSError("read-only tables")
+
+    monkeypatch.setattr(manager, "invalidate_patient_tables", _fail)
+    with pytest.raises(OSError, match="read-only tables"):
+        manager.save_full_processed_data(DATASET, {"p1": _frame(9.0)})
+
+    assert manager.current_snapshot(DATASET) == before
+    snapshots_dir = _root(manager) / SNAPSHOTS_DIRNAME
+    assert [p.name for p in snapshots_dir.iterdir()] == [before.snapshot_id]
+
+
 def test_reader_during_rewrite_sees_the_complete_previous_snapshot(
     manager: CacheManager, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -533,6 +533,9 @@ class CacheManager:
         ``ValueError`` and is not published.
         """
         processed_root = self.get_absolute_path_by_type(dataset_name, "processed")
+        # Persisted patient tables are derived from the processed data, so they go stale
+        # with it. Done before anything is created, so a failure leaves nothing behind.
+        self.invalidate_patient_tables(dataset_name)
         snapshots_dir = processed_root / SNAPSHOTS_DIRNAME
         snapshots_dir.mkdir(parents=True, exist_ok=True)
         snapshot_id = _new_snapshot_id()
@@ -540,8 +543,6 @@ class CacheManager:
         tmp_dir = snapshots_dir / f"{snapshot_id}{_SNAPSHOT_TMP_SUFFIX}"
         tmp_dir.mkdir()
         writer = SnapshotWriter(path=tmp_dir, layout=layout)
-        # Persisted patient tables are derived from the processed data, so they go stale with it.
-        self.invalidate_patient_tables(dataset_name)
         try:
             yield writer
             if not writer.patient_count:
