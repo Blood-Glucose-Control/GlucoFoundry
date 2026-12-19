@@ -550,6 +550,21 @@ class TestStudyCompatibility:
             tft.apply_dashboard_metadata(study, other)
         assert study.user_attrs == recorded
 
+    def test_refused_worker_does_not_relabel_the_study(self, tmp_path):
+        from src.workflows.hpo.engine import _build_storage, create_study
+
+        spec = importlib.import_module("experiments.nocturnal.hpo.tft.study").SPEC
+        config = json.loads(json.dumps(spec.default_config))
+        config["storage"] = str(tmp_path / "study.journal")
+        assert create_study(spec, config).metric_names == ["wql"]
+        with pytest.raises(ValueError, match="objectives"):
+            create_study(spec, {**config, "primary_metric": "rmse"})
+        study = optuna.load_study(
+            study_name=config["study_name"],
+            storage=_build_storage(config),
+        )
+        assert study.metric_names == ["wql"]
+
 
 class TestOutputRoot:
     def test_follows_the_final_study_name(self):

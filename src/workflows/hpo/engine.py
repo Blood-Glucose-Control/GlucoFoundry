@@ -474,12 +474,14 @@ def create_study(spec: StudySpec, config: Dict[str, Any]) -> optuna.Study:
         create_kwargs["direction"] = directions[0]
         create_kwargs["pruner"] = build_pruner(config)
     study = optuna.create_study(**create_kwargs)
+    # First: the hook may refuse a worker that does not match an existing study,
+    # which must leave that study untouched.
+    if spec.apply_dashboard_metadata is not None:
+        spec.apply_dashboard_metadata(study, config)
     try:
         study.set_metric_names(list(metric_names))
     except Exception:  # noqa: BLE001 - older storages may not support it
         pass
-    if spec.apply_dashboard_metadata is not None:
-        spec.apply_dashboard_metadata(study, config)
     return study
 
 
@@ -514,12 +516,9 @@ def cmd_run(
 ) -> int:
     metric_names, _ = _parse_objectives(config)
     is_multi = len(metric_names) > 1
-    # Open the study and check its plan and cap before loading data or building
-    # the objective, so a refused or surplus worker exits without that cost.
-    study = create_study(spec, config)
+    # Reject bad limits before opening the study: the first plan recorded on it
+    # binds every later worker.
     plan = budget_plan(config)
-    record_plan(study, plan)
-
     timeout = config.get("timeout")
     max_trials = plan["max_trials"]
     # n_trials <= 0 means "unlimited until timeout or max_trials".
@@ -529,6 +528,11 @@ def cmd_run(
             "Set a positive --n-trials, a config 'timeout' or 'max_trials' so the "
             "worker terminates."
         )
+
+    # Open the study and check its plan and cap before loading data or building
+    # the objective, so a refused or surplus worker exits without that cost.
+    study = create_study(spec, config)
+    record_plan(study, plan)
 
     callbacks: list[Any] = []
     if max_trials is not None:

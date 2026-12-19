@@ -210,10 +210,6 @@ def _dashboard_fn(model_name: str, bounds_cls: Type[Any], model_type: str = ""):
             "input_set, objectives, datasets and data.validation settings.",
         )
         metric_names, directions = _parse_objectives(config)
-        try:
-            study.set_metric_names(list(metric_names))
-        except Exception:  # noqa: BLE001 - older storages may not support it
-            pass
         bounds = bounds_cls(**config.get("search_space", {}))
         data = config.get("data", {})
         objective_desc = ", ".join(f"{d} {m}" for m, d in zip(metric_names, directions))

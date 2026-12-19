@@ -154,6 +154,15 @@ def _claims(study) -> list:
     return [v for k, v in study.user_attrs.items() if k.startswith(prefix)]
 
 
+def test_a_worker_that_cannot_terminate_does_not_create_the_study(tmp_path) -> None:
+    config = _config(tmp_path)
+    with pytest.raises(ValueError, match="worker terminates"):
+        cmd_run(_spec(), config, n_trials=0, gpu_label="")
+    # A later worker with a real limit is not bound by the rejected one's plan.
+    assert cmd_run(_spec(), {**config, "max_trials": 2}, n_trials=0, gpu_label="") == 0
+    assert len(_load(config).trials) == 2
+
+
 def test_racing_workers_with_different_plans_cannot_both_proceed() -> None:
     # Worker B has written its claim but not yet re-read the claims when worker
     # A starts, so neither sees a recorded plan.
