@@ -536,6 +536,19 @@ def trained_covariate_config(
     return None
 
 
+def narrow_to_trained_channels(model_name: str, model: Any) -> None:
+    """Make a loaded checkpoint's config list only the covariates it was fitted on.
+
+    TTM's ``input_features`` is a menu: fitting keeps the entries the training
+    data had, and records them on the preprocessor saved with the checkpoint.
+    Other families' covariate lists are already exact.
+    """
+    field = covariate_config_field(model_name)
+    fitted = getattr(getattr(model, "preprocessor", None), "observable_columns", None)
+    if field == "input_features" and fitted is not None:
+        setattr(model.config, field, [str(c) for c in fitted])
+
+
 #: ``input_set`` of a run whose model expects covariates the run does not give
 #: it (e.g. a checkpoint trained with IOB evaluated glucose-only). Such a run
 #: belongs to no arm, so it is never pooled or paired with one.
@@ -637,12 +650,10 @@ def check_covariate_inputs(
             config_problems.append(
                 f"requested but not consumed by the model: {ignored}"
             )
-        # TTM's input_features is a menu it filters against the data; only a
-        # covariate_cols list (e.g. restored from a checkpoint) expects every entry.
         unrequested = [
             c for c in consumed if c not in req and c.lower() not in _TIME_FEATURES
         ]
-        if field == "covariate_cols" and unrequested:
+        if unrequested:
             expects_unrequested = True
             config_problems.append(
                 "the model is configured for covariates that were not requested: "

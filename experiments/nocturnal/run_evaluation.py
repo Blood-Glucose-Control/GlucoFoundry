@@ -48,6 +48,7 @@ from experiments.nocturnal.covariates import (
     covariate_config_field,
     covariate_config_overrides,
     model_supports_past_covariates,
+    narrow_to_trained_channels,
     trained_covariate_config,
 )
 from experiments.nocturnal.episodes import (
@@ -518,6 +519,9 @@ def main() -> int:
         model, config = create_model_and_config(
             args.model, checkpoint=args.checkpoint, **model_kwargs
         )
+
+        if args.checkpoint:
+            narrow_to_trained_channels(args.model, model)
 
         # Early check: ensure model supports probabilistic forecasting if requested
         if args.probabilistic and not model.supports_probabilistic_forecast:

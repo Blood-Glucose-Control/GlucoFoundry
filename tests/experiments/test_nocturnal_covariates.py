@@ -20,6 +20,7 @@ from experiments.nocturnal.covariates import (
     covariate_config_overrides,
     input_set_from_covariates,
     model_supports_past_covariates,
+    narrow_to_trained_channels,
     run_model_label,
     trained_covariate_config,
 )
@@ -156,16 +157,32 @@ def test_check_covariate_inputs_flags_checkpoint_mismatch() -> None:
 
 
 def test_check_covariate_inputs_uses_ttm_input_features() -> None:
-    # TTM reads ``input_features`` and filters it against the data, so unused
-    # entries are not a problem, but a requested covariate it ignores is.
-    config = SimpleNamespace(input_features=["iob", "cob", "step_count"])
-    glucose = check_covariate_inputs("ttm", config, [], ["iob", "cob"])
-    assert glucose.effective == () and glucose.problems == ()
-
+    config = SimpleNamespace(input_features=["iob"])
+    matched = check_covariate_inputs("ttm", config, ["iob"], ["iob", "cob"])
+    assert matched.input_set == "iob" and matched.problems == ()
     ignored = check_covariate_inputs("ttm", config, ["iob", "ia"], ["iob", "ia"])
-    assert ignored.configured == ignored.effective == ("iob",)
-    assert ignored.input_set == "iob"
-    assert any("not consumed" in p for p in ignored.config_problems)
+    assert ignored.configured == ("iob",) and "ia" in ignored.config_problems[0]
+    # A TTM trained with IOB is not a glucose-only arm when IOB isn't requested.
+    glucose = check_covariate_inputs("ttm", config, [], ["iob"])
+    assert glucose.input_set == "mismatch"
+
+
+def test_ttm_checkpoints_count_only_the_channels_they_were_fitted_on() -> None:
+    menu = ["cob", "iob", "step_count"]
+    ttm = SimpleNamespace(
+        config=SimpleNamespace(input_features=list(menu)),
+        preprocessor=SimpleNamespace(observable_columns=["iob"]),
+    )
+    narrow_to_trained_channels("ttm", ttm)
+    assert ttm.config.input_features == ["iob"]
+    check = check_covariate_inputs("ttm", ttm.config, ["iob"], ["iob", "cob"])
+    assert check.input_set == "iob" and check.problems == ()
+
+    unfitted = SimpleNamespace(
+        config=SimpleNamespace(input_features=list(menu)), preprocessor=None
+    )
+    narrow_to_trained_channels("ttm", unfitted)
+    assert unfitted.config.input_features == menu
 
 
 def test_multi_target_chronos2_consumes_its_co_targets() -> None:
