@@ -34,7 +34,7 @@ Participant numbers run to 049 with gaps (024, 025, 037 and 040 are missing).
 |------|-------------|
 | CGMacros-XXX.csv | Per-minute CGM (both sensors), Fitbit and meal log, one per participant |
 | photos/ | Meal photos, referenced by the `Image path` column |
-| bio.csv | Demographics and lab values (not used by the loader) |
+| bio.csv | Demographics and lab values, one row per participant (see [Demographics](#demographics)) |
 
 ## Usage
 
@@ -70,6 +70,22 @@ loader = CGMacrosDataLoader(use_cached=False)
 | hr_bpm | Heart rate |
 | calories, step_count, mets, activity_intensity | Fitbit activity; which ones exist varies by participant |
 | cob, iob | Carbs/insulin on board; iob is always NaN (no insulin data) |
+| age_years, sex, bmi, hba1c_pct, ethnicity, diabetes_type | Demographics, constant per participant (see [Demographics](#demographics)) |
+
+## Demographics
+
+| `bio.csv` column | Output column | Notes |
+|------------------|---------------|-------|
+| `Age` | age_years | 18–69 |
+| `Gender` | sex | `M` / `F` |
+| `BMI` | bmi | kg/m² |
+| `A1c PDL (Lab)` | hba1c_pct | %. The data dictionary says mmol/mol, but the values (4.6–8.5) are percentages |
+| `Self-identify` | ethnicity | As reported. `African American` and `Black, African American` are separate labels in the source |
+| (derived) | diabetes_type | From HbA1c, see below |
+
+The source has no diabetes-status column. It defines its groups by HbA1c (Das et
+al. 2025), and the loader applies the same rule: below 5.7% is `normoglycemic`
+(15 participants), 5.7–6.4% is `prediabetes` (16) and above 6.4% is `t2d` (14).
 
 ## Notes
 
@@ -78,4 +94,6 @@ loader = CGMacrosDataLoader(use_cached=False)
 
 ## Citation
 
-CGMacros: a scientific dataset for personalized nutrition and diet monitoring (version 1.0.0). PhysioNet. doi:10.13026/3z8q-x658. See the PhysioNet page for the full citation.
+Das A, et al. *CGMacros: a pilot scientific dataset for personalized nutrition and diet monitoring.* Sci Data 12, 1557 (2025). doi:10.1038/s41597-025-05851-7
+
+Data: *CGMacros: a scientific dataset for personalized nutrition and diet monitoring* (version 1.0.0). PhysioNet. doi:10.13026/3z8q-x658. https://physionet.org/content/cgmacros/1.0.0/
