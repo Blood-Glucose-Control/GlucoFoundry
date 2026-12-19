@@ -169,7 +169,36 @@ if the raw files are missing, fetches them based on the dataset's `source`
 |---|---|
 | **HuggingFace** | Auto-downloaded via the `datasets` library using the config's `hf_dataset_id`. |
 | **Local** | Copied from the configured local `cache_path`. |
+| **URL** | Downloaded from the original host, using the files listed in the config's `downloads`. See [direct downloads](#direct-downloads). |
 | **Study datasets** (for example `aleppo_2017`, `lynch_2022`, `brown_2019`, `metabonet`, `cgmacros`) | Require a **manual download**: the manager raises a `RuntimeError` with instructions. See each dataset's `README.md` under `src/data/diabetes_datasets/<name>/`. |
+
+### Direct downloads
+
+An open-access dataset can use `source=DatasetSourceType.URL` and list its raw
+files:
+
+```python
+downloads=[
+    RemoteFile(url="https://.../Demographics.csv", sha256="...", path="Demographics.csv"),
+    # A zip: keep its S1 folder as raw/S1
+    RemoteFile(url="https://.../s001.zip", sha256="...", path="S1", archive=True),
+]
+```
+
+- The first load without a processed cache downloads the files. Later loads
+  don't use the network.
+- Each file is downloaded to a temporary directory, checked against its SHA-256
+  and then moved into `raw/`. An interrupted or corrupted download is never
+  taken for a complete one.
+- Re-running fetches only the files that are missing. Files already in `raw/`
+  are not checked again, so delete one to fetch it again.
+- Timeouts, server errors and cut-off downloads are retried. If a file can't be downloaded, the
+  error gives its URL and the path to place it at by hand.
+
+Use `URL` when the licence allows open access and the host serves stable files
+to scripts. Use `MANUAL` when users must register, accept terms or log in, when
+the host blocks scripted downloads, or when the download is too large to start
+without asking. Always link to the original host and never to a re-hosted copy.
 
 ## Usage
 
