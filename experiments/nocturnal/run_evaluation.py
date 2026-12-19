@@ -475,7 +475,7 @@ def main() -> int:
     written_results: Optional[Dict[str, Path]] = None
     resolved_config: Dict[str, Any] = {}
     timings: Dict[str, float] = {}
-    parameter_count: Optional[ParameterCount] = None
+    model: Any = None
     exit_code = 1
 
     # Set CUDA device to avoid DataParallel issues
@@ -674,13 +674,6 @@ def main() -> int:
         )
         # Episodes, prediction and metrics (plus DILATE unless disabled).
         timings["evaluate_seconds"] = time.perf_counter() - phase_start
-        # After prediction, so lazily loaded pipelines are counted.
-        parameter_count = count_parameters(model)
-        logger.info(
-            "Parameters: %s (%s)",
-            parameter_count.total,
-            parameter_count.reason or parameter_count.method,
-        )
 
         # Log overall results
         logger.info("\n")
@@ -766,6 +759,16 @@ def main() -> int:
         return exit_code
     finally:
         ended_at_utc = utc_now()
+        # Here, so failed runs record it too, and after any prediction, so
+        # lazily loaded pipelines are counted.
+        parameter_count: Optional[ParameterCount] = None
+        if model is not None:
+            parameter_count = count_parameters(model)
+            logger.info(
+                "Parameters: %s (%s)",
+                parameter_count.total,
+                parameter_count.reason or parameter_count.method,
+            )
         output_paths = _collect_eval_output_paths(
             output_path=output_path,
             checkpoint_path=args.checkpoint,

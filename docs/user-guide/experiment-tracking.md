@@ -55,7 +55,9 @@ Schema 2.1 adds `compute`, so results can be compared against what they cost:
   `load_seconds` (building or loading the model; zero-shot pipelines load
   lazily, so their loading lands in the next phase), `data_load_seconds` and
   `evaluate_seconds` (episodes, prediction and metrics). The forecasting
-  workflow records `fit_seconds`. HPO trial manifests carry the trial's
+  workflow records `fit_seconds` for the training step and `resumed_fit_seconds`
+  for the resumed training step, each including that step's evaluation; a model
+  from a run with both cost their sum. HPO trial manifests carry the trial's
   `fit_seconds` and `evaluate_seconds`.
 - `hardware`: GPU availability, count and names, and `CUDA_VISIBLE_DEVICES`.
   Wall-clock times on a shared machine are noisy; compare them on the same

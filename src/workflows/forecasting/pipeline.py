@@ -1194,7 +1194,7 @@ def run_with_args(args: argparse.Namespace) -> int:
                 model_config_overrides=model_config_overrides,
                 experiment=args.experiment,
             )
-            # Model creation, training and saving.
+            # Model creation, training, saving and the phase's evaluation.
             timings["fit_seconds"] = time.perf_counter() - fit_start
         else:
             logger.info("Skipping step 5 (training)")
@@ -1246,6 +1246,7 @@ def run_with_args(args: argparse.Namespace) -> int:
                     "(step 3), skipping"
                 )
             else:
+                resume_start = time.perf_counter()
                 model, resumed_results, _ = step7_resume_training(
                     model=model,
                     combined_data=combined_train_data,
@@ -1257,6 +1258,8 @@ def run_with_args(args: argparse.Namespace) -> int:
                     model_config_overrides=model_config_overrides,
                     experiment=args.experiment,
                 )
+                # Separate from fit_seconds: the final model cost both.
+                timings["resumed_fit_seconds"] = time.perf_counter() - resume_start
         else:
             logger.info("Skipping step 7 (resume training)")
 

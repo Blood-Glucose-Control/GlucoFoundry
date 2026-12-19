@@ -8,6 +8,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pandas as pd
+
 from src.models.parameters import ParameterCount
 from src.workflows.forecasting import pipeline
 
@@ -54,3 +56,19 @@ def test_a_run_without_a_model_records_no_count(tmp_path, monkeypatch):
     compute = _manifest_compute(tmp_path, monkeypatch, "1 2 3 4 5 6 7")
     assert compute["n_parameters"] is None
     assert compute["parameter_count_reason"] == "not recorded"
+
+
+def test_resumed_training_is_timed(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        pipeline,
+        "step3_load_training_data",
+        lambda *_a, **_k: pd.DataFrame({"bg_mM": [5.0]}),
+    )
+    monkeypatch.setattr(
+        pipeline,
+        "step7_resume_training",
+        lambda **kwargs: (kwargs["model"], {}, Path("model.pt")),
+    )
+    compute = _manifest_compute(tmp_path, monkeypatch, "1 2 4 5")
+    assert compute["timings"]["resumed_fit_seconds"] >= 0
+    assert "fit_seconds" not in compute["timings"]
