@@ -36,7 +36,9 @@ the model YAML's covariate list applies (`covariate_cols`, or `input_features`
 for TTM). If neither sets them, zero-shot runs
 use glucose only (model defaults such as Chronos-2's `["iob"]` or TTM's
 IOB/COB `input_features` don't apply), and checkpoints use the covariates they
-were trained with. A zero-shot run's request is written into the model's own
+were trained with, read from the config saved in the checkpoint. A checkpoint
+always keeps those covariates: requesting others, by flag or YAML, is reported
+as a mismatch and does not change the model. A zero-shot run's request is written into the model's own
 field, and Moirai's `past_covariate_dim` is set to match it. Covariates are
 always past-only: future IOB/COB would leak information.
 

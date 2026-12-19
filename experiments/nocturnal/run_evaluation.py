@@ -48,6 +48,7 @@ from experiments.nocturnal.covariates import (
     covariate_config_field,
     covariate_config_overrides,
     model_supports_past_covariates,
+    trained_covariate_config,
 )
 from experiments.nocturnal.episodes import (
     SleepEvidenceConfig,
@@ -325,6 +326,8 @@ def resolve_requested_covariates(
 ) -> Optional[list[str]]:
     """Covariates requested for a run: the CLI, else the model YAML.
 
+    *config_dict* holds only what the YAML sets (no schema defaults), so a YAML
+    that omits its covariates counts as not specifying them.
     The YAML field is the one *model_name* reads its covariates from
     (``input_features`` for TTM, ``covariate_cols`` otherwise).
     ``--covariate-cols`` with no names requests a glucose-only run. When
@@ -341,6 +344,33 @@ def resolve_requested_covariates(
     if configured is not None:
         return [str(c) for c in configured]
     return None if has_checkpoint else []
+
+
+def covariate_model_overrides(
+    model_name: str,
+    requested: Optional[list[str]],
+    checkpoint: Optional[str],
+) -> Dict[str, Any]:
+    """Model config values that fix which covariates the model consumes.
+
+    Zero-shot models are configured for exactly the requested covariates, so
+    class defaults (Chronos-2 and TimesFM3 default to ``["iob"]``, TTM to an
+    IOB/COB menu) never add covariates the run did not ask for, and Moirai's
+    channel count follows the list. A checkpoint keeps the covariates it was
+    trained with, whatever the run requests, so that a request for others is
+    reported as a mismatch instead of rewriting the trained config.
+    """
+    if not checkpoint:
+        return covariate_config_overrides(model_name, requested or [])
+    trained = trained_covariate_config(model_name, checkpoint)
+    if trained is None:
+        logger.warning(
+            "%s does not record the covariates it was trained with; "
+            "using the run's model config",
+            checkpoint,
+        )
+        return {}
+    return trained
 
 
 def _safe_int_from_env(name: str) -> Optional[int]:
@@ -435,11 +465,19 @@ def main() -> int:
     log_file = setup_file_logging(output_path, "nocturnal_evaluation.log")
 
     # Load config from file if provided
-    config_dict = (
-        load_model_config_from_yaml(args.model_config, model_type=args.model)
-        if args.model_config
-        else {}
-    )
+    config_dict: Dict[str, Any] = {}
+    explicit_config: Dict[str, Any] = {}
+    if args.model_config:
+        explicit_config = load_model_config_from_yaml(
+            args.model_config, model_type=args.model, explicit_only=True
+        )
+        # A checkpoint already has a config: only settings the YAML makes may
+        # override it, never the schema's defaults.
+        config_dict = (
+            explicit_config
+            if args.checkpoint
+            else load_model_config_from_yaml(args.model_config, model_type=args.model)
+        )
 
     try:
         # Prepare model kwargs — pop model_type to avoid collision with the
@@ -453,18 +491,13 @@ def main() -> int:
 
         requested_covariates = resolve_requested_covariates(
             args.covariate_cols,
-            config_dict,
+            explicit_config,
             has_checkpoint=bool(args.checkpoint),
             model_name=args.model,
         )
-        if not args.checkpoint and requested_covariates is not None:
-            # Zero-shot configs get exactly the requested list in the model's
-            # own field, so class defaults (Chronos-2 and TimesFM3 default to
-            # ["iob"], TTM to an IOB/COB menu) never add covariates the run did
-            # not ask for, and Moirai's channel count follows the list.
-            model_kwargs.update(
-                covariate_config_overrides(args.model, requested_covariates)
-            )
+        model_kwargs.update(
+            covariate_model_overrides(args.model, requested_covariates, args.checkpoint)
+        )
 
         # Early check: covariate columns were passed for a model that cannot use them.
         # Fail immediately before loading weights to prevent silent data leakage bugs.

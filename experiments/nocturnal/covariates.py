@@ -496,6 +496,46 @@ def covariate_config_overrides(
     return overrides
 
 
+def trained_covariate_config(
+    model_name: str, checkpoint: str | Path
+) -> dict[str, Any] | None:
+    """Covariate fields of the config *checkpoint* was trained with.
+
+    Read from the checkpoint's own files, because some families load weights
+    into a config built from the run's settings and schema defaults, which says
+    nothing about training. Looks at ``config.json``, then the config inside
+    ``metadata.json`` and ``training_metadata.json``: a TTM checkpoint's
+    ``config.json`` is Hugging Face's and has no covariate field.
+
+    Returns ``{}`` for models without past covariates and ``None`` when the
+    checkpoint does not record its covariates.
+    """
+    # Imported here: the model package loads torch, which reports don't need.
+    from src.models.base.checkpoint_helpers import (
+        checkpoint_bundle_paths,
+        read_checkpoint_json,
+    )
+
+    field = covariate_config_field(model_name)
+    if field is None:
+        return {}
+    dim_field = (_model_properties(model_name) or {}).get("covariate_dim_field")
+    names = [field, "joint_target_cols", *([str(dim_field)] if dim_field else [])]
+    paths = checkpoint_bundle_paths(str(checkpoint))
+    for path, key in (
+        (paths.config_json, None),
+        (paths.metadata_json, "config"),
+        (paths.training_metadata_json, "config"),
+    ):
+        if not Path(path).is_file():
+            continue
+        payload = read_checkpoint_json(path)
+        saved: dict[str, Any] = (payload.get(key) or {}) if key else payload
+        if field in saved:
+            return {name: saved[name] for name in names if name in saved}
+    return None
+
+
 #: ``input_set`` of a run whose model expects covariates the run does not give
 #: it (e.g. a checkpoint trained with IOB evaluated glucose-only). Such a run
 #: belongs to no arm, so it is never pooled or paired with one.

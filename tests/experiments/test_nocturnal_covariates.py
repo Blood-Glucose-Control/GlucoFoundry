@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -19,6 +21,7 @@ from experiments.nocturnal.covariates import (
     input_set_from_covariates,
     model_supports_past_covariates,
     run_model_label,
+    trained_covariate_config,
 )
 
 
@@ -274,3 +277,62 @@ def test_resolve_requested_covariates_reads_the_models_own_field() -> None:
     assert resolve_requested_covariates(
         None, {"covariate_cols": ["iob"]}, has_checkpoint=False, model_name="patchtst"
     ) == ["iob"]
+
+
+@pytest.mark.parametrize("model", ["chronos2", "timesfm3", "ttm"])
+def test_yaml_without_covariates_is_not_a_covariate_request(
+    tmp_path: Path, model: str
+) -> None:
+    from experiments.nocturnal.run_evaluation import resolve_requested_covariates
+    from src.workflows.forecasting.modeling import load_model_config_from_yaml
+
+    path = tmp_path / "model.yaml"
+    path.write_text(f"model_type: {model}\nbatch_size: 8\n")
+    explicit = load_model_config_from_yaml(str(path), model, explicit_only=True)
+    assert explicit == {"model_type": model, "batch_size": 8}
+    for has_checkpoint, expected in ((False, []), (True, None)):
+        assert (
+            resolve_requested_covariates(
+                None, explicit, has_checkpoint=has_checkpoint, model_name=model
+            )
+            == expected
+        )
+
+
+def _write_json(path: Path, payload: dict) -> None:
+    path.write_text(json.dumps(payload))
+
+
+def test_trained_covariates_come_from_the_checkpoint(tmp_path: Path) -> None:
+    _write_json(
+        tmp_path / "config.json",
+        {"covariate_cols": ["iob"], "past_covariate_dim": 1, "batch_size": 4},
+    )
+    assert trained_covariate_config("timesfm3", tmp_path) == {"covariate_cols": ["iob"]}
+    assert trained_covariate_config("moirai", tmp_path) == {
+        "covariate_cols": ["iob"],
+        "past_covariate_dim": 1,
+    }
+    assert trained_covariate_config("patchtst", tmp_path) == {}
+
+
+def test_trained_covariates_skip_a_hugging_face_config(tmp_path: Path) -> None:
+    # TTM's save_pretrained replaces config.json with the Hugging Face config.
+    _write_json(tmp_path / "config.json", {"architectures": ["TinyTimeMixer"]})
+    assert trained_covariate_config("ttm", tmp_path) is None
+    _write_json(tmp_path / "metadata.json", {"config": {"input_features": ["iob"]}})
+    assert trained_covariate_config("ttm", tmp_path) == {"input_features": ["iob"]}
+
+
+def test_a_request_never_rewrites_a_checkpoints_covariates(tmp_path: Path) -> None:
+    from experiments.nocturnal.run_evaluation import covariate_model_overrides
+
+    _write_json(tmp_path / "config.json", {"covariate_cols": ["iob"]})
+    trained = covariate_model_overrides("timesfm3", [], str(tmp_path))
+    assert trained == {"covariate_cols": ["iob"]}
+    check = check_covariate_inputs(
+        "timesfm3", SimpleNamespace(**trained), [], ["iob", "cob"]
+    )
+    assert check.input_set == "mismatch"
+    # Zero-shot runs are configured for the request instead.
+    assert covariate_model_overrides("timesfm3", [], None) == {"covariate_cols": []}

@@ -46,8 +46,16 @@ class GenericModelConfig:
     extra_config: Dict[str, Any] = field(default_factory=dict)
 
 
-def load_model_config_from_yaml(config_path: str, model_type: str) -> Dict[str, Any]:
-    """Load a model config override dictionary from YAML."""
+def load_model_config_from_yaml(
+    config_path: str, model_type: str, *, explicit_only: bool = False
+) -> Dict[str, Any]:
+    """Load a model config override dictionary from YAML.
+
+    The result includes the schema's defaults for settings the YAML omits.
+    ``explicit_only=True`` leaves those out, for callers that must tell a
+    setting the YAML makes from one it doesn't (e.g. overrides of a checkpoint's
+    trained config).
+    """
     config_file = Path(config_path)
     if not config_file.exists():
         raise FileNotFoundError(f"Model config file not found: {config_path}")
@@ -67,14 +75,14 @@ def load_model_config_from_yaml(config_path: str, model_type: str) -> Dict[str, 
     validated = load_yaml_as_schema(config_file, schema_type)
     model_dump = getattr(validated, "model_dump", None)
     if callable(model_dump):
-        raw_config = model_dump(exclude_none=True)
+        raw_config = model_dump(exclude_none=True, exclude_unset=explicit_only)
     else:
         legacy_dump = getattr(validated, "dict", None)
         if not callable(legacy_dump):
             raise ValueError(
                 f"Validated model config does not support dump API: {config_path}"
             )
-        raw_config = legacy_dump(exclude_none=True)
+        raw_config = legacy_dump(exclude_none=True, exclude_unset=explicit_only)
     if not isinstance(raw_config, dict):
         raise ValueError(f"Model config must be a YAML mapping/object: {config_path}")
     config = dict(raw_config)
