@@ -13,6 +13,7 @@ from .lynch_2022.lynch_2022 import (
     Lynch2022DataLoader,
 )
 from .metabonet.metabonet import MetabonetDataLoader
+from .sugimoto_2025.sugimoto_2025 import Sugimoto2025DataLoader
 from .tamborlane_2008.tamborlane_2008 import (
     Tamborlane2008DataLoader,
 )
@@ -28,4 +29,5 @@ __all__ = [
     "Hall2018DataLoader",
     "ButCgmDataLoader",
     "Colas2019DataLoader",
+    "Sugimoto2025DataLoader",
 ]
