@@ -449,6 +449,31 @@ def test_parquet_round_trip_is_exact(manager: CacheManager, batch_rows: int) -> 
         pd.testing.assert_frame_equal(loaded[patient_id], expected, check_freq=False)
 
 
+def test_parquet_keeps_integers_float64_cannot_represent(
+    manager: CacheManager,
+) -> None:
+    """Gaps must not route large integers (e.g. nanosecond times) through float64."""
+    index = pd.date_range("2024-01-01", periods=2, freq="5min", name="datetime")
+    big = 2**53 + 1
+    data = {
+        "p1": pd.DataFrame(
+            {"bg_mM": [5.0, 6.0], "t": np.array([big, -big], dtype="int64")},
+            index=index,
+        ),
+        "p2": pd.DataFrame({"bg_mM": [5.0, 6.0]}, index=index),
+        "p3": pd.DataFrame({"bg_mM": [5.0, 6.0], "t": [np.nan, np.nan]}, index=index),
+        "p4": pd.DataFrame(
+            {"bg_mM": [5.0, 6.0], "t": pd.array([big, None], dtype="Int64")},
+            index=index,
+        ),
+    }
+    manager.save_full_processed_data(DATASET, data)
+    loaded = manager.load_processed_data(DATASET)
+    assert loaded is not None
+    for patient_id, frame in data.items():
+        pd.testing.assert_frame_equal(loaded[patient_id], frame, check_freq=False)
+
+
 @pytest.mark.parametrize(
     "batch_rows", [1, 1_000_000], ids=["file-per-patient", "one-file"]
 )

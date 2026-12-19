@@ -51,6 +51,7 @@ from typing import Any, Callable, Dict, Iterator, List, Literal, Optional
 import numpy as np
 import pandas as pd
 import pyarrow as pa
+import pyarrow.compute as pc
 import pyarrow.parquet as pq
 from pandas.api.types import pandas_dtype
 
@@ -430,6 +431,30 @@ def _batch_metadata(path: Path, schema: pa.Schema, num_rows: int) -> dict[str, A
     return metadata
 
 
+#: Integers above this magnitude are not all representable as float64.
+_FLOAT64_EXACT_INT = 2**53
+
+
+def _batch_frame(table: pa.Table) -> pd.DataFrame:
+    """*table* as a frame, without rounding large integers.
+
+    Arrow reads an integer column with gaps (a missing value, or a patient
+    without the column) as float64. Columns holding integers float64 cannot
+    represent are read as nullable integers instead, and cast back per patient.
+    """
+    frame = table.to_pandas()
+    nullable = {pa.int64(): pd.Int64Dtype(), pa.uint64(): pd.UInt64Dtype()}
+    for name, column in zip(table.column_names, table.columns):
+        if column.type not in nullable or not column.null_count:
+            continue
+        bounds = pc.min_max(column).as_py()  # pyright: ignore[reportAttributeAccessIssue]
+        if bounds["min"] is None:
+            continue
+        if max(-bounds["min"], bounds["max"]) > _FLOAT64_EXACT_INT:
+            frame[name] = column.to_pandas(types_mapper=nullable.get)
+    return frame
+
+
 def _read_patient_batch(
     path: Path, keep_columns: List[str] | None
 ) -> dict[str, pd.DataFrame]:
@@ -445,7 +470,7 @@ def _read_patient_batch(
         or (name != _BATCH_PATIENT_COLUMN and (wanted is None or name in wanted))
     ]
     table = parquet_file.read(columns=read)
-    combined = table.to_pandas()
+    combined = _batch_frame(table)
     del table
     all_index = pd.Index(combined.pop(_BATCH_INDEX_COLUMN))
     plans = []
