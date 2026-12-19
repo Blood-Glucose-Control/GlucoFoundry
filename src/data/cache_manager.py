@@ -14,6 +14,21 @@ It handles:
 The cache structure follows:
 Root_dir/cache/data/{DatasetName}/raw
 Root_dir/cache/data/{DatasetName}/processed/{glucose_policy}
+
+Processed data is published as immutable snapshots:
+
+    processed/{glucose_policy}/
+        CURRENT                 # id of the snapshot readers use
+        snapshots/{id}/         # one complete processed dataset
+            manifest.json
+            ...                 # patient files, in the layout the manifest names
+
+Writers build a snapshot in ``snapshots/{id}.tmp/`` (see
+:meth:`CacheManager.write_snapshot`), rename it into place and then replace
+``CURRENT``; readers resolve ``CURRENT`` once and read only that snapshot. A
+reader therefore never sees a part-written dataset, and a processed cache
+without ``CURRENT`` (including one written before snapshots existed) counts as
+missing.
 """
 
 import json
@@ -21,13 +36,17 @@ import logging
 import os
 import shutil
 import uuid
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Literal, Optional
+from typing import Any, Callable, Dict, Iterator, List, Literal, Optional
 
 import numpy as np
 import pandas as pd
 import pyarrow as pa
 
+from ..utils.git_info import get_git_commit_hash
 from ..utils.os_helper import get_project_root
 from ..utils.unit import GLUCOSE_CONVERSION_POLICY
 from .dataset_configs import (
@@ -48,10 +67,174 @@ INITIAL_PATIENT_TABLES_GENERATION = "initial"
 _PATIENT_TABLE_IO_ERRORS = (OSError, ValueError, TypeError, pa.ArrowException)
 
 
+#: Subdirectory of a processed cache holding published snapshots.
+SNAPSHOTS_DIRNAME = "snapshots"
+#: File in a processed cache naming the snapshot readers use.
+CURRENT_SNAPSHOT_FILE = "CURRENT"
+#: Metadata file inside each snapshot.
+SNAPSHOT_MANIFEST_FILE = "manifest.json"
+#: Bumped whenever snapshots written by older code must no longer be read.
+SNAPSHOT_FORMAT_VERSION = 1
+#: Layout written by :meth:`SnapshotWriter.write_patient`: one CSV per patient.
+PATIENT_CSV_LAYOUT = "patient_csv"
+#: File-name suffix of a patient's CSV in the :data:`PATIENT_CSV_LAYOUT` layout.
+PATIENT_CSV_SUFFIX = "_full.csv"
+_SNAPSHOT_TMP_SUFFIX = ".tmp"
+#: Files a pre-snapshot processed cache kept directly in the policy directory.
+_LEGACY_PROCESSED_PATTERNS = (
+    "*_full.csv",
+    "*_full.parquet",
+    "patient_timeseries_parquet",
+    ".metabonet_train_cache_complete",
+)
+_warned_legacy_roots: set[Path] = set()
+
+
 def _encode_attribute_value(value: Any) -> str:
     if isinstance(value, np.generic):
         value = value.item()
     return json.dumps(value)
+
+
+def _check_path_component(value: str, what: str) -> str:
+    """Reject values that cannot be used as a single file-name component."""
+    if (
+        not isinstance(value, str)
+        or value in ("", ".", "..")
+        or "/" in value
+        or "\\" in value
+        or "\x00" in value
+    ):
+        raise ValueError(f"{what} {value!r} cannot be used as a file name")
+    return value
+
+
+def _new_snapshot_id() -> str:
+    """Sortable, collision-free snapshot id: UTC timestamp plus a random suffix."""
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    return f"{stamp}-{uuid.uuid4().hex[:8]}"
+
+
+@dataclass(frozen=True)
+class ProcessedSnapshot:
+    """A published, complete processed dataset."""
+
+    snapshot_id: str
+    path: Path
+    manifest: dict[str, Any]
+
+    @property
+    def layout(self) -> str:
+        return str(self.manifest.get("layout"))
+
+    @property
+    def patient_count(self) -> int:
+        return int(self.manifest.get("patient_count", 0))
+
+    @property
+    def extra(self) -> dict[str, Any]:
+        """Writer-specific metadata recorded in the manifest."""
+        return dict(self.manifest.get("extra") or {})
+
+
+@dataclass
+class SnapshotWriter:
+    """Builds one snapshot in a private directory; see :meth:`CacheManager.write_snapshot`.
+
+    Writers using the :data:`PATIENT_CSV_LAYOUT` call :meth:`write_patient`. Writers
+    with their own layout write files under :attr:`path`, call
+    :meth:`record_columns` for the frames they write and set :attr:`patient_count`.
+    Nothing is visible to readers until the ``with`` block exits without error.
+    """
+
+    path: Path
+    layout: str
+    patient_count: int | None = None
+    #: Writer-specific metadata stored in the manifest (e.g. options the files depend on).
+    extra: dict[str, Any] = field(default_factory=dict)
+    #: Column name -> dtype across every frame written (``"mixed"`` on disagreement).
+    columns: dict[str, str] = field(default_factory=dict)
+    #: The published snapshot, set once the ``with`` block has exited successfully.
+    snapshot: ProcessedSnapshot | None = field(default=None, init=False)
+    _patients: set[str] = field(default_factory=set, init=False, repr=False)
+
+    def record_columns(self, frame: pd.DataFrame) -> None:
+        """Add ``frame``'s columns and dtypes to the manifest's column schema."""
+        for name, dtype in frame.dtypes.items():
+            key, value = str(name), str(dtype)
+            if self.columns.setdefault(key, value) != value:
+                self.columns[key] = "mixed"
+
+    def write_patient(self, patient_id: str, frame: pd.DataFrame) -> None:
+        """Write one patient's processed frame (index included) as CSV."""
+        if self.layout != PATIENT_CSV_LAYOUT:
+            raise ValueError(
+                f"write_patient writes the {PATIENT_CSV_LAYOUT!r} layout, "
+                f"not {self.layout!r}"
+            )
+        _check_path_component(patient_id, "Patient id")
+        if patient_id in self._patients:
+            raise ValueError(f"Patient {patient_id!r} written twice to one snapshot")
+        frame.to_csv(self.path / f"{patient_id}{PATIENT_CSV_SUFFIX}", index=True)
+        self._patients.add(patient_id)
+        self.patient_count = len(self._patients)
+        self.record_columns(frame)
+
+    def write_patients(self, data: dict[str, pd.DataFrame]) -> None:
+        for patient_id, frame in data.items():
+            self.write_patient(patient_id, frame)
+
+
+def read_current_snapshot(processed_root: Path) -> ProcessedSnapshot | None:
+    """Snapshot named by ``processed_root/CURRENT``, or None if there is no usable one.
+
+    ``processed_root`` is a dataset's processed directory for one glucose policy.
+    A missing ``CURRENT``, a missing snapshot directory or manifest, and a snapshot
+    written in another format version all read as "no snapshot", so callers
+    reprocess rather than read an incomplete or incompatible cache.
+    """
+    try:
+        snapshot_id = (
+            (processed_root / CURRENT_SNAPSHOT_FILE).read_text(encoding="utf-8").strip()
+        )
+    except FileNotFoundError:
+        _warn_legacy_files(processed_root)
+        return None
+    try:
+        _check_path_component(snapshot_id, "Snapshot id")
+    except ValueError:
+        logger.warning(
+            f"Ignoring malformed {CURRENT_SNAPSHOT_FILE} in {processed_root}"
+        )
+        return None
+    path = processed_root / SNAPSHOTS_DIRNAME / snapshot_id
+    try:
+        manifest = json.loads(
+            (path / SNAPSHOT_MANIFEST_FILE).read_text(encoding="utf-8")
+        )
+    except (FileNotFoundError, json.JSONDecodeError) as exc:
+        logger.warning(f"Ignoring unreadable processed snapshot {path}: {exc}")
+        return None
+    if manifest.get("format_version") != SNAPSHOT_FORMAT_VERSION:
+        logger.warning(
+            f"Ignoring processed snapshot {path} written in format version "
+            f"{manifest.get('format_version')!r} (expected {SNAPSHOT_FORMAT_VERSION})"
+        )
+        return None
+    return ProcessedSnapshot(snapshot_id=snapshot_id, path=path, manifest=manifest)
+
+
+def _warn_legacy_files(processed_root: Path) -> None:
+    """Point out (once) a pre-snapshot cache that is being ignored."""
+    if processed_root in _warned_legacy_roots or not processed_root.is_dir():
+        return
+    if any(any(processed_root.glob(p)) for p in _LEGACY_PROCESSED_PATTERNS):
+        _warned_legacy_roots.add(processed_root)
+        logger.warning(
+            f"Ignoring processed files in {processed_root} written before processed "
+            "snapshots; the dataset will be reprocessed. Delete those files once a "
+            f"snapshot exists under {processed_root / SNAPSHOTS_DIRNAME}."
+        )
 
 
 class CacheManager:
@@ -324,33 +507,100 @@ class CacheManager:
                 f"Failed to copy local data for {dataset_name}: {str(e)}"
             )
 
+    def current_snapshot(self, dataset_name: str) -> ProcessedSnapshot | None:
+        """The processed snapshot readers should use, or None if there is none.
+
+        Resolve it once per load and read only from its ``path``, so a concurrent
+        rewrite cannot mix files from two versions of the dataset.
+        """
+        return read_current_snapshot(
+            self.get_absolute_path_by_type(dataset_name, "processed")
+        )
+
+    @contextmanager
+    def write_snapshot(
+        self, dataset_name: str, *, layout: str = PATIENT_CSV_LAYOUT
+    ) -> Iterator[SnapshotWriter]:
+        """Build a processed snapshot and publish it when the block exits cleanly.
+
+        Files go to a private ``snapshots/<id>.tmp/`` directory. On success the
+        manifest is written, the directory is renamed to ``snapshots/<id>/`` and
+        ``CURRENT`` is replaced atomically to name it. On any exception the
+        temporary directory is removed and ``CURRENT`` is left unchanged, so
+        readers keep the previous snapshot (or none).
+
+        A snapshot must contain at least one patient; an empty one raises
+        ``ValueError`` and is not published.
+        """
+        processed_root = self.get_absolute_path_by_type(dataset_name, "processed")
+        # Persisted patient tables are derived from the processed data, so they go stale
+        # with it. Done before anything is created, so a failure leaves nothing behind.
+        self.invalidate_patient_tables(dataset_name)
+        snapshots_dir = processed_root / SNAPSHOTS_DIRNAME
+        snapshots_dir.mkdir(parents=True, exist_ok=True)
+        snapshot_id = _new_snapshot_id()
+        # Inside snapshots/ so the final rename stays on one filesystem.
+        tmp_dir = snapshots_dir / f"{snapshot_id}{_SNAPSHOT_TMP_SUFFIX}"
+        tmp_dir.mkdir()
+        writer = SnapshotWriter(path=tmp_dir, layout=layout)
+        try:
+            yield writer
+            if not writer.patient_count:
+                raise ValueError(
+                    f"Refusing to publish an empty processed snapshot for {dataset_name}"
+                )
+            manifest = {
+                "format_version": SNAPSHOT_FORMAT_VERSION,
+                "snapshot_id": snapshot_id,
+                "dataset": dataset_name,
+                "glucose_policy": GLUCOSE_CONVERSION_POLICY,
+                "layout": layout,
+                "patient_count": int(writer.patient_count),
+                "columns": writer.columns,
+                "created_at": datetime.now(timezone.utc).isoformat(),
+                "git_commit": get_git_commit_hash(),
+                "extra": writer.extra,
+            }
+            (tmp_dir / SNAPSHOT_MANIFEST_FILE).write_text(
+                json.dumps(manifest, indent=2, sort_keys=True, default=str),
+                encoding="utf-8",
+            )
+            final_dir = snapshots_dir / snapshot_id
+            os.rename(tmp_dir, final_dir)
+            self._replace_atomically(
+                processed_root / CURRENT_SNAPSHOT_FILE,
+                lambda path: path.write_text(snapshot_id, encoding="utf-8"),
+            )
+            writer.snapshot = ProcessedSnapshot(snapshot_id, final_dir, manifest)
+        except BaseException:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+            raise
+        finally:
+            # Again once published (or abandoned), so tables built from data read
+            # while this snapshot was being written are never current.
+            self.invalidate_patient_tables(dataset_name)
+        logger.info(
+            f"Published processed snapshot {snapshot_id} for {dataset_name} "
+            f"({writer.patient_count} patients)"
+        )
+
     def save_full_processed_data(
         self, dataset_name: str, data: dict[str, pd.DataFrame]
     ):
         """
-        Save full processed data (before train/validation split) as CSV files.
+        Save full processed data (before train/validation split) as a new snapshot.
         We split the data at the code level not the cache level because that gives us more flexibility and control.
+
+        Empty ``data`` raises ``ValueError``: processing that yields no patients has
+        failed, and returning quietly would leave an older snapshot current for
+        the next cached load to serve.
 
         Args:
             dataset_name (str): Name of the dataset
             data (dict[str, pd.DataFrame]): Dictionary mapping patient_id -> DataFrame
         """
-        processed_path = self.get_absolute_path_by_type(dataset_name, "processed")
-        processed_path.mkdir(parents=True, exist_ok=True)
-        # Persisted patient tables are derived from the processed data, so they go stale with it.
-        self.invalidate_patient_tables(dataset_name)
-        try:
-            for patient_id, patient_df in data.items():
-                csv_path = processed_path / f"{patient_id}_full.csv"
-                patient_df.to_csv(csv_path, index=True)
-        finally:
-            # Again once written (or interrupted), so tables built from a part-written
-            # cache are never current.
-            self.invalidate_patient_tables(dataset_name)
-
-        logger.info(
-            f"Saved full processed data for {dataset_name} - {len(data)} patients"
-        )
+        with self.write_snapshot(dataset_name) as writer:
+            writer.write_patients(data)
 
     def _load_cached_patient_csv(
         self, csv_file: Path, keep_columns: List[str] | None = None
@@ -411,7 +661,7 @@ class CacheManager:
         self, dataset_name: str
     ) -> Optional[Dict[str, pd.DataFrame]]:
         """
-        Load full processed data (before train/validation split) from CSV files.
+        Load full processed data (before train/validation split) from the current snapshot.
 
         Args:
             dataset_name (str): Name of the dataset
@@ -419,25 +669,7 @@ class CacheManager:
         Returns:
             Dictionary with patient IDs as keys and DataFrames as values, or None if not found
         """
-        processed_path = self.get_absolute_path_by_type(dataset_name, "processed")
-
-        if processed_path.exists():
-            result = {}
-            # Get all CSV files with _full.csv suffix
-            csv_files = [
-                f for f in processed_path.iterdir() if f.name.endswith("_full.csv")
-            ]
-
-            for csv_file in csv_files:
-                # Extract patient ID from filename: remove _full.csv suffix
-                FULL_SUFFIX = "_full"
-                patient_id = csv_file.stem[: -len(FULL_SUFFIX)]  # Remove "_full" suffix
-                df = self._load_cached_patient_csv(csv_file)
-                result[patient_id] = df
-
-            return result if result else None
-
-        return None
+        return self.load_processed_data(dataset_name)
 
     def save_split_data(
         self,
@@ -536,7 +768,6 @@ class CacheManager:
         sorted_params = json.dumps(split_params, sort_keys=True)
         return hashlib.md5(sorted_params.encode()).hexdigest()[:8]
 
-    # TODO: Consolidate this with load_full_processed_data
     def load_processed_data(
         self,
         dataset_name: str,
@@ -544,40 +775,44 @@ class CacheManager:
         keep_columns: List[str] | None = None,
     ) -> dict[str, pd.DataFrame] | None:
         """
-        Load processed data with datetime index from cache. processed data has a naming convention of {patient_id}_full.csv
+        Load per-patient processed data, with a datetime index, from the current snapshot.
 
         Args:
             dataset_name (str): Name of the dataset
-            file_format (str): Format of the saved data
+            file_format (str): Kept for compatibility; only ``"csv"`` is supported.
+            keep_columns: Columns to read (the datetime column is always read).
 
         Returns:
-            Dictionary with patient IDs as keys and DataFrames as values, or None if not found
-            Note: For test data with nested structure, returns None to trigger custom loading
+            Dictionary with patient IDs as keys and DataFrames as values, or None when
+            there is no usable snapshot (the caller should reprocess).
+
+        Raises:
+            ValueError: If the current snapshot uses a layout other than
+                :data:`PATIENT_CSV_LAYOUT` (such datasets read their own layout).
         """
-        processed_path = self.get_absolute_path_by_type(dataset_name, "processed")
-
-        if file_format == "csv":
-            if processed_path.exists():
-                result = {}
-                # Get all CSV files in the directory
-                csv_files = [f for f in processed_path.iterdir() if f.suffix == ".csv"]
-
-                for csv_file in csv_files:
-                    # Extract patient ID from filename: remove _{dataset_type}.csv suffix
-                    filename = csv_file.stem  # filename without extension
-                    suffix_to_remove = "_full"
-
-                    if filename.endswith(suffix_to_remove):
-                        patient_id = filename[: -len(suffix_to_remove)]
-                        df = self._load_cached_patient_csv(
-                            csv_file,
-                            keep_columns=keep_columns,
-                        )
-                        result[patient_id] = df
-
-                return result if result else None
-
-        return None
+        if file_format != "csv":
+            return None
+        snapshot = self.current_snapshot(dataset_name)
+        if snapshot is None:
+            return None
+        if snapshot.layout != PATIENT_CSV_LAYOUT:
+            raise ValueError(
+                f"Processed snapshot {snapshot.path} uses the {snapshot.layout!r} "
+                f"layout, not {PATIENT_CSV_LAYOUT!r}"
+            )
+        csv_files = sorted(snapshot.path.glob(f"*{PATIENT_CSV_SUFFIX}"))
+        if len(csv_files) != snapshot.patient_count:
+            logger.warning(
+                f"Processed snapshot {snapshot.path} lists {snapshot.patient_count} "
+                f"patients but holds {len(csv_files)} files; reprocessing"
+            )
+            return None
+        return {
+            csv_file.name[: -len(PATIENT_CSV_SUFFIX)]: self._load_cached_patient_csv(
+                csv_file, keep_columns=keep_columns
+            )
+            for csv_file in csv_files
+        }
 
     def load_nested_test_data(
         self, dataset_name: str, dataset_type: str
@@ -620,8 +855,11 @@ class CacheManager:
         processed_path.mkdir(parents=True, exist_ok=True)
         nested_data_file = processed_path / "nested_test_data.pkl.gz"
 
-        with gzip.open(nested_data_file, "wb") as f:
-            pickle.dump(nested_data, f, protocol=pickle.HIGHEST_PROTOCOL)
+        def write(path: Path) -> None:
+            with gzip.open(path, "wb") as f:
+                pickle.dump(nested_data, f, protocol=pickle.HIGHEST_PROTOCOL)
+
+        self._replace_atomically(nested_data_file, write)
 
     def nested_test_data_exists(self, dataset_name: str, dataset_type: str) -> bool:
         """

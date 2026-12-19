@@ -117,3 +117,53 @@ def test_loader_processes_and_reloads_cache(
     cached = Aleppo2017DataLoader(use_cached=True, parallel=False)
     assert cached.processed_data is not None
     assert sorted(cached.processed_data) == ["ale_140", "ale_141"]
+
+
+def _aleppo_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple:
+    cm = CacheManager(cache_root=str(tmp_path))
+    (cm.get_absolute_path_by_type("aleppo_2017", "raw") / "Data Tables").mkdir(
+        parents=True
+    )
+    interim = cm.get_absolute_path_by_type("aleppo_2017", "interim")
+    interim.mkdir(parents=True)
+    for pid, offset in ((140, 0.0), (141, 10.0)):
+        _patient_frame(pid, offset).to_csv(interim / f"p{pid}_full.csv", index=False)
+    monkeypatch.setattr(aleppo_module, "get_cache_manager", lambda: cm)
+    return cm, interim
+
+
+@pytest.mark.parametrize("parallel", [False, True], ids=["serial", "parallel"])
+def test_failed_patient_publishes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, parallel: bool
+):
+    """One unreadable patient fails processing; the previous snapshot stays current."""
+    cm, interim = _aleppo_cache(tmp_path, monkeypatch)
+    Aleppo2017DataLoader(use_cached=False, parallel=False)
+    before = cm.current_snapshot("aleppo_2017")
+    assert before is not None
+
+    (interim / "p142_full.csv").write_text("")  # pandas cannot parse an empty file
+    with pytest.raises(RuntimeError, match=r"Failed to clean 1 of 3 Aleppo patients"):
+        Aleppo2017DataLoader(use_cached=False, parallel=parallel, max_workers=2)
+
+    after = cm.current_snapshot("aleppo_2017")
+    assert after is not None and after.snapshot_id == before.snapshot_id
+
+
+def test_patient_with_no_data_after_cleaning_is_skipped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from src.data.diabetes_datasets.aleppo_2017 import data_cleaner
+
+    _aleppo_cache(tmp_path, monkeypatch)
+    clean = data_cleaner.process_one_patient
+
+    def _empty_for_141(df: pd.DataFrame):
+        out = clean(df)
+        is_141 = out["patient_id"].astype(str).str.contains("141").any()
+        return out.iloc[0:0] if is_141 else out
+
+    monkeypatch.setattr(data_cleaner, "process_one_patient", _empty_for_141)
+    loader = Aleppo2017DataLoader(use_cached=False, parallel=False)
+    assert loader.processed_data is not None
+    assert sorted(loader.processed_data) == ["ale_140"]

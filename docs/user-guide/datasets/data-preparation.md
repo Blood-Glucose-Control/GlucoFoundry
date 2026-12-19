@@ -129,9 +129,9 @@ Both tables are derived from per-row columns after `load_data()`, built on
 first access, and cached on the loader. When the data was loaded from the
 processed cache, they are also saved as Parquet under the dataset's
 `processed/<policy>/patient_tables/` directory and read back on later loads instead of
-being rebuilt. Reprocessing the dataset discards them. Reprocess a dataset
-only while no other process is loading it: the processed cache is rewritten in
-place, so a concurrent load can read a mix of old and new patient files. A
+being rebuilt. Reprocessing the dataset discards them. Reprocessing publishes
+a new [processed snapshot](../../cache-system.md#processed-snapshots), so a
+concurrent load reads either the old or the new data, never a mix. A
 loader exposes demographics by naming per-row columns with the canonical field
 names, or by setting `DEMOGRAPHIC_COLUMN_MAP` to map raw column names onto
 canonical ones.
@@ -237,8 +237,8 @@ src/data/diabetes_datasets/<name>/
 
 The loader reads raw files from `cache/data/<name>/raw/`, maps them onto the
 columns above, runs each patient through `preprocessing_pipeline`
-(`src/data/preprocessing/pipeline.py`), and caches the result under
-`cache/data/<name>/processed/<policy>/`. Once registered, the dataset is available by
+(`src/data/preprocessing/pipeline.py`), and caches the result as a snapshot
+under `cache/data/<name>/processed/<policy>/snapshots/`. Once registered, the dataset is available by
 name:
 
 ```python
