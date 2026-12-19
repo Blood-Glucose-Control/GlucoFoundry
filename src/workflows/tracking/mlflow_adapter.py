@@ -94,10 +94,36 @@ def _filter_literal(value: Any) -> str:
     return f"'{text}'"
 
 
+def _compute_metrics(compute: Mapping[str, Any]) -> dict[str, Any]:
+    """The compute block's comparable numbers, so MLflow can sort and plot them.
+
+    A compute proxy is named by its ``kind`` (e.g. ``forward_flops_per_episode``).
+    """
+    proxy = compute.get("compute_proxy") or {}
+    return {
+        "n_parameters": compute.get("n_parameters"),
+        "n_trainable_parameters": compute.get("n_trainable_parameters"),
+        **(compute.get("timings") or {}),
+        **({proxy["kind"]: proxy["value"]} if proxy else {}),
+    }
+
+
+def _compute_params(compute: Mapping[str, Any]) -> dict[str, Any]:
+    """The rest of the compute block (hardware, methods, budget reference)."""
+    logged_as_metrics = {"n_parameters", "n_trainable_parameters", "timings"}
+    flat: dict[str, Any] = {}
+    _flatten(
+        {k: v for k, v in compute.items() if k not in logged_as_metrics},
+        "compute",
+        flat,
+    )
+    return {key: value for key, value in flat.items() if value is not None}
+
+
 def _build_params(
     manifest: Mapping[str, Any], key_limit: int, val_limit: int
 ) -> dict[str, str]:
-    """Flatten resolved runtime config plus key provenance into MLflow params."""
+    """Flatten runtime config, compute context and provenance into MLflow params."""
     params: dict[str, str] = {}
 
     flat: dict[str, Any] = {}
@@ -105,6 +131,9 @@ def _build_params(
     for key, value in flat.items():
         if not key:
             continue
+        params[key[:key_limit]] = _stringify(value, val_limit)
+
+    for key, value in _compute_params(manifest.get("compute") or {}).items():
         params[key[:key_limit]] = _stringify(value, val_limit)
 
     seed = manifest.get("seed")
@@ -298,7 +327,13 @@ def sync_manifest_to_mlflow(
                 _build_params(manifest, MAX_ENTITY_KEY_LENGTH, MAX_PARAM_VAL_LENGTH)
             )
 
-            for key, value in (manifest.get("key_metrics") or {}).items():
+            # Merged first: HPO trials also report their counts and timings as
+            # key metrics, and logging a name twice would add a second point.
+            metrics = {
+                **_compute_metrics(manifest.get("compute") or {}),
+                **(manifest.get("key_metrics") or {}),
+            }
+            for key, value in metrics.items():
                 metric = _coerce_float(value)
                 if metric is not None:
                     mlflow.log_metric(str(key)[:MAX_ENTITY_KEY_LENGTH], metric)

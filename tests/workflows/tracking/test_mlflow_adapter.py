@@ -20,6 +20,7 @@ pytest.importorskip("mlflow")
 import mlflow  # noqa: E402
 from mlflow.tracking import MlflowClient  # noqa: E402
 
+from src.workflows.runtime.compute import build_compute_block  # noqa: E402
 from src.workflows.runtime.manifest import build_run_manifest, utc_now  # noqa: E402
 from src.workflows.tracking import sync_manifest_to_mlflow  # noqa: E402
 
@@ -91,6 +92,49 @@ def test_sync_creates_run_with_params_metrics_and_tags(tmp_path) -> None:
     assert "git_commit" in run.data.tags
 
     assert run.info.status == "FINISHED"
+
+
+def test_sync_projects_the_compute_block(tmp_path) -> None:
+    budget_ref = {"study_name": "tft_iob", "storage": "s.journal", "trial_number": 7}
+    manifest = _manifest(
+        # HPO trials also log the count as a key metric.
+        key_metrics={"rmse": 0.75, "n_parameters": 120},
+        compute=build_compute_block(
+            parameters={
+                "total": 120,
+                "trainable": 20,
+                "method": "torch",
+                "reason": None,
+            },
+            timings={"fit_seconds": 12.5, "evaluate_seconds": 3.0},
+            compute_proxy={
+                "kind": "forward_flops_per_episode",
+                "value": 2048,
+                "method": "flop counter",
+            },
+            hpo_budget_ref=budget_ref,
+            hardware={"gpu_available": True, "gpu_count": 1, "gpu_names": ["RTX"]},
+        ),
+    )
+    tracking_uri = f"file:{tmp_path}"
+    run_id = sync_manifest_to_mlflow(manifest, tracking_uri=tracking_uri)
+
+    mlflow.set_tracking_uri(tracking_uri)
+    client = MlflowClient()
+    data = client.get_run(run_id).data
+    assert data.metrics["n_parameters"] == 120
+    assert data.metrics["n_trainable_parameters"] == 20
+    assert data.metrics["fit_seconds"] == pytest.approx(12.5)
+    assert data.metrics["evaluate_seconds"] == pytest.approx(3.0)
+    assert data.metrics["forward_flops_per_episode"] == 2048
+    assert len(client.get_metric_history(run_id, "n_parameters")) == 1
+
+    assert data.params["compute.parameter_count_method"] == "torch"
+    assert "compute.parameter_count_reason" not in data.params
+    assert data.params["compute.hardware.gpu_names"] == "['RTX']"
+    assert data.params["compute.compute_proxy.method"] == "flop counter"
+    for key, value in budget_ref.items():
+        assert data.params[f"compute.hpo_budget_ref.{key}"] == str(value)
 
 
 def test_sync_is_idempotent_by_glucofoundry_run_id(tmp_path) -> None:

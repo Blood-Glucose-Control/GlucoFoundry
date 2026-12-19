@@ -129,8 +129,11 @@ a local `mlruns` file store under the manifest's artifact root or
 directory when neither is set. The sync is **idempotent**: runs are
 deduplicated by a `glucofoundry_run_id` tag, so re-syncing the same manifest
 updates one run instead of creating duplicates. Params, `key_metrics`, stepped
-`metrics_history`, provenance/execution tags, and output artifacts are
-projected; `interrupted` runs map to MLflow `KILLED`. When a checkpoint is
+`metrics_history`, provenance/execution tags, the compute block, and output
+artifacts are projected; `interrupted` runs map to MLflow `KILLED`. From the
+compute block, parameter counts, timings and the compute proxy (named by its
+`kind`) become metrics; hardware, counting methods and the HPO budget reference
+become `compute.*` params. When a checkpoint is
 present and the backend supports a registry, the model is registered
 best-effort (the default local file store has no registry, so that step is
 skipped gracefully).
@@ -147,6 +150,6 @@ export MLFLOW_TRACKING_URI=./mlruns   # optional; defaults to a local file store
 ```
 
 Each study emits one parent MLflow run with one nested run per trial (the
-trial's params and primary metric). Pruned trials are recorded as `KILLED`,
+trial's params, primary metric and compute block). Pruned trials are recorded as `KILLED`,
 distinct from genuine failures. When the flag is unset or the `[tracking]`
 extra is not installed, sweeps run exactly as before.
