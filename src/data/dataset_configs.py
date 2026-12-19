@@ -12,6 +12,7 @@ delegate to it so downstream forks can register datasets without editing core.
 
 from typing import Dict
 
+from .download_checksums import BIG_IDEAS_SHA256
 from .loader_registry import (
     DatasetSpec,
     get_dataset_config,
@@ -30,11 +31,25 @@ __all__ = [
     "METABONET_CONFIG",
     "CGMACROS_CONFIG",
     "HALL_2018_CONFIG",
+    "BIG_IDEAS_CONFIG",
     "get_dataset_config",
     "get_dataset_info",
     "list_available_datasets",
     "register_dataset",
 ]
+
+
+def _physionet_files(project: str, checksums: dict[str, str]) -> list[RemoteFile]:
+    """Files of an open-access PhysioNet project (``<name>/<version>``)."""
+    return [
+        RemoteFile(
+            url=f"https://physionet.org/files/{project}/{path}",
+            sha256=sha256,
+            path=path,
+        )
+        for path, sha256 in checksums.items()
+    ]
+
 
 # Aleppo dataset
 ALEPPO_2017_CONFIG: DatasetConfig = DatasetConfig(
@@ -117,6 +132,16 @@ HALL_2018_CONFIG: DatasetConfig = DatasetConfig(
     ],
     url="https://doi.org/10.1371/journal.pbio.2005143",
     cache_path="hall_2018",
+)
+
+# BIG IDEAs Lab glycemic variability dataset (CGM and food logs only)
+BIG_IDEAS_CONFIG: DatasetConfig = DatasetConfig(
+    source=DatasetSourceType.URL,
+    description="BIG IDEAs: CGM and food logs from 16 adults with HbA1c 5.2-6.4%",
+    citation="Cho et al., BIG IDEAs Lab Glycemic Variability and Wearable Device Data v1.1.3 (PhysioNet), doi:10.13026/aw6y-fc44",
+    downloads=_physionet_files("big-ideas-glycemic-wearable/1.1.3", BIG_IDEAS_SHA256),
+    url="https://physionet.org/content/big-ideas-glycemic-wearable/1.1.3/",
+    cache_path="big_ideas",
 )
 
 
