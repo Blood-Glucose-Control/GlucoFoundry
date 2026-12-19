@@ -33,6 +33,7 @@ __all__ = [
     "HALL_2018_CONFIG",
     "BIG_IDEAS_CONFIG",
     "BUT_CGM_CONFIG",
+    "COLAS_2019_CONFIG",
     "get_dataset_config",
     "get_dataset_info",
     "list_available_datasets",
@@ -153,6 +154,23 @@ BUT_CGM_CONFIG: DatasetConfig = DatasetConfig(
     downloads=_physionet_files("but-cgm/1.0.0", BUT_CGM_SHA256),
     url="https://physionet.org/content/but-cgm/1.0.0/",
     cache_path="but_cgm",
+)
+
+# Colás 2019 dataset
+COLAS_2019_CONFIG: DatasetConfig = DatasetConfig(
+    source=DatasetSourceType.URL,
+    description="Colás 2019: 24-48 h of CGM from 208 hypertensive outpatients without a diabetes diagnosis",
+    citation="Colás et al. 2019, PLoS ONE 14(12): e0225817, doi:10.1371/journal.pone.0225817",
+    downloads=[
+        RemoteFile(
+            url="https://doi.org/10.1371/journal.pone.0225817.s001",
+            sha256="4a40842cfc44473e54f05ece12b970f4c85e41e7ec11df0b1b943ac84eb2611b",
+            path="S1",
+            archive=True,
+        ),
+    ],
+    url="https://doi.org/10.1371/journal.pone.0225817",
+    cache_path="colas_2019",
 )
 
 
