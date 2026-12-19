@@ -808,6 +808,7 @@ def main() -> int:
                 "cuda_device": args.cuda_device,
                 "probabilistic": args.probabilistic,
                 "no_dilate": args.no_dilate,
+                "flop_probe_episodes": args.flop_probe_episodes,
                 "covariate_cols": resolved_config.get("covariate_cols", []),
                 **{key: resolved_config.get(key) for key in COVARIATE_RECORD_FIELDS},
                 "strict_covariates": args.strict_covariates,
