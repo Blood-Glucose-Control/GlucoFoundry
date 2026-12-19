@@ -169,7 +169,7 @@ if the raw files are missing, fetches them based on the dataset's `source`
 |---|---|
 | **HuggingFace** | Auto-downloaded via the `datasets` library using the config's `hf_dataset_id`. |
 | **Local** | Copied from the configured local `cache_path`. |
-| **URL** | Downloaded from the original host, using the files listed in the config's `downloads`. See [direct downloads](#direct-downloads). |
+| **URL** (for example `hall_2018`) | Downloaded from the original host, using the files listed in the config's `downloads`. See [direct downloads](#direct-downloads). |
 | **Study datasets** (for example `aleppo_2017`, `lynch_2022`, `brown_2019`, `metabonet`, `cgmacros`) | Require a **manual download**: the manager raises a `RuntimeError` with instructions. See each dataset's `README.md` under `src/data/diabetes_datasets/<name>/`. |
 
 ### Direct downloads
