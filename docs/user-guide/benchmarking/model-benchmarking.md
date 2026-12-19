@@ -173,6 +173,11 @@ these models fails before the model loads.
 covariate runs are never pooled or ranked together. Glucose-only runs, and runs
 from before these fields existed, keep the bare model name.
 
+**Comparing arms.** To measure what covariates add, run each model's
+glucose-only and covariate arms on the same episodes (see
+`experiments/nocturnal/scripts/evaluation/covariate_matrix.py`) and analyse them
+with the [covariate uplift report](statistical-analysis.md#nocturnal-covariate-uplift).
+
 **Missing data is not the same as no covariate.** A model given a covariate that
 is all-NaN in an episode can still forecast differently from a glucose-only run
 (zero-shot Chronos-2 does). Use `covariates_present` to restrict a comparison to
