@@ -281,12 +281,13 @@ def test_search_space_size():
         trial.suggest_categorical("a", [1, 2, 3])
         trial.suggest_int("b", 128, 512, step=128)
         trial.suggest_float("c", 0.0, 1.0, step=0.25)
+        trial.suggest_int("d", 1, 8, log=True)
         return 0.0
 
     study.optimize(finite, n_trials=2)
     space = search_space_size(study)
-    assert space["dimensions"] == {"a": 3, "b": 4, "c": 5}
-    assert space["n_configurations"] == 60 and space["n_continuous"] == 0
+    assert space["dimensions"] == {"a": 3, "b": 4, "c": 5, "d": 8}
+    assert space["n_configurations"] == 480 and space["n_continuous"] == 0
 
     def mixed(trial):
         trial.suggest_categorical("a", [1, 2, 3])

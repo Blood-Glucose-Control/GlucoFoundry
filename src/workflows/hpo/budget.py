@@ -220,7 +220,7 @@ def _dimension_size(distribution: Any) -> Optional[int]:
 
     if isinstance(distribution, CategoricalDistribution):
         return len(distribution.choices)
-    if isinstance(distribution, IntDistribution) and not distribution.log:
+    if isinstance(distribution, IntDistribution):
         return (distribution.high - distribution.low) // distribution.step + 1
     if isinstance(distribution, FloatDistribution) and distribution.step is not None:
         return int(
@@ -234,8 +234,7 @@ def search_space_size(study: optuna.Study) -> Dict[str, Any]:
 
     Built from the union of the trials' distributions, so values a search
     space fixes (not sampled) are not dimensions. ``n_configurations`` is the
-    product of the finite dimensions, or ``None`` when any is continuous (or
-    log-scaled integers).
+    product of the finite dimensions, or ``None`` when any is continuous.
     """
     distributions: Dict[str, Any] = {}
     for trial in study.get_trials(deepcopy=False):
