@@ -94,3 +94,61 @@ def test_get_loader_returns_concrete_builtin_loader(monkeypatch: pytest.MonkeyPa
 
     assert isinstance(loader, Aleppo2017DataLoader)
     assert loader.dataset_name == "aleppo_2017"
+
+
+def _spec(name: str, prefix: str | None) -> DatasetSpec:
+    return DatasetSpec(
+        name=name,
+        config=_make_config(),
+        loader_factory=_noop_factory,
+        patient_id_prefix=prefix,
+    )
+
+
+@pytest.fixture
+def clean_registry():
+    """Start from the built-in registry and drop test datasets afterwards."""
+    reset_registry()
+    yield
+    reset_registry()
+
+
+def test_patient_id_prefix_is_optional():
+    spec = DatasetSpec(
+        name="no_prefix_ds", config=_make_config(), loader_factory=_noop_factory
+    )
+    assert spec.patient_id_prefix is None
+
+
+@pytest.mark.parametrize(
+    "prefix", ["", "ab", "abcd", "ABC", "a1c", "ab\n", "abc\n", 123]
+)
+def test_malformed_patient_id_prefix_is_rejected(prefix: Any):
+    with pytest.raises(ValueError, match="3 lowercase letters"):
+        _spec("bad_prefix_ds", prefix)
+
+
+@pytest.mark.parametrize("overwrite", [False, True])
+def test_duplicate_patient_id_prefix_is_rejected(clean_registry, overwrite: bool):
+    register_dataset(_spec("first_ds", "zzz"))
+
+    with pytest.raises(ValueError, match="'zzz' is already used by 'first_ds'"):
+        register_dataset(_spec("second_ds", "zzz"), overwrite=overwrite)
+
+    assert "second_ds" not in list_available_datasets()
+
+
+def test_overwriting_a_dataset_may_keep_its_prefix(clean_registry):
+    register_dataset(_spec("same_ds", "zzz"))
+    replacement = _spec("same_ds", "zzz")
+
+    register_dataset(replacement, overwrite=True)
+
+    assert get_dataset_spec("same_ds") is replacement
+
+
+def test_datasets_without_a_prefix_do_not_conflict(clean_registry):
+    register_dataset(_spec("first_ds", None))
+    register_dataset(_spec("second_ds", None))
+
+    assert {"first_ds", "second_ds"} <= set(list_available_datasets())

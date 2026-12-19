@@ -34,5 +34,6 @@ register_dataset(
         name="brown_2019",
         config=BROWN_2019_CONFIG,
         loader_factory=_build,
+        patient_id_prefix="bro",
     )
 )

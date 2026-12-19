@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import importlib.util
 import logging
+import re
 import sys
 import threading
 from dataclasses import dataclass
@@ -50,11 +51,27 @@ class DatasetSpec:
             accepts the standard keyword arguments ``keep_columns``,
             ``use_cached``, ``parallel``, ``max_workers`` and ``load_all`` and
             uses whichever ones the specific loader needs.
+        patient_id_prefix: Three lowercase letters that
+            :func:`src.data.utils.patient_id.format_patient_id` puts in front of
+            this dataset's patient IDs (e.g. ``"ale"`` for ``ale_140``). Must be
+            unique across datasets. ``None`` for datasets that keep the IDs
+            provided by the source.
     """
 
     name: str
     config: DatasetConfig
     loader_factory: Callable[..., DatasetBase]
+    patient_id_prefix: str | None = None
+
+    def __post_init__(self) -> None:
+        prefix = self.patient_id_prefix
+        if prefix is not None and not (
+            isinstance(prefix, str) and re.fullmatch(r"[a-z]{3}", prefix)
+        ):
+            raise ValueError(
+                f"patient_id_prefix of dataset {self.name!r} must be 3 lowercase "
+                f"letters, got {prefix!r}"
+            )
 
 
 _REGISTRY: dict[str, DatasetSpec] = {}
@@ -69,7 +86,8 @@ def register_dataset(spec: DatasetSpec, *, overwrite: bool = False) -> None:
 
     Idempotent for the same spec object. Raises on a conflicting
     re-registration of the same name unless ``overwrite`` is set (used by the
-    test-injection helper in :mod:`src.data.dataset_configs`).
+    test-injection helper in :mod:`src.data.dataset_configs`). A patient-ID
+    prefix used by another dataset is always rejected.
     """
     if not spec.name:
         raise ValueError("DatasetSpec.name must be a non-empty string")
@@ -79,6 +97,16 @@ def register_dataset(spec: DatasetSpec, *, overwrite: bool = False) -> None:
             raise ValueError(
                 f"Dataset {spec.name!r} is already registered to a different spec"
             )
+        if spec.patient_id_prefix is not None:
+            for other in _REGISTRY.values():
+                if (
+                    other.name != spec.name
+                    and other.patient_id_prefix == spec.patient_id_prefix
+                ):
+                    raise ValueError(
+                        f"Cannot register dataset {spec.name!r}: patient_id_prefix "
+                        f"{spec.patient_id_prefix!r} is already used by {other.name!r}"
+                    )
         _REGISTRY[spec.name] = spec
 
 

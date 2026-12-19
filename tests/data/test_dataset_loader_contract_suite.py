@@ -28,7 +28,6 @@ from src.data.loader_registry import (
     get_dataset_spec,
     reset_registry,
 )
-from src.data.utils.patient_id import DATASET_PREFIXES
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DATASETS_ROOT = diabetes_datasets_root()
@@ -217,19 +216,10 @@ def test_readme_has_required_sections_and_license(name: str) -> None:
     "name", [n for n in BUILTIN_DATASETS if n not in PATIENT_ID_PREFIX_EXEMPT]
 )
 def test_patient_id_prefix_registered(name: str) -> None:
-    assert name in DATASET_PREFIXES, (
-        f"Add a 3-letter prefix for {name!r} to DATASET_PREFIXES "
-        "in src/data/utils/patient_id.py"
+    # Format and uniqueness are enforced when the spec is created and registered.
+    assert get_dataset_spec(name).patient_id_prefix, (
+        f"Set patient_id_prefix on the DatasetSpec in {name}/{REGISTER_MODULE_FILENAME}"
     )
-
-
-def test_patient_id_prefixes_are_unique_and_well_formed() -> None:
-    prefixes = list(DATASET_PREFIXES.values())
-    assert len(prefixes) == len(set(prefixes)), f"Duplicate prefixes: {prefixes}"
-    malformed = [p for p in prefixes if not re.fullmatch(r"[a-z]{3}", p)]
-    assert not malformed, f"Prefixes must be 3 lowercase letters: {malformed}"
-    unknown = sorted(set(DATASET_PREFIXES) - set(BUILTIN_DATASETS))
-    assert not unknown, f"DATASET_PREFIXES has entries for unknown datasets: {unknown}"
 
 
 @pytest.mark.parametrize(
@@ -244,7 +234,9 @@ def test_dataset_has_dedicated_test_module(name: str) -> None:
 def test_exemptions_are_still_needed() -> None:
     for name in {*PATIENT_ID_PREFIX_EXEMPT, *DEDICATED_TEST_EXEMPT}:
         assert name in BUILTIN_DATASETS, f"Exemption for unknown dataset {name!r}"
-    stale_prefix = sorted(set(PATIENT_ID_PREFIX_EXEMPT) & set(DATASET_PREFIXES))
+    stale_prefix = sorted(
+        n for n in PATIENT_ID_PREFIX_EXEMPT if get_dataset_spec(n).patient_id_prefix
+    )
     assert not stale_prefix, f"Remove from PATIENT_ID_PREFIX_EXEMPT: {stale_prefix}"
     stale_tests = sorted(n for n in DEDICATED_TEST_EXEMPT if _dedicated_test_modules(n))
     assert not stale_tests, f"Remove from DEDICATED_TEST_EXEMPT: {stale_tests}"

@@ -8,6 +8,9 @@ Examples: ale_140, bro_164, tam_50, lyn_270, bri_12345
 
 This ensures consistent string-type patient identifiers across all datasets,
 avoiding issues with int64 or mixed-type patient numbers.
+
+Each dataset declares its prefix as ``patient_id_prefix`` on the ``DatasetSpec``
+in its own ``register.py``.
 """
 
 from __future__ import annotations
@@ -15,21 +18,14 @@ from __future__ import annotations
 import re
 from typing import Union
 
-# Mapping from dataset names to 3-letter prefixes
-DATASET_PREFIXES: dict[str, str] = {
-    "aleppo_2017": "ale",
-    "brown_2019": "bro",
-    "tamborlane_2008": "tam",
-    "lynch_2022": "lyn",
-    "cgmacros": "cgm",
-}
+from ..loader_registry import get_dataset_spec, list_available_datasets
 
 
 def format_patient_id(dataset_name: str, raw_id: Union[int, str, float]) -> str:
     """Create standardized patient ID with prefix_### format.
 
     Args:
-        dataset_name: Name of the dataset (must be in DATASET_PREFIXES).
+        dataset_name: Name of a registered dataset that declares a patient_id_prefix.
         raw_id: Raw patient identifier (int, float, or string).
             Floats are converted to int. Strings are cleaned of non-numeric chars
             except for existing prefixes which are stripped.
@@ -38,7 +34,8 @@ def format_patient_id(dataset_name: str, raw_id: Union[int, str, float]) -> str:
         Formatted patient ID string like "ale_140" or "bro_92".
 
     Raises:
-        ValueError: If dataset_name is not in DATASET_PREFIXES or raw_id cannot be parsed.
+        ValueError: If the dataset is not registered or declares no prefix, or if
+            raw_id cannot be parsed.
 
     Examples:
         >>> format_patient_id("aleppo_2017", 140)
@@ -50,13 +47,7 @@ def format_patient_id(dataset_name: str, raw_id: Union[int, str, float]) -> str:
         >>> format_patient_id("lynch_2022", "lynch_270")  # Strip existing prefix
         'lyn_270'
     """
-    if dataset_name not in DATASET_PREFIXES:
-        raise ValueError(
-            f"Unknown dataset '{dataset_name}'. "
-            f"Valid datasets: {list(DATASET_PREFIXES.keys())}"
-        )
-
-    prefix = DATASET_PREFIXES[dataset_name]
+    prefix = get_prefix_for_dataset(dataset_name)
 
     # Handle float inputs by converting to int first
     if isinstance(raw_id, float):
@@ -105,14 +96,21 @@ def get_prefix_for_dataset(dataset_name: str) -> str:
         The 3-letter prefix string.
 
     Raises:
-        ValueError: If dataset_name is not in DATASET_PREFIXES.
+        ValueError: If the dataset is not registered or declares no prefix.
     """
-    if dataset_name not in DATASET_PREFIXES:
+    try:
+        prefix = get_dataset_spec(dataset_name).patient_id_prefix
+    except ValueError:
         raise ValueError(
             f"Unknown dataset '{dataset_name}'. "
-            f"Valid datasets: {list(DATASET_PREFIXES.keys())}"
+            f"Valid datasets: {list_available_datasets()}"
+        ) from None
+    if prefix is None:
+        raise ValueError(
+            f"Dataset '{dataset_name}' does not declare a patient_id_prefix "
+            "in its register.py"
         )
-    return DATASET_PREFIXES[dataset_name]
+    return prefix
 
 
 def get_patient_column(df) -> str:

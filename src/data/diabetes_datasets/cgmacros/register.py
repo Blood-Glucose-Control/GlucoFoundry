@@ -34,5 +34,6 @@ register_dataset(
         name="cgmacros",
         config=CGMACROS_CONFIG,
         loader_factory=_build,
+        patient_id_prefix="cgm",
     )
 )

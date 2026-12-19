@@ -5,35 +5,42 @@
 
 import pytest
 
-from src.data.utils.patient_id import (
-    DATASET_PREFIXES,
-    format_patient_id,
-    get_prefix_for_dataset,
+from src.data.loader_registry import (
+    DatasetSpec,
+    get_dataset_config,
+    register_dataset,
+    reset_registry,
 )
+from src.data.utils.patient_id import format_patient_id, get_prefix_for_dataset
 
 
-class TestDatasetPrefixes:
-    """Test DATASET_PREFIXES constant."""
+class TestRegisteredPrefix:
+    """Prefixes come from the dataset's own registration."""
 
-    def test_all_datasets_have_prefixes(self):
-        """Verify the registered datasets exactly match DATASET_PREFIXES."""
-        expected_datasets = {
-            "aleppo_2017",
-            "brown_2019",
-            "tamborlane_2008",
-            "lynch_2022",
-            "cgmacros",
-        }
-        assert set(DATASET_PREFIXES) == expected_datasets
-        for prefix in DATASET_PREFIXES.values():
-            assert len(prefix) == 3
+    @pytest.fixture(autouse=True)
+    def _restore_registry(self):
+        reset_registry()
+        yield
+        reset_registry()
 
-    def test_prefix_format(self):
-        """Verify all prefixes are lowercase 3-letter strings."""
-        for dataset, prefix in DATASET_PREFIXES.items():
-            assert isinstance(prefix, str)
-            assert len(prefix) == 3
-            assert prefix.islower()
+    def _register(self, name: str, prefix: str | None) -> None:
+        register_dataset(
+            DatasetSpec(
+                name=name,
+                config=get_dataset_config("aleppo_2017"),
+                loader_factory=lambda **_: None,  # type: ignore[arg-type,return-value]
+                patient_id_prefix=prefix,
+            )
+        )
+
+    def test_new_dataset_declares_its_prefix(self):
+        self._register("fork_ds", "frk")
+        assert format_patient_id("fork_ds", "p007") == "frk_7"
+
+    def test_dataset_without_prefix_raises_error(self):
+        self._register("fork_ds", None)
+        with pytest.raises(ValueError, match="does not declare a patient_id_prefix"):
+            format_patient_id("fork_ds", 1)
 
 
 class TestFormatPatientId:
@@ -102,6 +109,7 @@ class TestGetPrefixForDataset:
         assert get_prefix_for_dataset("brown_2019") == "bro"
         assert get_prefix_for_dataset("tamborlane_2008") == "tam"
         assert get_prefix_for_dataset("lynch_2022") == "lyn"
+        assert get_prefix_for_dataset("cgmacros") == "cgm"
 
     def test_unknown_dataset_raises_error(self):
         """Test that unknown dataset names raise ValueError."""

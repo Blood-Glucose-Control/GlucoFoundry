@@ -34,5 +34,6 @@ register_dataset(
         name="aleppo_2017",
         config=ALEPPO_2017_CONFIG,
         loader_factory=_build,
+        patient_id_prefix="ale",
     )
 )
