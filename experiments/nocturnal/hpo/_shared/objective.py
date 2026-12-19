@@ -193,6 +193,7 @@ class NocturnalObjective:
         gpu_label: str = "",
         compute_dilate: bool = False,
         keep_models: bool = False,
+        flop_probe_episodes: int = 8,
         input_set: str = DEFAULT_INPUT_SET,
         covariate_cols: Optional[Sequence[str]] = None,
     ) -> None:
@@ -205,6 +206,7 @@ class NocturnalObjective:
         self.gpu_label = gpu_label
         self.compute_dilate = bool(compute_dilate)
         self.keep_models = bool(keep_models)
+        self.flop_probe_episodes = int(flop_probe_episodes)
         self.input_set = input_set
         self.covariate_cols: List[str] = (
             list(covariate_cols)
@@ -250,6 +252,8 @@ class NocturnalObjective:
         trial.set_user_attr("model_kwargs", _jsonable(model_kwargs))
         trial.set_user_attr("fitted", fit)
         trial.set_user_attr("gpu", self.gpu_label)
+        # Tells a disabled FLOP probe from one that counted nothing.
+        trial.set_user_attr("flop_probe_episodes", self.flop_probe_episodes)
 
         trial_dir = self.output_root / f"trial_{trial.number:05d}"
         try:
@@ -269,8 +273,12 @@ class NocturnalObjective:
                 covariate_cols=covariate_cols or None,
                 probabilistic=True,
                 compute_dilate=self.compute_dilate,
+                flop_probe_episodes=self.flop_probe_episodes,
             )
             trial.set_user_attr("eval_seconds", time.perf_counter() - fitted_at)
+            proxy = results.get("compute_proxy")
+            if proxy is not None:
+                trial.set_user_attr("forward_flops_per_episode", proxy["value"])
             if params.total is None:
                 # Zero-shot pipelines load lazily at the first prediction.
                 params = _record_parameters(trial, model)
@@ -319,6 +327,7 @@ def build_objective(
         gpu_label=gpu_label,
         compute_dilate=bool(config.get("compute_dilate", False)),
         keep_models=bool(config.get("keep_models", False)),
+        flop_probe_episodes=int(config.get("flop_probe_episodes", 8)),
         input_set=str(config.get("input_set", DEFAULT_INPUT_SET)),
     )
     warn_on_sparse_covariates(data.validation, objective.covariate_cols)

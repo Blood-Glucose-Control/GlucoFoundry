@@ -203,6 +203,7 @@ class NocturnalSummarizer(ExperimentSummarizer):
             "temporal_g01": _as_float(data.get("overall_temporal_g01")),
             "total_episodes": int(total_episodes),
             "git_commit": git_commit,
+            **_read_compute(run_dir),
         }
 
 
@@ -219,6 +220,39 @@ def _as_float(value: Any) -> float:
         return float(value)
     except (TypeError, ValueError):
         return float("nan")
+
+
+_COMPUTE_COLUMNS = (
+    "n_parameters",
+    "forward_flops_per_episode",
+    "evaluate_seconds",
+    "gpu_name",
+)
+
+
+def _read_compute(run_dir: Path) -> dict[str, Any]:
+    """Compute columns from ``run_manifest.json`` (empty for older runs)."""
+    from src.models.flops import FORWARD_FLOPS_KIND
+    from src.workflows.runtime.compute import compute_summary
+
+    row: dict[str, Any] = {column: None for column in _COMPUTE_COLUMNS}
+    manifest_path = run_dir / "run_manifest.json"
+    if not manifest_path.is_file():
+        return row
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError) as exc:
+        log.warning("Could not read %s: %s", manifest_path, exc)
+        return row
+    if not isinstance(manifest, dict):
+        return row
+    summary = compute_summary(manifest.get("compute"))
+    row["n_parameters"] = summary["n_parameters"]
+    row["evaluate_seconds"] = summary["evaluate_seconds"]
+    row["gpu_name"] = summary["gpu_name"]
+    if summary["compute_proxy_kind"] == FORWARD_FLOPS_KIND:
+        row["forward_flops_per_episode"] = summary["compute_proxy_value"]
+    return row
 
 
 def _read_git_commit(run_dir: Path) -> str | None:

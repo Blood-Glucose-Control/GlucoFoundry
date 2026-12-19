@@ -62,8 +62,18 @@ Schema 2.1 adds `compute`, so results can be compared against what they cost:
 - `hardware`: GPU availability, count and names, and `CUDA_VISIBLE_DEVICES`.
   Wall-clock times on a shared machine are noisy; compare them on the same
   hardware.
-- `compute_proxy`: `{kind, value, method}`, such as forward FLOPs per
-  episode, or `null`.
+- `compute_proxy`: `{kind, value, method}` or `null`. Nocturnal evaluation
+  records `forward_flops_per_episode`: after the main prediction it predicts
+  the first `--flop-probe-episodes` episodes again (default 8; 0 disables)
+  under PyTorch's `FlopCounterMode`, and divides by the episode count.
+  Running it afterwards leaves sampling models' forecasts unchanged. Only
+  torch operators with FLOP formulas count (matrix multiplications,
+  convolutions, attention), so element-wise work and custom kernels are
+  missed. A model that runs no counted operator (tree ensembles, statsmodels)
+  gets `null`, because its compute is unknown, not zero. For zero-shot
+  Chronos-2 (512 steps of context, 96-step horizon) the probe gives 9.1
+  GFLOPs per episode, against about 9.3 GFLOPs from 2 × parameters × tokens.
+  Training FLOPs are not measured.
 - `hpo_budget_ref`: `{study_name, storage, trial_number}` when the evaluated
   config came from a sweep (read from the `.provenance.json` that
   `export_best` writes next to the model YAML), or `null`.

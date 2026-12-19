@@ -307,6 +307,7 @@ class TestObjective:
         assert attrs["model_kwargs"]["lr"] == 0.01
         assert attrs["model_kwargs"]["forecast_length"] == 12
         assert attrs["fit_seconds"] >= 0 and attrs["eval_seconds"] >= 0
+        assert attrs["flop_probe_episodes"] == 8
         assert study.trials[0].value == 0.5
 
     def test_zero_shot_fine_tune_is_fitted(self, tmp_path, fake_pipeline):
