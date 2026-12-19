@@ -143,6 +143,26 @@ _held_flocks: dict[Path, list[int]] = {}
 _warned_legacy_roots: set[Path] = set()
 
 
+def _drop_inherited_locks() -> None:
+    """Give a forked child no part in its parent's processing locks.
+
+    ``flock`` lasts until every copy of the descriptor is closed, so a pool worker
+    that outlives a killed parent would otherwise keep the dataset locked. The
+    child's bookkeeping would also claim a lock that it does not hold. Closing
+    the child's copy does not release the parent's lock.
+    """
+    global _lock_registry_guard
+    for fd, _depth in _held_flocks.values():
+        os.close(fd)
+    _held_flocks.clear()
+    _thread_locks.clear()
+    _lock_registry_guard = threading.Lock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_drop_inherited_locks)
+
+
 def _encode_attribute_value(value: Any) -> str:
     if isinstance(value, np.generic):
         value = value.item()

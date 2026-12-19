@@ -69,7 +69,9 @@ writers never run at the same time. Reading a snapshot does not take the lock.
 
 The lock is reentrant within a thread, so `write_snapshot` can be called while
 the loader already holds it. `flock` is released when the process exits, even
-if it crashes, so a killed job does not leave the dataset locked. It needs a
+if it crashes, so a killed job does not leave the dataset locked. Worker
+processes forked while it is held do not share it, so workers that outlive a
+killed job do not keep the dataset locked either. It needs a
 filesystem that supports `flock` across the processes that share the cache; on
 platforms without `fcntl` the lock only serialises threads in one process.
 

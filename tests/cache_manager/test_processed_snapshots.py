@@ -7,6 +7,7 @@ import fcntl
 import json
 import logging
 import multiprocessing
+import os
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -416,6 +417,44 @@ def test_processing_lock_is_reentrant_and_released(manager: CacheManager) -> Non
     lock_file = _root(manager) / cache_module.PROCESSING_LOCK_FILE
     with open(lock_file) as handle:  # released: another descriptor can take it
         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def _lock_is_free(lock_path: Path) -> bool:
+    with open(lock_path) as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+    return True
+
+
+def test_forked_workers_take_no_part_in_the_parents_lock(
+    manager: CacheManager,
+) -> None:
+    """A worker must neither outlive a killed parent's lock nor think it holds it."""
+    ctx = multiprocessing.get_context("fork")
+    forked, finish = ctx.Event(), ctx.Event()
+    inherited = ctx.Value("i", -1)
+
+    def _worker() -> None:
+        inherited.value = len(cache_module._held_flocks)
+        forked.set()
+        finish.wait(30)
+
+    worker = ctx.Process(target=_worker)
+    with manager.processing_lock(DATASET):
+        lock_path, (fd, _depth) = next(iter(cache_module._held_flocks.items()))
+        worker.start()
+        assert forked.wait(30)
+        assert inherited.value == 0
+        assert not _lock_is_free(lock_path)  # the parent still holds it
+        # Close without unlocking, as the kernel does when the parent is killed.
+        os.close(fd)
+        freed = _lock_is_free(lock_path)
+        cache_module._held_flocks[lock_path][0] = os.open(lock_path, os.O_RDWR)
+    finish.set()
+    worker.join(30)
+    assert freed and worker.exitcode == 0
 
 
 class _CountingLoader(DatasetBase):
