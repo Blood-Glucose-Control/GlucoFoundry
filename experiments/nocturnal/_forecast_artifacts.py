@@ -19,6 +19,8 @@ from typing import Any, Sequence
 
 import numpy as np
 
+from experiments.nocturnal.covariates import run_model_label
+
 log = logging.getLogger(__name__)
 
 SUMMARY_FILENAME = "results_summary.json"
@@ -100,7 +102,7 @@ def read_forecast_run(
         raise ForecastArtifactError(
             "invalid_summary", f"{summary_path.name} is not a JSON object"
         )
-    model, dataset = summary.get("model"), summary.get("dataset")
+    model, dataset = run_model_label(summary), summary.get("dataset")
     if model is None or dataset is None:
         raise ForecastArtifactError("missing_labels", "summary lacks model or dataset")
     if predictions is None or actuals is None or episode_ids is None:

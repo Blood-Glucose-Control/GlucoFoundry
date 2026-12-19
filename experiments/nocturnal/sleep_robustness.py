@@ -33,6 +33,7 @@ from typing import Any, Sequence
 
 import numpy as np
 
+from experiments.nocturnal.covariates import run_model_label
 from src.evaluation.stats import spearman_rank_corr
 
 from .significance import clustered_metric_cis
@@ -110,7 +111,7 @@ def load_sleep_metrics(run_dirs: Sequence[str | Path], *, metric: str = "rmse") 
                 "skipping %s: results_summary.json is not a JSON object", run_dir
             )
             continue
-        model, dataset = summary.get("model"), summary.get("dataset")
+        model, dataset = run_model_label(summary), summary.get("dataset")
         if model is None or dataset is None:
             log.warning(
                 "skipping %s: results_summary.json lacks model/dataset", run_dir

@@ -253,6 +253,23 @@ class TestNocturnalBestRuns:
         brown = by_md[by_md["dataset"] == "brown_2019"].iloc[0]
         assert brown["rmse"] == pytest.approx(3.20)
 
+    def test_covariate_arms_are_ranked_separately(self, tmp_path):
+        # A glucose-only run and a covariate run of one model must not compete
+        # for the same best-run slot (#179).
+        arms = [("glucose", 3.4), ("iob_cob", 3.1), (None, 3.6)]
+        for i, (input_set, rmse) in enumerate(arms):
+            results = dict(_RESULTS_TEMPLATE, model="tft", overall_rmse=rmse)
+            if input_set is not None:
+                results["input_set"] = input_set
+            _make_run(tmp_path, "512ctx_72fh", "tft", f"2026-02-21_210{i}_d_m", results)
+
+        df = NocturnalSummarizer(tmp_path).summarize()
+        assert sorted(df["model"]) == ["tft", "tft", "tft+iob_cob"]
+        by_m = NocturnalSummarizer(tmp_path).best_runs()["by_model"].set_index("model")
+        assert by_m.loc["tft", "rmse"] == pytest.approx(3.4)
+        assert by_m.loc["tft+iob_cob", "rmse"] == pytest.approx(3.1)
+        assert by_m.loc["tft+iob_cob", "input_set"] == "iob_cob"
+
     def test_best_by_model(self, tmp_path):
         self._populate(tmp_path)
         result = NocturnalSummarizer(tmp_path).best_runs()

@@ -40,6 +40,7 @@ from experiments.nocturnal._forecast_artifacts import (
     episode_metadata,
     read_forecast_run,
 )
+from experiments.nocturnal.covariates import run_model_label
 from experiments.nocturnal.episodes import CONTEXT_ROC_WINDOW_MINUTES
 from experiments.nocturnal.significance import (
     SubgroupReport,
@@ -1337,7 +1338,9 @@ def analyze_errors(
     )
     labels = [_summary_labels(path) for path in eligible]
     run_counts = Counter(
-        (str(s.get("model")), str(s.get("dataset"))) for s in labels if s is not None
+        (str(run_model_label(s)), str(s.get("dataset")))
+        for s in labels
+        if s is not None
     )
     for (model, dataset), count in sorted(run_counts.items()):
         if count < 2:

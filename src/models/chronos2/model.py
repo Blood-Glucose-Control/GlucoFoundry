@@ -340,6 +340,46 @@ class Chronos2Forecaster(BaseTimeSeriesFoundationModel):
                 dtype=torch.float32,
             )
 
+    def _zero_shot_covariate_cols(self, data: pd.DataFrame) -> List[str]:
+        """Past-only covariates zero-shot inference passes to the pipeline.
+
+        ``config.covariate_cols`` present in *data*; missing ones are skipped
+        with a warning. As in the fitted path, covariates are ignored in
+        multi-target mode.
+        """
+        config = self.config
+        if config.is_multitarget:
+            return []
+        requested = [c for c in (config.covariate_cols or []) if c != config.target_col]
+        missing = [c for c in requested if c not in data.columns]
+        if missing:
+            logger.warning(
+                "Zero-shot Chronos-2: covariate column(s) %s not in data; "
+                "forecasting without them.",
+                missing,
+            )
+        return [c for c in requested if c in data.columns]
+
+    @staticmethod
+    def _zero_shot_input(
+        frame: pd.DataFrame, target_col: str, covariate_cols: List[str]
+    ) -> Dict[str, Any]:
+        """One pipeline input dict: target plus past-only covariates.
+
+        Missing covariate values stay NaN; the pipeline treats them as missing.
+        No future covariates are passed (IOB/COB are not known ahead).
+        """
+        return {
+            "target": np.asarray(frame[target_col], dtype=np.float32),
+            "past_covariates": {
+                col: np.asarray(
+                    pd.to_numeric(pd.Series(frame[col]), errors="coerce"),
+                    dtype=np.float32,
+                )
+                for col in covariate_cols
+            },
+        }
+
     def _prepare_zero_shot_context(self, data: pd.DataFrame):
         """Validate target column and return a Chronos-2 context tensor.
 
@@ -563,7 +603,16 @@ class Chronos2Forecaster(BaseTimeSeriesFoundationModel):
             )
         self._ensure_zs_pipeline()
         assert self._zs_pipeline is not None  # guaranteed by _ensure_zs_pipeline
-        context = self._prepare_zero_shot_context(data)
+        context: Any = self._prepare_zero_shot_context(data)
+        covariate_cols = self._zero_shot_covariate_cols(data)
+        if covariate_cols:
+            context = [
+                self._zero_shot_input(
+                    data.iloc[-self.config.context_length :],
+                    self.config.target_col,
+                    covariate_cols,
+                )
+            ]
         kwargs = dict(prediction_length=self.config.forecast_length)
         if quantile_levels is not None:
             kwargs["quantile_levels"] = quantile_levels
@@ -760,7 +809,11 @@ class Chronos2Forecaster(BaseTimeSeriesFoundationModel):
         episode_ids: List[str],
         quantile_levels: Optional[List[float]] = None,
     ) -> Dict[str, np.ndarray]:
-        """Run zero-shot Chronos2Pipeline batch inference."""
+        """Run zero-shot Chronos2Pipeline batch inference.
+
+        ``config.covariate_cols`` present in *data* are passed as past-only
+        covariates; without them the context is glucose only.
+        """
         import torch
 
         config = self.config
@@ -779,19 +832,28 @@ class Chronos2Forecaster(BaseTimeSeriesFoundationModel):
                 f"Available columns: {list(data.columns)}"
             )
 
-        context_tensor = self._build_zero_shot_batch_context_tensor(
-            data,
-            episode_col=episode_col,
-            episode_ids=episode_ids,
-            torch_module=torch,
-        )
+        covariate_cols = self._zero_shot_covariate_cols(data)
+
+        inputs: Any
+        if covariate_cols:
+            inputs = self._build_zero_shot_batch_inputs(
+                data,
+                episode_col=episode_col,
+                episode_ids=episode_ids,
+                covariate_cols=covariate_cols,
+            )
+        else:
+            inputs = self._build_zero_shot_batch_context_tensor(
+                data,
+                episode_col=episode_col,
+                episode_ids=episode_ids,
+                torch_module=torch,
+            )
 
         zs_kwargs: Dict[str, Any] = {"prediction_length": config.forecast_length}
         if quantile_levels is not None:
             zs_kwargs["quantile_levels"] = quantile_levels
-        quantiles, mean = self._zs_pipeline.predict_quantiles(
-            context_tensor, **zs_kwargs
-        )
+        quantiles, mean = self._zs_pipeline.predict_quantiles(inputs, **zs_kwargs)
 
         return self._collect_zero_shot_batch_results(
             episode_ids=episode_ids,
@@ -799,6 +861,31 @@ class Chronos2Forecaster(BaseTimeSeriesFoundationModel):
             quantiles=quantiles,
             mean=mean,
         )
+
+    def _build_zero_shot_batch_inputs(
+        self,
+        data: pd.DataFrame,
+        *,
+        episode_col: str,
+        episode_ids: List[str],
+        covariate_cols: List[str],
+    ) -> List[Dict[str, Any]]:
+        """Build per-episode input dicts with past-only covariates.
+
+        Chronos2Pipeline accepts one dict per series (see
+        :meth:`_zero_shot_input`); histories may differ in length (they are
+        left-padded by the pipeline).
+        """
+        config = self.config
+        grouped = data.groupby(data[episode_col].astype(str))
+        return [
+            self._zero_shot_input(
+                grouped.get_group(ep_id).iloc[-config.context_length :],
+                config.target_col,
+                covariate_cols,
+            )
+            for ep_id in episode_ids
+        ]
 
     def _build_zero_shot_batch_context_tensor(
         self,

@@ -151,6 +151,12 @@ class NocturnalSummarizer(ExperimentSummarizer):
             variant = _read_model_variant(checkpoint)
             if variant:
                 model_str = f"{model_str}/{variant}"
+        # Covariate arms are separate models for ranking (#179): a run that
+        # consumed covariates is labelled e.g. ``tft+iob_cob``. Older runs have
+        # no input_set and keep the bare name.
+        input_set = data.get("input_set")
+        if input_set not in (None, "glucose"):
+            model_str = f"{model_str}+{input_set}"
 
         return {
             "run_id": run_dir.name,
@@ -162,6 +168,7 @@ class NocturnalSummarizer(ExperimentSummarizer):
             "dataset": data.get("dataset", ""),
             "mode": mode,
             "cov_bucket": cov_bucket,
+            "input_set": input_set,
             "timestamp": data.get("timestamp", ""),
             "context_length": cfg.get("context_length"),
             "forecast_length": cfg.get("forecast_length"),

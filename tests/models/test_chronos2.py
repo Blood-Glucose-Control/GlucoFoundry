@@ -305,6 +305,86 @@ class TestChronos2:
 # ---------------------------------------------------------------------------
 
 
+class TestZeroShotCovariates:
+    """Zero-shot Chronos-2 passes past-only covariates to the pipeline (#179)."""
+
+    @staticmethod
+    def _model_with_fake_pipeline(covariate_cols, forecast_length=6):
+        import unittest.mock as mock
+
+        import torch
+
+        config = Chronos2Config(
+            forecast_length=forecast_length,
+            context_length=8,
+            covariate_cols=covariate_cols,
+        )
+        model = Chronos2Forecaster(config)
+        fake = mock.MagicMock()
+
+        def predict_quantiles(inputs, prediction_length, **kwargs):
+            n = len(inputs)
+            return (
+                [torch.zeros(1, prediction_length, 3) for _ in range(n)],
+                [torch.zeros(1, prediction_length) for _ in range(n)],
+            )
+
+        fake.predict_quantiles.side_effect = predict_quantiles
+        model._zs_pipeline = fake
+        return model, fake
+
+    @staticmethod
+    def _panel():
+        frames = []
+        for ep, n in (("e0", 10), ("e1", 6)):
+            frames.append(
+                pd.DataFrame(
+                    {
+                        "episode_id": ep,
+                        "bg_mM": np.linspace(5, 7, n),
+                        "iob": np.r_[np.full(n - 2, np.nan), 1.0, 2.0],
+                    }
+                )
+            )
+        return pd.concat(frames, ignore_index=True)
+
+    def test_batch_passes_past_covariates(self):
+        model, fake = self._model_with_fake_pipeline(["iob"])
+        out = model.predict_batch(
+            self._panel(), episode_col="episode_id", quantile_levels=[0.1, 0.5, 0.9]
+        )
+
+        inputs = fake.predict_quantiles.call_args.args[0]
+        assert set(out) == {"e0", "e1"}
+        assert [len(i["target"]) for i in inputs] == [8, 6]  # trimmed to context
+        assert list(inputs[0]["past_covariates"]) == ["iob"]
+        assert len(inputs[0]["past_covariates"]["iob"]) == 8
+        assert "future_covariates" not in inputs[0]
+        assert np.isnan(inputs[1]["past_covariates"]["iob"][0])  # NaN kept
+
+    def test_batch_without_covariates_uses_glucose_tensor(self):
+        model, fake = self._model_with_fake_pipeline([])
+        model.predict_batch(
+            self._panel(), episode_col="episode_id", quantile_levels=[0.1, 0.5, 0.9]
+        )
+        inputs = fake.predict_quantiles.call_args.args[0]
+        assert tuple(inputs.shape) == (2, 1, 8)
+
+    def test_missing_covariate_column_is_skipped(self, caplog):
+        model, fake = self._model_with_fake_pipeline(["iob", "cob"])
+        model.predict_batch(self._panel(), episode_col="episode_id")
+        inputs = fake.predict_quantiles.call_args.args[0]
+        assert list(inputs[0]["past_covariates"]) == ["iob"]
+        assert "cob" in caplog.text
+
+    def test_single_series_predict_passes_covariates(self):
+        model, fake = self._model_with_fake_pipeline(["iob"])
+        frame = self._panel().query("episode_id == 'e0'").drop(columns="episode_id")
+        model.predict(frame)
+        inputs = fake.predict_quantiles.call_args.args[0]
+        assert list(inputs[0]["past_covariates"]) == ["iob"]
+
+
 class TestMultitarget:
     """Joint co-target mode: joint_target_cols=["bg_mM", "iob"] stacks each column
     as a separate AutoGluon item, so Chronos-2 trains on both jointly."""
