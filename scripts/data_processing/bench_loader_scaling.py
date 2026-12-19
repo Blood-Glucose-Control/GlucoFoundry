@@ -7,7 +7,9 @@ Writes a synthetic processed cache (one day of 5-minute CGM per patient, static
 ``sex``/``age_at_diagnosis`` and a time-varying ``device`` that switches mid-day
 for a third of patients), then times each stage of a cached load:
 
-  - processed CSV load (``load_data`` on a cache hit),
+  - processed-cache save and load (``load_data`` on a cache hit), for each
+    processed layout requested (batched Parquet by default; ``patient_csv`` is
+    the one-file-per-patient format it replaced),
   - first demographics/attributes access (build + Parquet persist),
   - the in-memory table build (what every load used to pay),
   - demographics/attributes access on a later load (Parquet read),
@@ -15,8 +17,13 @@ for a third of patients), then times each stage of a cached load:
   - the hybrid holdout split and validation used by
     ``DatasetRegistry.load_dataset_with_split``.
 
+Each result also records the layout, the number of files in the snapshot and
+their total size.
+
 Usage:
     python scripts/data_processing/bench_loader_scaling.py --patients 10000 100000
+    python scripts/data_processing/bench_loader_scaling.py --patients 100000 \
+        --layouts patient_parquet patient_csv --root /path/with/space
 """
 
 from __future__ import annotations
@@ -32,7 +39,11 @@ from typing import Any, Callable
 import numpy as np
 import pandas as pd
 
-from src.data.cache_manager import CacheManager
+from src.data.cache_manager import (
+    PATIENT_LAYOUTS,
+    PATIENT_PARQUET_LAYOUT,
+    CacheManager,
+)
 from src.data.diabetes_datasets.dataset_base import DatasetBase
 from src.data.versioning.holdout_config import (
     HoldoutConfig,
@@ -122,19 +133,29 @@ def _timed(fn: Callable[[], Any]) -> float:
     return time.perf_counter() - start
 
 
-def _write_cache(cache_manager: CacheManager, n_patients: int) -> dict[str, float]:
+def _write_cache(
+    cache_manager: CacheManager, n_patients: int, layout: str
+) -> dict[str, Any]:
     processed = _make_processed(n_patients)
-    return {
-        "save_processed_csv_s": _timed(
-            lambda: cache_manager.save_full_processed_data(DATASET_NAME, processed)
+    seconds = _timed(
+        lambda: cache_manager.save_full_processed_data(
+            DATASET_NAME, processed, layout=layout
         )
+    )
+    snapshot = cache_manager.current_snapshot(DATASET_NAME)
+    assert snapshot is not None
+    files = [path for path in snapshot.path.rglob("*") if path.is_file()]
+    return {
+        "save_processed_s": seconds,
+        "snapshot_files": len(files),
+        "snapshot_bytes": sum(path.stat().st_size for path in files),
     }
 
 
 def _first_load(cache_manager: CacheManager) -> dict[str, float]:
     loader = _SyntheticLoader(cache_manager)
     return {
-        "load_processed_csv_s": _timed(loader.load_data),
+        "load_processed_s": _timed(loader.load_data),
         "tables_first_access_build_and_persist_s": _timed(
             lambda: (loader.patient_demographics, loader.patient_attributes)
         ),
@@ -161,12 +182,13 @@ def _later_load(cache_manager: CacheManager) -> dict[str, float]:
     }
 
 
-def run(n_patients: int, root: Path) -> dict[str, float | int]:
+def run(n_patients: int, root: Path, layout: str) -> dict[str, Any]:
     # Each stage runs in its own function so the previous stage's data is freed.
     cache_manager = _BenchCacheManager(cache_root=str(root))
     return {
         "patients": n_patients,
-        **_write_cache(cache_manager, n_patients),
+        "layout": layout,
+        **_write_cache(cache_manager, n_patients, layout),
         **_first_load(cache_manager),
         **_later_load(cache_manager),
     }
@@ -177,26 +199,40 @@ def main() -> None:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("--patients", type=int, nargs="+", default=[10_000, 100_000])
+    parser.add_argument(
+        "--layouts",
+        nargs="+",
+        choices=PATIENT_LAYOUTS,
+        default=[PATIENT_PARQUET_LAYOUT],
+        help="Processed-cache layouts to benchmark.",
+    )
+    parser.add_argument(
+        "--root",
+        type=Path,
+        help="Directory for the temporary caches (default: the system temp dir; "
+        "100k patients in the CSV layout take about 2 GB).",
+    )
     parser.add_argument("--json", type=Path, help="Optional path for JSON results.")
     args = parser.parse_args()
 
     results = []
     for n in args.patients:
-        root = Path(tempfile.mkdtemp(prefix=f"bench_loader_{n}_"))
-        try:
-            result = run(n, root)
-        finally:
-            shutil.rmtree(root, ignore_errors=True)
-        print(
-            json.dumps(
-                {
-                    k: round(v, 3) if isinstance(v, float) else v
-                    for k, v in result.items()
-                }
-            ),
-            flush=True,
-        )
-        results.append(result)
+        for layout in args.layouts:
+            root = Path(tempfile.mkdtemp(prefix=f"bench_loader_{n}_", dir=args.root))
+            try:
+                result = run(n, root, layout)
+            finally:
+                shutil.rmtree(root, ignore_errors=True)
+            print(
+                json.dumps(
+                    {
+                        k: round(v, 3) if isinstance(v, float) else v
+                        for k, v in result.items()
+                    }
+                ),
+                flush=True,
+            )
+            results.append(result)
 
     if args.json:
         args.json.write_text(json.dumps(results, indent=2))

@@ -7,13 +7,17 @@ import json
 import logging
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pytest
 
 from src.data import cache_manager as cache_module
 from src.data.cache_manager import (
     CURRENT_SNAPSHOT_FILE,
+    PATIENT_BATCHES_DIRNAME,
     PATIENT_CSV_LAYOUT,
+    PATIENT_LAYOUTS,
+    PATIENT_PARQUET_LAYOUT,
     SNAPSHOT_FORMAT_VERSION,
     SNAPSHOT_MANIFEST_FILE,
     SNAPSHOTS_DIRNAME,
@@ -55,16 +59,15 @@ def test_save_publishes_a_snapshot_with_manifest(manager: CacheManager) -> None:
     assert snapshot.path == root / SNAPSHOTS_DIRNAME / snapshot.snapshot_id
     manifest = json.loads((snapshot.path / SNAPSHOT_MANIFEST_FILE).read_text())
     assert manifest["format_version"] == SNAPSHOT_FORMAT_VERSION
-    assert manifest["layout"] == PATIENT_CSV_LAYOUT
+    assert manifest["layout"] == PATIENT_PARQUET_LAYOUT
     assert manifest["patient_count"] == 2
     assert manifest["dataset"] == DATASET
     assert manifest["glucose_policy"] == root.name
     assert manifest["columns"]["bg_mM"] == "float64"
     assert manifest["created_at"] and manifest["git_commit"]
-    assert sorted(p.name for p in snapshot.path.glob("*.csv")) == [
-        "p1_full.csv",
-        "p2_full.csv",
-    ]
+    batches = snapshot.path / PATIENT_BATCHES_DIRNAME
+    assert [p.name for p in batches.iterdir()] == ["batch-00000.parquet"]
+    assert not list(snapshot.path.glob("*.csv"))
     # Nothing is written directly into the policy directory any more.
     assert not list(root.glob("*.csv"))
 
@@ -79,9 +82,9 @@ def test_snapshot_round_trip_matches_direct_csv_writes(
     for patient_id, frame in data.items():
         frame.to_csv(direct_dir / f"{patient_id}_full.csv", index=True)
 
-    manager.save_full_processed_data(DATASET, data)
+    manager.save_full_processed_data(DATASET, data, layout=PATIENT_CSV_LAYOUT)
     snapshot = manager.current_snapshot(DATASET)
-    assert snapshot is not None
+    assert snapshot is not None and snapshot.layout == PATIENT_CSV_LAYOUT
     loaded = manager.load_processed_data(DATASET)
     assert loaded is not None and sorted(loaded) == ["p1", "p2"]
     for patient_id in data:
@@ -95,26 +98,38 @@ def test_snapshot_round_trip_matches_direct_csv_writes(
     assert manager.load_full_processed_data(DATASET) is not None
 
 
-def test_failed_write_keeps_previous_snapshot(
-    manager: CacheManager, monkeypatch: pytest.MonkeyPatch
+def _save_in_batches_of_one(
+    manager: CacheManager,
+    data: dict[str, pd.DataFrame],
+    layout: str,
+    after_each=lambda patient_id: None,
 ) -> None:
-    manager.save_full_processed_data(DATASET, {"p1": _frame(5.0)})
+    """Save patient by patient (one Parquet file each), calling ``after_each``."""
+    with manager.write_snapshot(DATASET, layout=layout) as writer:
+        writer.batch_rows = 1
+        for patient_id, frame in data.items():
+            writer.write_patient(patient_id, frame)
+            after_each(patient_id)
+
+
+@pytest.mark.parametrize("layout", PATIENT_LAYOUTS)
+def test_failed_write_keeps_previous_snapshot(
+    manager: CacheManager, layout: str
+) -> None:
+    manager.save_full_processed_data(DATASET, {"p1": _frame(5.0)}, layout=layout)
     before = manager.current_snapshot(DATASET)
     assert before is not None
 
-    write_csv = pd.DataFrame.to_csv
-    calls = {"n": 0}
-
-    def _fail_second(self, *args, **kwargs):
-        calls["n"] += 1
-        if calls["n"] == 2:
+    def _fail_after_p1(patient_id: str) -> None:
+        if patient_id == "p1":
             raise OSError("disk full")
-        return write_csv(self, *args, **kwargs)
 
-    monkeypatch.setattr(pd.DataFrame, "to_csv", _fail_second)
     with pytest.raises(OSError, match="disk full"):
-        manager.save_full_processed_data(
-            DATASET, {"p1": _frame(9.0), "p2": _frame(9.0, "p2")}
+        _save_in_batches_of_one(
+            manager,
+            {"p1": _frame(9.0), "p2": _frame(9.0, "p2")},
+            layout,
+            _fail_after_p1,
         )
 
     after = manager.current_snapshot(DATASET)
@@ -144,22 +159,21 @@ def test_failed_table_invalidation_leaves_no_temporary_directory(
     assert [p.name for p in snapshots_dir.iterdir()] == [before.snapshot_id]
 
 
+@pytest.mark.parametrize("layout", PATIENT_LAYOUTS)
 def test_reader_during_rewrite_sees_the_complete_previous_snapshot(
-    manager: CacheManager, monkeypatch: pytest.MonkeyPatch
+    manager: CacheManager, layout: str
 ) -> None:
-    manager.save_full_processed_data(DATASET, {"p1": _frame(5.0), "p2": _frame(6.0)})
-    seen: list[dict[str, pd.DataFrame] | None] = []
-    write_csv = pd.DataFrame.to_csv
-
-    def _read_mid_write(self, *args, **kwargs):
-        seen.append(manager.load_processed_data(DATASET))
-        return write_csv(self, *args, **kwargs)
-
-    monkeypatch.setattr(pd.DataFrame, "to_csv", _read_mid_write)
     manager.save_full_processed_data(
-        DATASET, {"p1": _frame(9.0), "p2": _frame(9.0, "p2"), "p3": _frame(9.0, "p3")}
+        DATASET, {"p1": _frame(5.0), "p2": _frame(6.0)}, layout=layout
     )
-    monkeypatch.undo()
+    seen: list[dict[str, pd.DataFrame] | None] = []
+
+    _save_in_batches_of_one(
+        manager,
+        {"p1": _frame(9.0), "p2": _frame(9.0, "p2"), "p3": _frame(9.0, "p3")},
+        layout,
+        lambda _: seen.append(manager.load_processed_data(DATASET)),
+    )
 
     assert len(seen) == 3
     for data in seen:
@@ -250,16 +264,96 @@ def test_custom_layout_requires_patient_count_and_rejects_csv_reads(
         manager.load_processed_data(DATASET)
 
 
+@pytest.mark.parametrize(
+    ("layout", "damage"),
+    [
+        (PATIENT_CSV_LAYOUT, lambda path: (path / "p2_full.csv").unlink()),
+        (
+            PATIENT_PARQUET_LAYOUT,
+            lambda path: (
+                path / PATIENT_BATCHES_DIRNAME / "batch-00001.parquet"
+            ).unlink(),
+        ),
+        (
+            PATIENT_PARQUET_LAYOUT,
+            lambda path: (
+                path / PATIENT_BATCHES_DIRNAME / "batch-00001.parquet"
+            ).write_bytes(b"not parquet"),
+        ),
+    ],
+    ids=["csv-file-removed", "batch-removed", "batch-corrupt"],
+)
+def test_damaged_snapshot_reads_as_missing(
+    manager: CacheManager, layout: str, damage
+) -> None:
+    """A file removed or corrupted by hand: reprocess rather than load a partial dataset."""
+    _save_in_batches_of_one(manager, {"p1": _frame(5.0), "p2": _frame(6.0)}, layout)
+    snapshot = manager.current_snapshot(DATASET)
+    assert snapshot is not None
+    assert manager.load_processed_data(DATASET) is not None
+    damage(snapshot.path)
+    assert manager.load_processed_data(DATASET) is None
+
+
+def _rewrite_batch_metadata(path: Path, change) -> None:
+    import pyarrow.parquet as pq
+
+    batch = path / PATIENT_BATCHES_DIRNAME / "batch-00001.parquet"
+    table = pq.read_table(batch)
+    key = b"glucofoundry.patients"
+    metadata = dict(table.schema.metadata or {})
+    value = json.loads(metadata.pop(key))
+    value = change(value)
+    if value is not None:
+        metadata[key] = json.dumps(value).encode()
+    pq.write_table(table.replace_schema_metadata(metadata), batch)
+
+
+def _set_patient(field: int, value):
+    def change(meta):
+        meta["patients"][0][field] = value
+        return meta
+
+    return change
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda meta: None,  # metadata removed
+        lambda meta: {"patients": meta["patients"]},  # no schemas
+        _set_patient(1, 1),  # fewer rows than the file holds
+        _set_patient(1, "3"),  # row count not an integer
+        _set_patient(2, 7),  # schema index out of range
+        lambda meta: {**meta, "patients": [meta["patients"][0][:2]]},
+    ],
+    ids=[
+        "no-metadata",
+        "no-schemas",
+        "row-total",
+        "row-type",
+        "schema-index",
+        "short-entry",
+    ],
+)
+def test_batch_metadata_that_does_not_describe_the_file_reads_as_missing(
+    manager: CacheManager, change
+) -> None:
+    _save_in_batches_of_one(
+        manager, {"p1": _frame(5.0), "p2": _frame(6.0)}, PATIENT_PARQUET_LAYOUT
+    )
+    snapshot = manager.current_snapshot(DATASET)
+    assert snapshot is not None
+    _rewrite_batch_metadata(snapshot.path, change)
+    assert manager.load_processed_data(DATASET) is None
+
+
 def test_unusable_snapshots_read_as_missing(manager: CacheManager) -> None:
     manager.save_full_processed_data(DATASET, {"p1": _frame(5.0), "p2": _frame(6.0)})
     snapshot = manager.current_snapshot(DATASET)
     assert snapshot is not None
     manifest_path = snapshot.path / SNAPSHOT_MANIFEST_FILE
     manifest = json.loads(manifest_path.read_text())
-
-    # A patient file removed by hand: reprocess rather than load a partial dataset.
-    (snapshot.path / "p2_full.csv").unlink()
-    assert manager.load_processed_data(DATASET) is None
 
     # Written by code with another snapshot format.
     manifest_path.write_text(json.dumps({**manifest, "format_version": 0}))
@@ -297,6 +391,226 @@ def test_saving_advances_patient_table_generation(manager: CacheManager) -> None
     before = manager.patient_tables_generation(DATASET)
     manager.save_full_processed_data(DATASET, {"p1": _frame(5.0)})
     assert manager.patient_tables_generation(DATASET) != before
+
+
+# ---------------------------------------------------------------------------
+# Batched Parquet layout.
+# ---------------------------------------------------------------------------
+
+
+def _mixed_patients() -> dict[str, pd.DataFrame]:
+    """Patients whose columns differ in presence, order and dtype."""
+    index = pd.date_range("2024-01-01", periods=4, freq="5min", name="datetime")
+    return {
+        "p1": pd.DataFrame(
+            {
+                "patient_id": "p1",
+                "bg_mM": [5.0, 6.0, 7.0, 8.0],
+                "steps": [1, 2, 3, 4],  # int64, widened to float beside p10
+                "bolus_type": [np.nan] * 4,  # all-missing float beside p10's text
+                "exercising": [True, False, True, True],  # absent for p10
+            },
+            index=index,
+        ),
+        "p10": pd.DataFrame(
+            {
+                "bolus_type": ["normal", None, "square", "normal"],
+                "patient_id": "p10",
+                "steps": [1.5, np.nan, 3.0, 4.0],
+                "bg_mM": [5.0, np.nan, 7.0, 8.0],
+            },
+            index=index,
+        ),
+        "p2": pd.DataFrame(
+            {"patient_id": "p2", "bg_mM": [1.0, 2.0], "steps": [7, 8]},
+            index=pd.DatetimeIndex(["2024-02-01 00:00", "2024-02-01 00:05"]),
+        ),
+    }
+
+
+@pytest.mark.parametrize(
+    "batch_rows", [1, 1_000_000], ids=["file-per-patient", "one-file"]
+)
+def test_parquet_round_trip_is_exact(manager: CacheManager, batch_rows: int) -> None:
+    """Each patient comes back with its own columns, order, dtypes and index."""
+    data = _mixed_patients()
+    with manager.write_snapshot(DATASET) as writer:
+        writer.batch_rows = batch_rows
+        writer.write_patients(data)
+    snapshot = writer.snapshot
+    assert snapshot is not None
+    files = list((snapshot.path / PATIENT_BATCHES_DIRNAME).iterdir())
+    assert len(files) == (3 if batch_rows == 1 else 1)
+
+    loaded = manager.load_processed_data(DATASET)
+    assert loaded is not None
+    for patient_id, frame in data.items():
+        expected = frame.rename_axis("datetime")  # the index is always named datetime
+        pd.testing.assert_frame_equal(loaded[patient_id], expected, check_freq=False)
+
+
+def test_parquet_keeps_integers_float64_cannot_represent(
+    manager: CacheManager,
+) -> None:
+    """Gaps must not route large integers (e.g. nanosecond times) through float64."""
+    index = pd.date_range("2024-01-01", periods=2, freq="5min", name="datetime")
+    big = 2**53 + 1
+    data = {
+        "p1": pd.DataFrame(
+            {"bg_mM": [5.0, 6.0], "t": np.array([big, -big], dtype="int64")},
+            index=index,
+        ),
+        "p2": pd.DataFrame({"bg_mM": [5.0, 6.0]}, index=index),
+        "p3": pd.DataFrame({"bg_mM": [5.0, 6.0], "t": [np.nan, np.nan]}, index=index),
+        "p4": pd.DataFrame(
+            {"bg_mM": [5.0, 6.0], "t": pd.array([big, None], dtype="Int64")},
+            index=index,
+        ),
+    }
+    manager.save_full_processed_data(DATASET, data)
+    loaded = manager.load_processed_data(DATASET)
+    assert loaded is not None
+    for patient_id, frame in data.items():
+        pd.testing.assert_frame_equal(loaded[patient_id], frame, check_freq=False)
+
+
+@pytest.mark.parametrize(
+    "batch_rows", [1, 1_000_000], ids=["file-per-patient", "one-file"]
+)
+def test_parquet_restores_nullable_dtypes(
+    manager: CacheManager, batch_rows: int
+) -> None:
+    """Nullable pandas dtypes (e.g. Tamborlane's Int8 flags) come back as written."""
+    index = pd.date_range("2024-01-01", periods=3, freq="5min", name="datetime")
+    data = {
+        "p1": pd.DataFrame(
+            {
+                "flag": pd.array([1, None, 0], dtype="Int8"),
+                "ok": pd.array([True, None, False], dtype="boolean"),
+                "dose": pd.array([1.5, None, 2.0], dtype="Float64"),
+            },
+            index=index,
+        ),
+        "p2": pd.DataFrame(
+            {
+                "flag": pd.array([1, 1, 0], dtype="Int8"),
+                "ok": pd.array([True, True, False], dtype="boolean"),
+                "dose": [1.0, 2.0, np.nan],  # plain float beside p1's Float64
+            },
+            index=index,
+        ),
+    }
+    with manager.write_snapshot(DATASET) as writer:
+        writer.batch_rows = batch_rows
+        writer.write_patients(data)
+    loaded = manager.load_processed_data(DATASET)
+    assert loaded is not None
+    for patient_id, frame in data.items():
+        pd.testing.assert_frame_equal(loaded[patient_id], frame, check_freq=False)
+
+
+def test_parquet_returns_patients_in_the_csv_cache_order(manager: CacheManager) -> None:
+    """Holdout selection samples from key order, so it must not change with the layout."""
+    data = {pid: _frame(5.0, pid) for pid in ["p2", "p1", "p10", "p1_a", "a"]}
+    manager.save_full_processed_data(DATASET, data, layout=PATIENT_CSV_LAYOUT)
+    csv_order = list(manager.load_processed_data(DATASET) or {})
+    manager.save_full_processed_data(DATASET, data)
+    parquet_order = list(manager.load_processed_data(DATASET) or {})
+    assert parquet_order == csv_order == ["a", "p10", "p1_a", "p1", "p2"]
+
+
+def test_parquet_keep_columns_reads_only_those_columns(manager: CacheManager) -> None:
+    manager.save_full_processed_data(DATASET, _mixed_patients())
+    loaded = manager.load_processed_data(DATASET, keep_columns=["bg_mM", "exercising"])
+    assert loaded is not None
+    assert list(loaded["p1"].columns) == ["bg_mM", "exercising"]
+    assert list(loaded["p10"].columns) == ["bg_mM"]
+    assert loaded["p1"]["exercising"].dtype == bool
+    assert loaded["p1"].index.name == "datetime"
+
+
+def test_parquet_patients_with_incompatible_columns_go_to_separate_files(
+    manager: CacheManager,
+) -> None:
+    index = pd.date_range("2024-01-01", periods=2, freq="5min", name="datetime")
+    data = {
+        "p1": pd.DataFrame({"bg_mM": [5.0, 6.0], "device": [1.0, 2.0]}, index=index),
+        "p2": pd.DataFrame({"bg_mM": [5.0, 6.0], "device": ["a", "b"]}, index=index),
+    }
+    manager.save_full_processed_data(DATASET, data)
+    snapshot = manager.current_snapshot(DATASET)
+    assert snapshot is not None
+    assert len(list((snapshot.path / PATIENT_BATCHES_DIRNAME).iterdir())) == 2
+    assert snapshot.manifest["columns"]["device"] == "mixed"
+    loaded = manager.load_processed_data(DATASET)
+    assert loaded is not None
+    for patient_id, frame in data.items():
+        pd.testing.assert_frame_equal(loaded[patient_id], frame, check_freq=False)
+
+
+@pytest.mark.parametrize("name", [None, ("a", "b"), pd.Timestamp("2024-01-01")])
+def test_parquet_accepts_any_index_name(manager: CacheManager, name: object) -> None:
+    frame = _frame(5.0)
+    frame.index.name = name
+    manager.save_full_processed_data(DATASET, {"p1": frame})
+    loaded = manager.load_full_processed_data(DATASET)
+    assert loaded is not None
+    pd.testing.assert_frame_equal(
+        loaded["p1"], _frame(5.0), check_dtype=False, check_freq=False
+    )
+
+
+def test_parquet_index_is_normalised_like_the_csv_cache(manager: CacheManager) -> None:
+    times = pd.date_range("2024-01-01", periods=2, freq="5min")
+    data = {
+        # datetime as a column beside a default index
+        "p1": pd.DataFrame({"datetime": times, "bg_mM": [5.0, 6.0]}),
+        # datetime both as the index and as a column
+        "p2": pd.DataFrame(
+            {"datetime": times, "bg_mM": [5.0, 6.0]},
+            index=pd.DatetimeIndex(times, name="datetime"),
+        ),
+        # unnamed DatetimeIndex
+        "p3": pd.DataFrame({"bg_mM": [5.0, 6.0]}, index=pd.DatetimeIndex(times)),
+    }
+    manager.save_full_processed_data(DATASET, data)
+    loaded = manager.load_processed_data(DATASET)
+    assert loaded is not None
+    for patient_id in data:
+        frame = loaded[patient_id]
+        assert list(frame.columns) == ["bg_mM"], patient_id
+        assert (
+            isinstance(frame.index, pd.DatetimeIndex) and frame.index.name == "datetime"
+        )
+        assert list(frame.index) == list(times)
+
+
+@pytest.mark.parametrize(
+    "frame",
+    [
+        pd.DataFrame({0: [1.0]}),
+        pd.DataFrame({"__index__": [1.0]}),
+        pd.DataFrame([[1.0, 2.0]], columns=["a", "a"]),
+        pd.DataFrame(
+            {"a": [1.0]},
+            index=pd.MultiIndex.from_tuples([("x", 1)]),
+        ),
+        pd.DataFrame({"mixed": pd.Series([1, "a"], dtype=object)}),
+    ],
+    ids=[
+        "non-string-column",
+        "reserved-column",
+        "duplicate-columns",
+        "multiindex",
+        "mixed-object",
+    ],
+)
+def test_parquet_rejects_frames_it_cannot_store_faithfully(
+    manager: CacheManager, frame: pd.DataFrame
+) -> None:
+    with pytest.raises(ValueError, match="Cannot cache"):
+        manager.save_full_processed_data(DATASET, {"p1": frame})
+    assert manager.current_snapshot(DATASET) is None
 
 
 # ---------------------------------------------------------------------------

@@ -93,8 +93,10 @@ src/data/diabetes_datasets/<name>/
     `self.cache_manager.ensure_raw_data(self.dataset_name, self.dataset_config)`
     and reads them;
   - `_process_and_cache_data()`: cleans every patient, saves the result with
-    `self.cache_manager.save_full_processed_data(...)`, and returns it. Never
-    write into the processed directory yourself. A loader that needs its own
+    `self.cache_manager.save_full_processed_data(...)`, and returns it. The
+    Parquet cache needs unique string column names, a single-level index, and
+    no `object` column that mixes numbers and text. Never write into the
+    processed directory yourself. A loader that needs its own
     file layout writes inside `self.cache_manager.write_snapshot(...)` (see
     [processed snapshots](../cache-system.md#processed-snapshots)).
 - In `__init__`, set `use_cached`, `keep_columns`, `cache_manager`

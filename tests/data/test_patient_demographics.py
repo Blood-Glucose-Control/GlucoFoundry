@@ -422,19 +422,21 @@ def test_reordered_column_map_does_not_reuse_tables(tmp_path) -> None:
 def test_saving_processed_data_advances_generation_after_writing(
     tmp_path, monkeypatch
 ) -> None:
+    import pyarrow.parquet as pq
+
     from src.data.cache_manager import CacheManager
 
     cache_manager = CacheManager(cache_root=str(tmp_path))
     seen_while_writing: list[str] = []
-    write_csv = pd.DataFrame.to_csv
+    write_table = pq.write_table
 
-    def _record_generation(self, *args, **kwargs):
+    def _record_generation(*args, **kwargs):
         seen_while_writing.append(
             cache_manager.patient_tables_generation("aleppo_2017")
         )
-        return write_csv(self, *args, **kwargs)
+        return write_table(*args, **kwargs)
 
-    monkeypatch.setattr(pd.DataFrame, "to_csv", _record_generation)
+    monkeypatch.setattr(pq, "write_table", _record_generation)
     cache_manager.save_full_processed_data("aleppo_2017", {"p1": _patient_frame()})
     current = cache_manager.patient_tables_generation("aleppo_2017")
     assert seen_while_writing and current not in seen_while_writing
@@ -465,6 +467,7 @@ def test_reprocessing_during_cache_read_does_not_reuse_stale_tables(tmp_path) ->
 def test_interrupted_processed_writes_still_advance_generation(
     tmp_path, monkeypatch
 ) -> None:
+    import pyarrow.parquet as pq
     import pytest
 
     from src.data.cache_manager import CacheManager
@@ -472,13 +475,13 @@ def test_interrupted_processed_writes_still_advance_generation(
     cache_manager = CacheManager(cache_root=str(tmp_path))
     seen_while_writing: list[str] = []
 
-    def _fail_write(self, *args, **kwargs):
+    def _fail_write(*args, **kwargs):
         seen_while_writing.append(
             cache_manager.patient_tables_generation("aleppo_2017")
         )
         raise OSError("disk full")
 
-    monkeypatch.setattr(pd.DataFrame, "to_csv", _fail_write)
+    monkeypatch.setattr(pq, "write_table", _fail_write)
     with pytest.raises(OSError):
         cache_manager.save_full_processed_data("aleppo_2017", {"p1": _patient_frame()})
     assert (
