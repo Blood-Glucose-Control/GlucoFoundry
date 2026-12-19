@@ -54,7 +54,8 @@ from src.data.dataset_configs import list_available_datasets
 
 list_available_datasets()
 # ['aleppo_2017', 'big_ideas', 'brown_2019', 'but_cgm', 'cgmacros',
-#  'colas_2019', 'hall_2018', 'lynch_2022', 'metabonet', 'tamborlane_2008']
+#  'colas_2019', 'hall_2018', 'lynch_2022', 'metabonet', 'sugimoto_2025',
+#  'tamborlane_2008']
 ```
 
 ## Data Format Standardization
