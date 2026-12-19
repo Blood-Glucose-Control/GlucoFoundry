@@ -61,6 +61,16 @@ INTERVAL = "5min"
 
 # Folder inside cache/data/cgmacros/raw/ that holds CGMacros-XXX/ and bio.csv
 RAW_SUBDIR = "CGMacros"
+BIO_FILENAME = "bio.csv"
+
+# bio.csv column (after stripping whitespace) -> canonical demographic field
+BIO_COLUMNS: dict[str, str] = {
+    "Age": "age_years",
+    "Gender": "sex",
+    "BMI": "bmi",
+    "A1c PDL (Lab)": "hba1c_pct",
+    "Self-identify": "ethnicity",
+}
 
 # Raw glucose column -> output column (mg/dL). bg_mM is computed from Dexcom.
 SENSOR_COLUMNS: dict[str, str] = {
@@ -165,6 +175,37 @@ def load_raw_cgmacros_data(data_dir: Path) -> dict[str, pd.DataFrame]:
     }
     logger.info(f"CGMacros loaded raw data for {len(raw)} participants")
     return raw
+
+
+def diabetes_type_from_hba1c(hba1c_pct: float) -> str:
+    """Diabetes status by the source's own HbA1c rule (Das et al. 2025).
+
+    The source counts > 6.4% as type 2 diabetes, not the ADA's >= 6.5%.
+    """
+    if pd.isna(hba1c_pct):
+        return "unknown"
+    if hba1c_pct < 5.7:
+        return "normoglycemic"
+    if hba1c_pct <= 6.4:
+        return "prediabetes"
+    return "t2d"
+
+
+def load_demographics(bio_path: Path) -> dict[str, dict[str, object]]:
+    """Read ``bio.csv`` into canonical demographic fields per patient ID.
+
+    ``diabetes_type`` is derived from HbA1c, because the file has no status
+    column (see :func:`diabetes_type_from_hba1c`).
+    """
+    bio = pd.read_csv(bio_path)
+    bio.columns = [str(c).strip() for c in bio.columns]  # e.g. 'Self-identify '
+    fields = bio.loc[:, list(BIO_COLUMNS)].rename(columns=BIO_COLUMNS)
+    fields["age_years"] = fields["age_years"].astype(float)
+    for col in ("sex", "ethnicity"):
+        fields[col] = fields[col].str.strip()
+    fields["diabetes_type"] = fields["hba1c_pct"].map(diabetes_type_from_hba1c)
+    patient_ids = [format_patient_id(DATASET_NAME, subject) for subject in bio.subject]
+    return dict(zip(patient_ids, fields.to_dict("records")))
 
 
 # ==================== Cleaning ====================

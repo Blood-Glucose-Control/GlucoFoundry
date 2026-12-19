@@ -7,10 +7,12 @@ import pandas as pd
 import pytest
 
 from src.data.cache_manager import CacheManager
+from src.data.dataset_configs import get_dataset_config
 from src.data.diabetes_datasets.cgmacros import cgmacros as cgmacros_module
 from src.data.diabetes_datasets.cgmacros.cgmacros import CGMacrosDataLoader
 from src.data.diabetes_datasets.cgmacros.data_cleaner import (
     clean_participant_data,
+    load_demographics,
     read_participant_csv,
     recover_real_readings,
 )
@@ -136,6 +138,54 @@ def test_clean_participant_data_column_variants(tmp_path: Path):
     assert out["step_count"].iloc[0] == 50  # summed over 5 minutes
 
 
+def _write_bio(path: Path, rows: list[tuple]) -> None:
+    """A bio.csv with the real file's trailing spaces and duplicate columns."""
+    header = (
+        "subject,Age,Gender,BMI,Body weight ,Height ,Self-identify ,"
+        "A1c PDL (Lab),Time (t), #2 Contour Fingerstick GLU,Time (t)"
+    )
+    lines = [
+        f"{subject},{age},{sex},{bmi},150,65,{ethnicity},{a1c},9:40,73,12:11"
+        for subject, age, sex, bmi, ethnicity, a1c in rows
+    ]
+    path.write_text("\n".join([header, *lines]) + "\n", encoding="utf-8")
+
+
+def test_load_demographics(tmp_path: Path):
+    _write_bio(tmp_path / "bio.csv", [(1, 27, "M", 22.3, "Hispanic/Latino ", 5.4)])
+
+    assert load_demographics(tmp_path / "bio.csv") == {
+        "cgm_1": {
+            "age_years": 27.0,
+            "sex": "M",
+            "bmi": 22.3,
+            "hba1c_pct": 5.4,
+            "ethnicity": "Hispanic/Latino",
+            "diabetes_type": "normoglycemic",
+        }
+    }
+
+
+@pytest.mark.parametrize(
+    ("a1c", "expected"),
+    [
+        (5.6, "normoglycemic"),
+        (5.7, "prediabetes"),
+        (6.4, "prediabetes"),
+        (6.5, "t2d"),
+        ("", "unknown"),
+    ],
+)
+def test_diabetes_type_follows_the_source_hba1c_rule(
+    tmp_path: Path, a1c: object, expected: str
+):
+    _write_bio(tmp_path / "bio.csv", [(49, 50, "F", 30, "White", a1c)])
+
+    assert load_demographics(tmp_path / "bio.csv")["cgm_49"]["diabetes_type"] == (
+        expected
+    )
+
+
 def test_loader_processes_and_reloads_cache(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
@@ -147,6 +197,10 @@ def test_loader_processes_and_reloads_cache(
         raw = _participant_frame()
         raw.to_csv(folder / f"CGMacros-{num:03d}.csv", index=False)
         _write_photos(raw, folder)
+    _write_bio(
+        root / "bio.csv",
+        [(1, 27, "M", 22.3, "White", 5.4), (2, 60, "F", 31.0, "Black", 7.1)],
+    )
     monkeypatch.setattr(cgmacros_module, "get_cache_manager", lambda: cm)
 
     loader = CGMacrosDataLoader(use_cached=False, parallel=False)
@@ -159,3 +213,45 @@ def test_loader_processes_and_reloads_cache(
     cached = CGMacrosDataLoader(use_cached=True)
     assert cached.processed_data is not None
     assert sorted(cached.processed_data) == ["cgm_1", "cgm_2"]
+
+    for source in (loader, cached):
+        demographics = source.patient_demographics
+        assert demographics["diabetes_type"].to_dict() == {
+            "cgm_1": "normoglycemic",
+            "cgm_2": "t2d",
+        }
+        assert demographics["sex"].to_dict() == {"cgm_1": "M", "cgm_2": "F"}
+        assert demographics["ethnicity"].to_dict() == {
+            "cgm_1": "White",
+            "cgm_2": "Black",
+        }
+        # Age, BMI and HbA1c are time-varying fields in the shared vocabulary
+        attributes = source.patient_attributes.set_index(["patient_id", "field"])
+        assert attributes.loc[("cgm_2", "age_years"), "value"] == 60
+        assert attributes.loc[("cgm_2", "bmi"), "value"] == 31.0
+        assert attributes.loc[("cgm_2", "hba1c_pct"), "value"] == 7.1
+
+
+def test_participant_missing_from_bio_is_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    cm = CacheManager(cache_root=str(tmp_path))
+    root = cm.get_absolute_path_by_type("cgmacros", "raw") / "CGMacros"
+    folder = root / "CGMacros-001"
+    folder.mkdir(parents=True)
+    raw = _participant_frame()
+    raw.to_csv(folder / "CGMacros-001.csv", index=False)
+    _write_photos(raw, folder)
+    _write_bio(root / "bio.csv", [(2, 60, "F", 31.0, "Black", 7.1)])
+    monkeypatch.setattr(cgmacros_module, "get_cache_manager", lambda: cm)
+
+    with pytest.raises(ValueError, match="cgm_1"):
+        CGMacrosDataLoader(use_cached=False, parallel=False)
+
+
+def test_raw_data_without_bio_is_incomplete(tmp_path: Path):
+    cm = CacheManager(cache_root=str(tmp_path))
+    (cm.get_absolute_path_by_type("cgmacros", "raw") / "CGMacros").mkdir(parents=True)
+
+    with pytest.raises(RuntimeError, match="bio.csv"):
+        cm.ensure_raw_data("cgmacros", get_dataset_config("cgmacros"))
