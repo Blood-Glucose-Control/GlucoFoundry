@@ -18,7 +18,7 @@ from .loader_registry import (
     list_available_datasets,
 )
 from .loader_registry import register_dataset as _register_dataset_spec
-from .models import DatasetConfig, DatasetSourceType
+from .models import DatasetConfig, DatasetSourceType, RemoteFile
 
 __all__ = [
     "DatasetConfig",
@@ -29,6 +29,7 @@ __all__ = [
     "TAMBORLANE_2008_CONFIG",
     "METABONET_CONFIG",
     "CGMACROS_CONFIG",
+    "HALL_2018_CONFIG",
     "get_dataset_config",
     "get_dataset_info",
     "list_available_datasets",
@@ -95,6 +96,27 @@ CGMACROS_CONFIG: DatasetConfig = DatasetConfig(
     required_files=["CGMacros", "CGMacros/bio.csv"],
     url="https://physionet.org/content/cgmacros/1.0.0/",
     cache_path="cgmacros",
+)
+
+# Hall 2018 "Glucotypes" dataset
+HALL_2018_CONFIG: DatasetConfig = DatasetConfig(
+    source=DatasetSourceType.URL,
+    description="Hall 2018 (Glucotypes): CGM from 57 adults without a prior diabetes diagnosis, with screening labels",
+    citation="Hall et al. 2018, PLoS Biol 16(7): e2005143, doi:10.1371/journal.pbio.2005143",
+    downloads=[
+        RemoteFile(
+            url="https://doi.org/10.1371/journal.pbio.2005143.s010",
+            sha256="47e837a8622dd5763106de943a7849e265ce9f9ab3d0ac1970b5d4166a85f484",
+            path="pbio.2005143.s010.tsv.gz",
+        ),
+        RemoteFile(
+            url="https://doi.org/10.1371/journal.pbio.2005143.s014",
+            sha256="fa1a43cc870bc4bc98f6af47b5e59e1168d77ec9664a3187cad2b9e623911ad6",
+            path="pbio.2005143.s014.db",
+        ),
+    ],
+    url="https://doi.org/10.1371/journal.pbio.2005143",
+    cache_path="hall_2018",
 )
 
 
