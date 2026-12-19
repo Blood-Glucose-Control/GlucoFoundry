@@ -25,7 +25,7 @@ Apply this checklist whenever a PR:
 - adds or changes a loader package under `src/data/diabetes_datasets/<name>/`;
 - changes dataset configs ([`dataset_configs.py`](/src/data/dataset_configs.py)),
   the loader registry ([`loader_registry.py`](/src/data/loader_registry.py)),
-  patient-ID prefixes ([`patient_id.py`](/src/data/utils/patient_id.py)) or the
+  patient-ID formatting ([`patient_id.py`](/src/data/utils/patient_id.py)) or the
   demographic vocabulary ([`demographics.py`](/src/data/demographics.py)).
 
 ## 1) Admission criteria
@@ -79,8 +79,9 @@ src/data/diabetes_datasets/<name>/
   `cache/data/<name>/raw/`. `CacheManager.ensure_raw_data` checks them and, for
   `MANUAL` sources, raises an error with download instructions when they are
   missing.
-- Add a unique, three-letter patient-ID prefix for the dataset to
-  `DATASET_PREFIXES` in `src/data/utils/patient_id.py`.
+- Declare a unique patient-ID prefix of three lowercase letters as
+  `patient_id_prefix` on the `DatasetSpec` in `register.py`. Registration
+  rejects a malformed or duplicate prefix, so no core module needs editing.
 
 ## 3) Loader contract
 

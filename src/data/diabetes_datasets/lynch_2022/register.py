@@ -34,5 +34,6 @@ register_dataset(
         name="lynch_2022",
         config=LYNCH_2022_CONFIG,
         loader_factory=_build,
+        patient_id_prefix="lyn",
     )
 )

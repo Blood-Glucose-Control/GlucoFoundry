@@ -37,5 +37,6 @@ register_dataset(
         name="tamborlane_2008",
         config=TAMBORLANE_2008_CONFIG,
         loader_factory=_build,
+        patient_id_prefix="tam",
     )
 )
