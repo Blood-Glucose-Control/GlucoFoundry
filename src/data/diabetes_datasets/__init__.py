@@ -8,6 +8,7 @@ from .big_ideas.big_ideas import BigIdeasDataLoader
 from .brown_2019.brown_2019 import Brown2019DataLoader
 from .but_cgm.but_cgm import ButCgmDataLoader
 from .cgmacros.cgmacros import CGMacrosDataLoader
+from .colas_2019.colas_2019 import Colas2019DataLoader
 from .hall_2018.hall_2018 import Hall2018DataLoader
 from .lynch_2022.lynch_2022 import (
     Lynch2022DataLoader,
@@ -28,4 +29,5 @@ __all__ = [
     "Hall2018DataLoader",
     "BigIdeasDataLoader",
     "ButCgmDataLoader",
+    "Colas2019DataLoader",
 ]
