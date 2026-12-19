@@ -79,6 +79,10 @@ src/data/diabetes_datasets/<name>/
   `cache/data/<name>/raw/`. `CacheManager.ensure_raw_data` checks them and, for
   `MANUAL` sources, raises an error with download instructions when they are
   missing.
+- Use `source=DatasetSourceType.URL` for open-access files that scripts can
+  download, and `MANUAL` otherwise. A `URL` config lists each file and its
+  SHA-256 in `downloads`; list only the files the loader reads. See
+  [direct downloads](../cache-system.md#direct-downloads).
 - Declare a unique patient-ID prefix of three lowercase letters as
   `patient_id_prefix` on the `DatasetSpec` in `register.py`. Registration
   rejects a malformed or duplicate prefix, so no core module needs editing.
