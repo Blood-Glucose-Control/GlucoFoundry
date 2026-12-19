@@ -548,6 +548,18 @@ def test_parquet_patients_with_incompatible_columns_go_to_separate_files(
         pd.testing.assert_frame_equal(loaded[patient_id], frame, check_freq=False)
 
 
+@pytest.mark.parametrize("name", [None, ("a", "b"), pd.Timestamp("2024-01-01")])
+def test_parquet_accepts_any_index_name(manager: CacheManager, name: object) -> None:
+    frame = _frame(5.0)
+    frame.index.name = name
+    manager.save_full_processed_data(DATASET, {"p1": frame})
+    loaded = manager.load_full_processed_data(DATASET)
+    assert loaded is not None
+    pd.testing.assert_frame_equal(
+        loaded["p1"], _frame(5.0), check_dtype=False, check_freq=False
+    )
+
+
 def test_parquet_index_is_normalised_like_the_csv_cache(manager: CacheManager) -> None:
     times = pd.date_range("2024-01-01", periods=2, freq="5min")
     data = {

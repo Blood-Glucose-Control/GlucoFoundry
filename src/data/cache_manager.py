@@ -316,7 +316,6 @@ def _patient_table(
     spec = {
         "columns": columns,
         "dtypes": dtypes,
-        "index_name": frame.index.name,
         "index_dtype": str(frame.index.dtype),
     }
     rows = len(frame)
@@ -403,7 +402,6 @@ def _batch_metadata(path: Path, schema: pa.Schema, num_rows: int) -> dict[str, A
                 and isinstance(dtypes, list)
                 and len(columns) == len(dtypes)
                 and isinstance(spec["index_dtype"], str)
-                and "index_name" in spec
             ):
                 raise _DamagedBatchError(f"malformed schema entry {spec!r}")
         total = 0
@@ -494,21 +492,18 @@ def _read_patient_batch(
                 if positions == list(range(combined.shape[1]))
                 else positions,
                 casts,
-                spec["index_name"],
                 _restorable_dtype(spec["index_dtype"], all_index.dtype),
             )
         )
     out: dict[str, pd.DataFrame] = {}
     start = 0
     for patient_id, rows, spec_id in metadata["patients"]:
-        positions, casts, index_name, index_cast = plans[spec_id]
+        positions, casts, index_cast = plans[spec_id]
         stop = start + rows
         frame = combined.iloc[start:stop, positions].copy()
         for column, dtype in casts:
             frame[column] = _cast_or_keep(frame[column], dtype)
-        frame.index = _cast_or_keep(all_index[start:stop], index_cast).rename(
-            index_name
-        )
+        frame.index = _cast_or_keep(all_index[start:stop], index_cast)
         out[str(patient_id)] = _with_datetime_index(frame, path)
         start = stop
     return out
