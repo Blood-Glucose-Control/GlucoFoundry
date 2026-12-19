@@ -68,6 +68,14 @@ def test_hpo_sweep_syncs_parent_and_nested_trial_runs(tmp_path, monkeypatch) -> 
     assert "alpha" in sample.data.params
     assert "rmse" in sample.data.metrics
 
+    # So is the compute block: each trial names the study its budget belongs to.
+    budget = "compute.hpo_budget_ref"
+    assert {r.data.params[f"{budget}.study_name"] for r in nested} == {
+        "example_ridge_track"
+    }
+    assert {r.data.params[f"{budget}.trial_number"] for r in nested} == {"0", "1", "2"}
+    assert "compute.hardware.gpu_available" in sample.data.params
+
 
 def test_hpo_sweep_is_noop_without_flag(tmp_path, monkeypatch) -> None:
     """Without GLUCOFOUNDRY_MLFLOW the sweep logs nothing to MLflow."""

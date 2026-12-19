@@ -15,9 +15,11 @@ from typing import Any, Mapping, Sequence
 
 from ...utils import get_git_branch, get_git_commit_hash, is_git_dirty
 from ...utils.unit import GLUCOSE_CONVERSION_POLICY
+from .compute import build_compute_block
 
 #: Version of the run-manifest schema this module emits.
-MANIFEST_SCHEMA_VERSION = "2.0"
+#: 2.1 adds the ``compute`` block (see :mod:`.compute`); readers accept 2.0.
+MANIFEST_SCHEMA_VERSION = "2.1"
 
 
 def utc_now() -> datetime:
@@ -217,8 +219,13 @@ def build_run_manifest(
     metrics_history: Sequence[Mapping[str, Any]] | None = None,
     status: str = "success",
     failure_message: str | None = None,
+    compute: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Build the canonical run-manifest payload for an experiment run."""
+    """Build the canonical run-manifest payload for an experiment run.
+
+    ``compute`` is a block from :func:`.compute.build_compute_block`; when
+    omitted, one with only the detected hardware is recorded.
+    """
     if status not in {"success", "failed", "interrupted"}:
         raise ValueError(f"Unsupported run-manifest status: {status}")
 
@@ -261,6 +268,7 @@ def build_run_manifest(
         "metrics_history": [dict(record) for record in metrics_history or []],
         "status": status,
         "failure_message": failure_message,
+        "compute": dict(compute) if compute is not None else build_compute_block(),
     }
 
 

@@ -41,7 +41,11 @@ commit, wall time and trial numbers on the study, and
 python -m experiments.nocturnal.hpo.<family>.study budget --study-name <name>
 ```
 
-prints the planned and spent budget as JSON. `--set key=value` overrides any
+prints the planned and spent budget as JSON, including the size of the search
+space the trials sampled (`search_space`: dimensions, how many are continuous,
+and the number of configurations when all are finite). Nocturnal trials also
+record `n_parameters` (or `parameter_count_reason`), `fit_seconds` and
+`eval_seconds`. `--set key=value` overrides any
 config value (dotted keys, YAML values), e.g. `--set data.validation.seed=7`.
 Repeating a key keeps the last value; setting both a key and a key inside it
 (`--set data=null --set data.validation.seed=7`) is an error.

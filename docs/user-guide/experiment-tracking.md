@@ -15,7 +15,7 @@ run manifest at:
 <workflow_output_dir>/run_manifest.json
 ```
 
-It is written by `src/workflows/runtime/manifest.py` (schema version `2.0`) and
+It is written by `src/workflows/runtime/manifest.py` (schema version `2.1`) and
 captures:
 
 - **Identity** — `run_id`, optional `parent_run_id`, `workflow_name`, `workflow_version`
@@ -29,6 +29,8 @@ captures:
 - **Result summary** — `key_metrics`, tidy `metrics_history`
   (`{step, epoch, split, metric, value}` records), and `status`
   (`success` / `failed` / `interrupted`)
+- **Compute** (2.1) — `compute`: the model's parameter count, phase timings,
+  hardware and optional compute proxy and HPO budget reference (see below)
 
 See the [Repository Design Handbook §12](../architecture/repository-design-handbook.md)
 for the authoritative, field-by-field schema.
@@ -36,6 +38,38 @@ for the authoritative, field-by-field schema.
 The manifest is the **tool-agnostic source of truth**; any experiment-tracking
 backend is an *optional* sync target that projects these fields — never the
 contract.
+
+### The compute block
+
+Schema 2.1 adds `compute`, so results can be compared against what they cost:
+
+- `n_parameters` and `n_trainable_parameters` count the network that ran
+  (`parameter_count_method` says where the count came from).
+  `n_trainable_parameters` counts parameters with gradients enabled, so a LoRA
+  fine-tune reports its adapters, and zero-shot inference reports the same as
+  `n_parameters`, since nothing is frozen. When no network is reachable, or
+  counts aren't comparable (tree ensembles, per-series statistical fits), both
+  are `null` and `parameter_count_reason` says why. Naive baselines report 0.
+  Foundation models' pretraining compute is not included.
+- `timings`: wall-clock phases in seconds. Nocturnal evaluation records
+  `load_seconds` (building or loading the model; zero-shot pipelines load
+  lazily, so their loading lands in the next phase), `data_load_seconds` and
+  `evaluate_seconds` (episodes, prediction and metrics). The forecasting
+  workflow records `fit_seconds` for the training step and `resumed_fit_seconds`
+  for the resumed training step, each including that step's evaluation; a model
+  from a run with both cost their sum. HPO trial manifests carry the trial's
+  `fit_seconds` and `evaluate_seconds`.
+- `hardware`: GPU availability, count and names, and `CUDA_VISIBLE_DEVICES`.
+  Wall-clock times on a shared machine are noisy; compare them on the same
+  hardware.
+- `compute_proxy`: `{kind, value, method}`, such as forward FLOPs per
+  episode, or `null`.
+- `hpo_budget_ref`: `{study_name, storage, trial_number}` when the evaluated
+  config came from a sweep (read from the `.provenance.json` that
+  `export_best` writes next to the model YAML), or `null`.
+
+Manifests with schema 2.0 have no `compute` block; the readers and the CLI
+still load them and leave the compute columns empty.
 
 ## Listing and comparing runs — `glucofoundry runs`
 
@@ -52,6 +86,11 @@ glucofoundry runs list --status success --sort-by rmse --metrics rmse,mae
 glucofoundry runs best --metric rmse
 glucofoundry runs best --metric auroc --maximize
 ```
+
+The table shows `n_parameters` and `gpu_name` next to each run. CSV output also
+includes `n_trainable_parameters`, `fit_seconds`, `evaluate_seconds`,
+`compute_proxy_kind` and `compute_proxy_value`; JSON includes every summary
+field.
 
 By default it scans `GLUCOFOUNDRY_ARTIFACTS_ROOT` (or the repository
 `experiments/` directory). Malformed manifests are skipped with a warning, so
@@ -90,8 +129,11 @@ a local `mlruns` file store under the manifest's artifact root or
 directory when neither is set. The sync is **idempotent**: runs are
 deduplicated by a `glucofoundry_run_id` tag, so re-syncing the same manifest
 updates one run instead of creating duplicates. Params, `key_metrics`, stepped
-`metrics_history`, provenance/execution tags, and output artifacts are
-projected; `interrupted` runs map to MLflow `KILLED`. When a checkpoint is
+`metrics_history`, provenance/execution tags, the compute block, and output
+artifacts are projected; `interrupted` runs map to MLflow `KILLED`. From the
+compute block, parameter counts, timings and the compute proxy (named by its
+`kind`) become metrics; hardware, counting methods and the HPO budget reference
+become `compute.*` params. When a checkpoint is
 present and the backend supports a registry, the model is registered
 best-effort (the default local file store has no registry, so that step is
 skipped gracefully).
@@ -108,6 +150,6 @@ export MLFLOW_TRACKING_URI=./mlruns   # optional; defaults to a local file store
 ```
 
 Each study emits one parent MLflow run with one nested run per trial (the
-trial's params and primary metric). Pruned trials are recorded as `KILLED`,
+trial's params, primary metric and compute block). Pruned trials are recorded as `KILLED`,
 distinct from genuine failures. When the flag is unset or the `[tracking]`
 extra is not installed, sweeps run exactly as before.

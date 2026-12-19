@@ -96,7 +96,7 @@ Nocturnal visualization helpers live in
 ## Canonical run manifest
 
 The maintained forecasting training and nocturnal evaluation workflows emit a
-canonical run manifest (schema `2.0`) at `<workflow_output_dir>/run_manifest.json`.
+canonical run manifest (schema `2.1`) at `<workflow_output_dir>/run_manifest.json`.
 It is the tool-agnostic source of truth for a run — identity, timing, code
 provenance, execution context, inputs (config paths + content-hash data
 snapshot ids), the resolved runtime config, outputs, and the result summary

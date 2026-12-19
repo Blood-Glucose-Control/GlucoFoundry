@@ -82,6 +82,33 @@ def test_runs_list_filters_by_status(tmp_path, capsys) -> None:
     assert "ok" not in out.replace("workflow_name", "")
 
 
+def test_runs_list_csv_includes_compute_columns(tmp_path, capsys) -> None:
+    import csv
+    import io
+
+    _write(tmp_path, "run-a")
+    rc = cli_main.main(["runs", "list", "--root", str(tmp_path), "--format", "csv"])
+    header = next(csv.reader(io.StringIO(capsys.readouterr().out)))
+
+    assert rc == 0
+    for column in (
+        "n_parameters",
+        "n_trainable_parameters",
+        "fit_seconds",
+        "evaluate_seconds",
+        "gpu_name",
+        "compute_proxy_kind",
+        "compute_proxy_value",
+    ):
+        assert column in header
+
+
+def test_compute_summary_fields_match_compute_summary() -> None:
+    from src.workflows.runtime.compute import COMPUTE_SUMMARY_FIELDS, compute_summary
+
+    assert tuple(compute_summary(None)) == COMPUTE_SUMMARY_FIELDS
+
+
 def test_runs_list_empty_root(tmp_path, capsys) -> None:
     rc = cli_main.main(["runs", "list", "--root", str(tmp_path)])
     out = capsys.readouterr().out

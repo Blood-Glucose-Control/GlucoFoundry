@@ -59,7 +59,10 @@ def select_trial(
 
 
 def build_export(
-    study: optuna.Study, trial: optuna.trial.FrozenTrial
+    study: optuna.Study,
+    trial: optuna.trial.FrozenTrial,
+    *,
+    storage: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Model config and provenance for *trial*.
 
@@ -80,6 +83,7 @@ def build_export(
     budget = summarize_budget(study)
     provenance = {
         "study_name": study.study_name,
+        "storage": storage,
         "model_type": selection["model_type"],
         "trial_number": trial.number,
         "metric_names": study.metric_names,
@@ -197,7 +201,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         }
     )
     study = optuna.load_study(study_name=args.study_name, storage=storage)
-    export = build_export(study, select_trial(study, args.trial))
+    export = build_export(
+        study,
+        select_trial(study, args.trial),
+        storage=str(args.storage or _experiment_storage()),
+    )
     sidecar = write_export(export, args.output, validate=not args.no_validate)
     print(f"Wrote {args.output} and {sidecar}")
     print("Evaluate with flags: " + " ".join(evaluation_flags(export["provenance"])))

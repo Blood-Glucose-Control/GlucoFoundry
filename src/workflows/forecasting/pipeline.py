@@ -14,6 +14,7 @@ import logging
 import os
 import shutil
 import sys
+import time
 import traceback
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -31,6 +32,8 @@ from ...data.preprocessing.dataset_combiner import (
     print_dataset_column_table,
 )
 from ...data.versioning.dataset_registry import DatasetRegistry
+from ...models.parameters import count_parameters
+from ..runtime.compute import build_compute_block
 from ..runtime.hardware import (
     clear_cuda_cache,
 )
@@ -1003,6 +1006,10 @@ def run_with_args(args: argparse.Namespace) -> int:
     exit_code = 1
     train_results: Optional[Dict[str, Any]] = None
     resumed_results: Optional[Dict[str, Any]] = None
+    timings: Dict[str, float] = {}
+    # The run's final model (trained in step 5, loaded in step 6 or resumed in
+    # step 7); the manifest records its parameter count.
+    model: Any = None
 
     validated_request = validate_forecasting_workflow_request(
         {
@@ -1174,6 +1181,7 @@ def run_with_args(args: argparse.Namespace) -> int:
                 failure_message = "Step 5 requires combined training data from step 3."
                 exit_code = 1
                 return exit_code
+            fit_start = time.perf_counter()
             model, config, train_results, model_path = step5_train_model(
                 model_type=args.model_type,
                 combined_data=combined_train_data,
@@ -1186,6 +1194,8 @@ def run_with_args(args: argparse.Namespace) -> int:
                 model_config_overrides=model_config_overrides,
                 experiment=args.experiment,
             )
+            # Model creation, training, saving and the phase's evaluation.
+            timings["fit_seconds"] = time.perf_counter() - fit_start
         else:
             logger.info("Skipping step 5 (training)")
 
@@ -1236,6 +1246,7 @@ def run_with_args(args: argparse.Namespace) -> int:
                     "(step 3), skipping"
                 )
             else:
+                resume_start = time.perf_counter()
                 model, resumed_results, _ = step7_resume_training(
                     model=model,
                     combined_data=combined_train_data,
@@ -1247,6 +1258,8 @@ def run_with_args(args: argparse.Namespace) -> int:
                     model_config_overrides=model_config_overrides,
                     experiment=args.experiment,
                 )
+                # Separate from fit_seconds: the final model cost both.
+                timings["resumed_fit_seconds"] = time.perf_counter() - resume_start
         else:
             logger.info("Skipping step 7 (resume training)")
 
@@ -1334,6 +1347,10 @@ def run_with_args(args: argparse.Namespace) -> int:
             metrics_history=_collect_metrics_history(resumed_results, train_results),
             status=status,
             failure_message=failure_message,
+            compute=build_compute_block(
+                parameters=count_parameters(model) if model is not None else None,
+                timings=timings,
+            ),
         )
         manifest_path = write_run_manifest(output_dir=output_path, manifest=manifest)
         logger.info("Run manifest saved to: %s", manifest_path)

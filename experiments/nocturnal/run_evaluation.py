@@ -36,6 +36,7 @@ import logging
 import os
 import shlex
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -68,11 +69,13 @@ from experiments.nocturnal.storage import (
 from src.data.utils import get_patient_column
 from src.data.versioning.dataset_registry import DatasetRegistry
 from src.experiments.registry import get_experiment_paths
+from src.models.parameters import ParameterCount, count_parameters
 from src.utils import get_git_commit_hash, setup_file_logging
 from src.workflows.forecasting.modeling import (
     create_model_and_config,
     load_model_config_from_yaml,
 )
+from src.workflows.runtime.compute import build_compute_block
 from src.workflows.runtime.manifest import (
     build_run_manifest,
     utc_now,
@@ -437,6 +440,31 @@ def _summarize_eval_metrics(results: Optional[Dict[str, Any]]) -> Dict[str, Any]
     return summary
 
 
+def hpo_budget_ref(model_config: Optional[str]) -> Optional[Dict[str, Any]]:
+    """Point at the sweep a model config came from, via its export sidecar.
+
+    ``experiments.nocturnal.hpo.export_best`` writes ``<config>.provenance.json``
+    next to the YAML; without one the config wasn't selected by a sweep.
+    """
+    if not model_config:
+        return None
+    sidecar = Path(model_config).with_suffix(".provenance.json")
+    if not sidecar.is_file():
+        return None
+    try:
+        provenance = json.loads(sidecar.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        logger.warning("Ignoring unreadable %s: %s", sidecar, exc)
+        return None
+    if not isinstance(provenance, dict):
+        return None
+    return {
+        key: provenance.get(key)
+        for key in ("study_name", "storage", "trial_number")
+        if key in provenance
+    }
+
+
 def main() -> int:
     args = parse_arguments()
     created_at_utc = utc_now()
@@ -446,6 +474,8 @@ def main() -> int:
     results: Optional[Dict[str, Any]] = None
     written_results: Optional[Dict[str, Path]] = None
     resolved_config: Dict[str, Any] = {}
+    timings: Dict[str, float] = {}
+    model: Any = None
     exit_code = 1
 
     # Set CUDA device to avoid DataParallel issues
@@ -516,9 +546,11 @@ def main() -> int:
 
         # Initialize model
         logger.info(f"\n--- Initializing {args.model.upper()} ---")
+        phase_start = time.perf_counter()
         model, config = create_model_and_config(
             args.model, checkpoint=args.checkpoint, **model_kwargs
         )
+        timings["load_seconds"] = time.perf_counter() - phase_start
 
         if args.checkpoint:
             narrow_to_trained_channels(args.model, model)
@@ -555,8 +587,10 @@ def main() -> int:
 
         # Load holdout data
         logger.info("\n--- Loading Holdout Data ---")
+        phase_start = time.perf_counter()
         registry = DatasetRegistry(holdout_config_dir=args.config_dir)
         holdout_data = registry.load_holdout_data_only(args.dataset)
+        timings["data_load_seconds"] = time.perf_counter() - phase_start
 
         patient_col = get_patient_column(holdout_data)
         if args.patients:
@@ -625,6 +659,7 @@ def main() -> int:
 
         # Run nocturnal evaluation
         logger.info("\n--- Running Nocturnal Evaluation ---")
+        phase_start = time.perf_counter()
         results = evaluate_nocturnal_forecasting(
             model=model,
             holdout_data=holdout_data,
@@ -637,6 +672,8 @@ def main() -> int:
             anchor=anchor,
             sleep_evidence=SleepEvidenceConfig(),
         )
+        # Episodes, prediction and metrics (plus DILATE unless disabled).
+        timings["evaluate_seconds"] = time.perf_counter() - phase_start
 
         # Log overall results
         logger.info("\n")
@@ -722,6 +759,16 @@ def main() -> int:
         return exit_code
     finally:
         ended_at_utc = utc_now()
+        # Here, so failed runs record it too, and after any prediction, so
+        # lazily loaded pipelines are counted.
+        parameter_count: Optional[ParameterCount] = None
+        if model is not None:
+            parameter_count = count_parameters(model)
+            logger.info(
+                "Parameters: %s (%s)",
+                parameter_count.total,
+                parameter_count.reason or parameter_count.method,
+            )
         output_paths = _collect_eval_output_paths(
             output_path=output_path,
             checkpoint_path=args.checkpoint,
@@ -761,6 +808,11 @@ def main() -> int:
             key_metrics=_summarize_eval_metrics(results),
             status=status,
             failure_message=failure_message,
+            compute=build_compute_block(
+                parameters=parameter_count,
+                timings=timings,
+                hpo_budget_ref=hpo_budget_ref(args.model_config),
+            ),
         )
         manifest_path = write_run_manifest(output_dir=output_path, manifest=manifest)
         logger.info("Run manifest saved to: %s", manifest_path)

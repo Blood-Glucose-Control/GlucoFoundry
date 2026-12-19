@@ -35,6 +35,7 @@ from experiments.nocturnal.hpo._shared.covariates import (
     covariates_for_input_set,
 )
 from experiments.nocturnal.hpo._shared.data import PATIENT_COL, NocturnalData
+from src.models.parameters import ParameterCount, count_parameters
 from src.workflows.forecasting.modeling import (
     ZERO_SHOT_INFERENCE_MODEL_TYPES,
     ModelFactory,
@@ -148,6 +149,22 @@ def warn_on_sparse_covariates(
     return fractions
 
 
+def _record_parameters(trial: optuna.Trial, model: Any) -> ParameterCount:
+    """Count *model*'s parameters and store the count (or why not) on the trial."""
+    params = count_parameters(model)
+    trial.set_user_attr("parameter_count_method", params.method)
+    if params.total is None:
+        trial.set_user_attr("parameter_count_reason", params.reason)
+    else:
+        trial.set_user_attr("n_parameters", params.total)
+        trial.set_user_attr("n_trainable_parameters", params.trainable)
+        # A lazy pipeline counted before its first prediction left a reason;
+        # Optuna can't delete attrs, so clear it once the recount succeeds.
+        if "parameter_count_reason" in trial.user_attrs:
+            trial.set_user_attr("parameter_count_reason", None)
+    return params
+
+
 def _jsonable(value: Any) -> Any:
     """Make a model kwarg storable as an Optuna user attr (JSON)."""
     if isinstance(value, dict):
@@ -241,6 +258,8 @@ class NocturnalObjective:
                 model.fit(train_data=self.data.train, output_dir=str(trial_dir))
             fitted_at = time.perf_counter()
             trial.set_user_attr("fit_seconds", fitted_at - started)
+            # Before evaluation, so failed evaluations still record the count.
+            params = _record_parameters(trial, model)
 
             results = evaluate_nocturnal_forecasting(
                 model=model,
@@ -252,6 +271,9 @@ class NocturnalObjective:
                 compute_dilate=self.compute_dilate,
             )
             trial.set_user_attr("eval_seconds", time.perf_counter() - fitted_at)
+            if params.total is None:
+                # Zero-shot pipelines load lazily at the first prediction.
+                params = _record_parameters(trial, model)
         finally:
             if not self.keep_models and trial_dir.exists():
                 shutil.rmtree(trial_dir, ignore_errors=True)
