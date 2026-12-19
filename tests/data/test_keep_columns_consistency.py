@@ -207,17 +207,21 @@ def test_load_cached_processed_data_forwards_keep_columns_with_required_columns(
         def __init__(self):
             self.calls = []
 
+        def current_snapshot(self, dataset_name):
+            return "snapshot"
+
         def load_processed_data(
             self,
             dataset_name,
-            file_format="csv",
+            file_format=None,
             keep_columns=None,
+            snapshot=None,
         ):
             self.calls.append(
                 {
                     "dataset_name": dataset_name,
-                    "file_format": file_format,
                     "keep_columns": keep_columns,
+                    "snapshot": snapshot,
                 }
             )
             return {"p001": pd.DataFrame({"bg_mM": [5.5]})}

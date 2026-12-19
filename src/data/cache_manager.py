@@ -35,12 +35,22 @@ Writers build a snapshot in ``snapshots/{id}.tmp/`` (see
 reader therefore never sees a part-written dataset, and a processed cache
 without ``CURRENT`` (including one written before snapshots existed) counts as
 missing.
+
+Processing a dataset holds an exclusive lock on ``processed/{policy}/.lock``
+(:meth:`CacheManager.processing_lock`), so concurrent cold starts process it
+once. Publishing a snapshot also removes abandoned ``.tmp`` directories and
+snapshots superseded more than :data:`SNAPSHOT_RETENTION_SECONDS` ago.
+Per-patient tables derived from a snapshot (demographics, attributes) are
+stored inside it, under ``patient_tables/``, so they can never outlive or
+mismatch the data they were built from.
 """
 
 import json
 import logging
 import os
 import shutil
+import threading
+import time
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -55,6 +65,11 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 from pandas.api.types import pandas_dtype
 
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - non-POSIX platforms
+    fcntl = None  # type: ignore[assignment]
+
 from ..utils.git_info import get_git_commit_hash
 from ..utils.os_helper import get_project_root
 from ..utils.unit import GLUCOSE_CONVERSION_POLICY
@@ -66,12 +81,8 @@ from .dataset_configs import (
 
 logger = logging.getLogger(__name__)
 
-#: Subdirectory of a dataset's processed cache holding persisted patient tables.
+#: Subdirectory of a snapshot holding the patient tables derived from it.
 PATIENT_TABLES_DIRNAME = "patient_tables"
-#: File in :data:`PATIENT_TABLES_DIRNAME` naming the current processed-cache generation.
-PATIENT_TABLES_GENERATION_FILE = "GENERATION"
-#: Generation reported before a dataset's patient tables were ever invalidated.
-INITIAL_PATIENT_TABLES_GENERATION = "initial"
 #: Exceptions treated as a failed (non-fatal) patient-table write or read.
 _PATIENT_TABLE_IO_ERRORS = (OSError, ValueError, TypeError, pa.ArrowException)
 
@@ -110,14 +121,46 @@ _BATCH_METADATA_KEY = b"glucofoundry.patients"
 #: another (``object`` under pandas 2, ``str`` under pandas 3).
 _RESTORABLE_DTYPE_KINDS = frozenset("biufMm")
 _SNAPSHOT_TMP_SUFFIX = ".tmp"
+#: File in the policy directory locked while a dataset is processed.
+PROCESSING_LOCK_FILE = ".lock"
+#: File written into a snapshot when another one replaces it (UTC ISO time).
+SUPERSEDED_MARKER = "SUPERSEDED_AT"
+#: How long a superseded snapshot is kept for readers that resolved it earlier.
+SNAPSHOT_RETENTION_SECONDS = 24 * 60 * 60
 #: Files a pre-snapshot processed cache kept directly in the policy directory.
 _LEGACY_PROCESSED_PATTERNS = (
     "*_full.csv",
     "*_full.parquet",
     "patient_timeseries_parquet",
     ".metabonet_train_cache_complete",
+    PATIENT_TABLES_DIRNAME,
 )
+# Per lock file: a thread lock (reentrant, so a thread holding it can publish)
+# and, while held, the open descriptor carrying the flock and its depth.
+_lock_registry_guard = threading.Lock()
+_thread_locks: dict[Path, threading.RLock] = {}
+_held_flocks: dict[Path, list[int]] = {}
 _warned_legacy_roots: set[Path] = set()
+
+
+def _drop_inherited_locks() -> None:
+    """Give a forked child no part in its parent's processing locks.
+
+    ``flock`` lasts until every copy of the descriptor is closed, so a pool worker
+    that outlives a killed parent would otherwise keep the dataset locked. The
+    child's bookkeeping would also claim a lock that it does not hold. Closing
+    the child's copy does not release the parent's lock.
+    """
+    global _lock_registry_guard
+    for fd, _depth in _held_flocks.values():
+        os.close(fd)
+    _held_flocks.clear()
+    _thread_locks.clear()
+    _lock_registry_guard = threading.Lock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_drop_inherited_locks)
 
 
 def _encode_attribute_value(value: Any) -> str:
@@ -548,6 +591,33 @@ def read_current_snapshot(processed_root: Path) -> ProcessedSnapshot | None:
     return ProcessedSnapshot(snapshot_id=snapshot_id, path=path, manifest=manifest)
 
 
+def _mark_superseded(snapshot_dir: Path) -> None:
+    """Record when *snapshot_dir* stopped being current (kept if already set).
+
+    The marker is replaced atomically, so it is either absent or complete; one
+    that cannot be parsed (e.g. written by older code) is rewritten.
+    """
+    if _superseded_at(snapshot_dir) is not None:
+        return
+    marker = snapshot_dir / SUPERSEDED_MARKER
+    tmp = snapshot_dir / f"{SUPERSEDED_MARKER}.{uuid.uuid4().hex}.tmp"
+    try:
+        tmp.write_text(datetime.now(timezone.utc).isoformat(), encoding="utf-8")
+        os.replace(tmp, marker)
+    except OSError as exc:
+        tmp.unlink(missing_ok=True)
+        logger.warning(f"Could not mark {snapshot_dir} as superseded: {exc}")
+
+
+def _superseded_at(snapshot_dir: Path) -> float | None:
+    """When *snapshot_dir* was superseded (POSIX time), or None if unmarked."""
+    try:
+        text = (snapshot_dir / SUPERSEDED_MARKER).read_text(encoding="utf-8").strip()
+        return datetime.fromisoformat(text).timestamp()
+    except (FileNotFoundError, ValueError):
+        return None
+
+
 def _warn_legacy_files(processed_root: Path) -> None:
     """Point out (once) a pre-snapshot cache that is being ignored."""
     if processed_root in _warned_legacy_roots or not processed_root.is_dir():
@@ -831,6 +901,100 @@ class CacheManager:
                 f"Failed to copy local data for {dataset_name}: {str(e)}"
             )
 
+    @contextmanager
+    def processing_lock(self, dataset_name: str) -> Iterator[None]:
+        """Hold the dataset's processing lock (for its current glucose policy).
+
+        An exclusive ``flock`` on ``processed/<policy>/.lock`` serialises
+        processing across processes; a per-file thread lock serialises threads.
+        The lock is reentrant within a thread, so a loader holding it can call
+        :meth:`write_snapshot`, which takes it too. Readers never take it.
+        """
+        processed_root = self.get_absolute_path_by_type(dataset_name, "processed")
+        processed_root.mkdir(parents=True, exist_ok=True)
+        lock_path = processed_root / PROCESSING_LOCK_FILE
+        with _lock_registry_guard:
+            thread_lock = _thread_locks.setdefault(lock_path, threading.RLock())
+        with thread_lock:
+            held = _held_flocks.get(lock_path)
+            if held is not None:
+                held[1] += 1
+            else:
+                fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o664)
+                try:
+                    if fcntl is not None:
+                        try:
+                            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        except BlockingIOError:
+                            logger.info(
+                                f"Waiting for another process to finish processing "
+                                f"{dataset_name} ({lock_path})"
+                            )
+                            fcntl.flock(fd, fcntl.LOCK_EX)
+                except BaseException:
+                    os.close(fd)
+                    raise
+                _held_flocks[lock_path] = [fd, 1]
+            try:
+                yield
+            finally:
+                held = _held_flocks[lock_path]
+                held[1] -= 1
+                if held[1] == 0:
+                    del _held_flocks[lock_path]
+                    try:
+                        if fcntl is not None:
+                            fcntl.flock(held[0], fcntl.LOCK_UN)
+                    finally:
+                        os.close(held[0])
+
+    def collect_snapshots(
+        self,
+        dataset_name: str,
+        *,
+        retention_seconds: float | None = None,
+    ) -> list[Path]:
+        """Delete abandoned and long-superseded snapshots; return what was removed.
+
+        Runs under the processing lock, so any ``.tmp`` directory belongs to a
+        writer that died and is removed. A superseded snapshot is removed once it
+        was superseded more than ``retention_seconds`` ago (default
+        :data:`SNAPSHOT_RETENTION_SECONDS`), leaving readers that
+        resolved it earlier time to finish; a non-current snapshot without a
+        marker gets one now. The current snapshot and files written before
+        snapshots existed are never touched.
+        """
+        processed_root = self.get_absolute_path_by_type(dataset_name, "processed")
+        snapshots_dir = processed_root / SNAPSHOTS_DIRNAME
+        if retention_seconds is None:
+            retention_seconds = SNAPSHOT_RETENTION_SECONDS
+        removed: list[Path] = []
+        with self.processing_lock(dataset_name):
+            if not snapshots_dir.is_dir():
+                return removed
+            current = read_current_snapshot(processed_root)
+            now = time.time()
+            for entry in sorted(snapshots_dir.iterdir()):
+                if not entry.is_dir() or (current and entry == current.path):
+                    continue
+                if not entry.name.endswith(_SNAPSHOT_TMP_SUFFIX):
+                    superseded_at = _superseded_at(entry)
+                    if superseded_at is None:
+                        _mark_superseded(entry)
+                        continue
+                    if now - superseded_at < retention_seconds:
+                        continue
+                try:
+                    shutil.rmtree(entry)
+                    removed.append(entry)
+                except OSError as exc:
+                    logger.warning(f"Could not remove old snapshot {entry}: {exc}")
+        if removed:
+            logger.info(
+                f"Removed {len(removed)} old processed snapshot(s) for {dataset_name}"
+            )
+        return removed
+
     def current_snapshot(self, dataset_name: str) -> ProcessedSnapshot | None:
         """The processed snapshot readers should use, or None if there is none.
 
@@ -853,13 +1017,26 @@ class CacheManager:
         temporary directory is removed and ``CURRENT`` is left unchanged, so
         readers keep the previous snapshot (or none).
 
+        The whole block runs under :meth:`processing_lock`. After publishing,
+        the previous snapshot is marked superseded and old snapshots are
+        collected (:meth:`collect_snapshots`).
+
         A snapshot must contain at least one patient; an empty one raises
         ``ValueError`` and is not published.
         """
+        with self.processing_lock(dataset_name):
+            with self._write_snapshot_locked(dataset_name, layout) as writer:
+                yield writer
+            try:
+                self.collect_snapshots(dataset_name)
+            except OSError as exc:
+                logger.warning(f"Snapshot cleanup for {dataset_name} failed: {exc}")
+
+    @contextmanager
+    def _write_snapshot_locked(
+        self, dataset_name: str, layout: str
+    ) -> Iterator[SnapshotWriter]:
         processed_root = self.get_absolute_path_by_type(dataset_name, "processed")
-        # Persisted patient tables are derived from the processed data, so they go stale
-        # with it. Done before anything is created, so a failure leaves nothing behind.
-        self.invalidate_patient_tables(dataset_name)
         snapshots_dir = processed_root / SNAPSHOTS_DIRNAME
         snapshots_dir.mkdir(parents=True, exist_ok=True)
         snapshot_id = _new_snapshot_id()
@@ -867,6 +1044,7 @@ class CacheManager:
         tmp_dir = snapshots_dir / f"{snapshot_id}{_SNAPSHOT_TMP_SUFFIX}"
         tmp_dir.mkdir()
         writer = SnapshotWriter(path=tmp_dir, layout=layout)
+        previous: ProcessedSnapshot | None = None
         try:
             yield writer
             writer.finish()
@@ -892,6 +1070,7 @@ class CacheManager:
             )
             final_dir = snapshots_dir / snapshot_id
             os.rename(tmp_dir, final_dir)
+            previous = read_current_snapshot(processed_root)
             self._replace_atomically(
                 processed_root / CURRENT_SNAPSHOT_FILE,
                 lambda path: path.write_text(snapshot_id, encoding="utf-8"),
@@ -900,10 +1079,8 @@ class CacheManager:
         except BaseException:
             shutil.rmtree(tmp_dir, ignore_errors=True)
             raise
-        finally:
-            # Again once published (or abandoned), so tables built from data read
-            # while this snapshot was being written are never current.
-            self.invalidate_patient_tables(dataset_name)
+        if previous is not None:
+            _mark_superseded(previous.path)
         logger.info(
             f"Published processed snapshot {snapshot_id} for {dataset_name} "
             f"({writer.patient_count} patients)"
@@ -1103,6 +1280,7 @@ class CacheManager:
         dataset_name: str,
         file_format: str | None = None,
         keep_columns: List[str] | None = None,
+        snapshot: ProcessedSnapshot | None = None,
     ) -> dict[str, pd.DataFrame] | None:
         """
         Load per-patient processed data, with a datetime index, from the current snapshot.
@@ -1111,6 +1289,8 @@ class CacheManager:
             dataset_name (str): Name of the dataset
             file_format: Ignored; the snapshot's manifest names its layout.
             keep_columns: Columns to read (the datetime column is always read).
+            snapshot: Read this snapshot instead of resolving ``CURRENT`` again
+                (callers that also key derived data by it pass the one they hold).
 
         Returns:
             Dictionary with patient IDs as keys and DataFrames as values, or None when
@@ -1122,7 +1302,8 @@ class CacheManager:
                 :data:`PATIENT_LAYOUTS` (such datasets read their own layout).
         """
         del file_format
-        snapshot = self.current_snapshot(dataset_name)
+        if snapshot is None:
+            snapshot = self.current_snapshot(dataset_name)
         if snapshot is None:
             return None
         if snapshot.layout == PATIENT_PARQUET_LAYOUT:
@@ -1234,10 +1415,6 @@ class CacheManager:
         nested_data_file = processed_path / "nested_test_data.pkl.gz"
         return nested_data_file.exists()
 
-    def _patient_tables_dir(self, dataset_name: str) -> Path:
-        processed_path = self.get_absolute_path_by_type(dataset_name, "processed")
-        return processed_path / PATIENT_TABLES_DIRNAME
-
     @staticmethod
     def _replace_atomically(path: Path, write: Callable[[Path], object]) -> None:
         """Write via ``write(tmp_path)`` then rename, so readers never see partial files."""
@@ -1248,41 +1425,24 @@ class CacheManager:
         finally:
             tmp_path.unlink(missing_ok=True)
 
-    def patient_tables_generation(self, dataset_name: str) -> str:
-        """Current processed-cache generation; changes whenever the tables are invalidated.
-
-        Loaders capture it when they read the processed cache and key their tables by
-        it, so a loader holding superseded data cannot publish tables that a loader
-        of the reprocessed data would then reuse.
-
-        This makes the tables safe across sequential reprocessing, but it does not
-        make the processed cache itself safe to rewrite while another process reads
-        it: such a reader can load a mix of old and new patient files.
-        """
-        generation_file = (
-            self._patient_tables_dir(dataset_name) / PATIENT_TABLES_GENERATION_FILE
-        )
-        try:
-            return generation_file.read_text(encoding="utf-8").strip()
-        except FileNotFoundError:
-            return INITIAL_PATIENT_TABLES_GENERATION
-
     def save_patient_tables(
         self,
-        dataset_name: str,
+        snapshot: ProcessedSnapshot,
         key: str,
         demographics: pd.DataFrame,
         attributes: pd.DataFrame,
     ) -> None:
-        """Persist per-patient demographics tables as Parquet under a configuration key.
+        """Persist per-patient tables built from *snapshot*, under a configuration key.
 
-        Best-effort: the tables can always be rebuilt, so write failures (including
+        The tables live inside the snapshot (``patient_tables/<key>/``), so they
+        are only ever read with the data they were built from and are removed
+        with it. Best-effort: the tables can always be rebuilt, so write failures (including
         values Parquet cannot represent) are logged rather than raised. The attribute
         ``value`` column mixes numbers and strings across fields, so it is stored as
         JSON text and decoded on load. Each file is written to a temporary name and
         renamed so concurrent readers never observe a partially written table.
         """
-        table_dir = self._patient_tables_dir(dataset_name) / key
+        table_dir = snapshot.path / PATIENT_TABLES_DIRNAME / key
         try:
             if "value" in attributes.columns:
                 attributes = attributes.assign(
@@ -1299,14 +1459,14 @@ class CacheManager:
             )
         except _PATIENT_TABLE_IO_ERRORS as exc:
             logger.warning(
-                f"Could not persist patient tables for {dataset_name}: {exc}"
+                f"Could not persist patient tables in {snapshot.path}: {exc}"
             )
 
     def load_patient_tables(
-        self, dataset_name: str, key: str
+        self, snapshot: ProcessedSnapshot, key: str
     ) -> tuple[pd.DataFrame, pd.DataFrame] | None:
-        """Load persisted (demographics, attributes) tables, or None if absent or unreadable."""
-        table_dir = self._patient_tables_dir(dataset_name) / key
+        """Tables persisted in *snapshot* under *key*, or None if absent or unreadable."""
+        table_dir = snapshot.path / PATIENT_TABLES_DIRNAME / key
         demographics_file = table_dir / "demographics.parquet"
         attributes_file = table_dir / "attributes.parquet"
         if not (demographics_file.exists() and attributes_file.exists()):
@@ -1317,31 +1477,16 @@ class CacheManager:
             if "value" in attributes.columns:
                 attributes["value"] = attributes["value"].map(json.loads)
         except _PATIENT_TABLE_IO_ERRORS as exc:
-            logger.warning(
-                f"Ignoring unreadable patient tables for {dataset_name}: {exc}"
-            )
+            logger.warning(f"Ignoring unreadable patient tables in {table_dir}: {exc}")
             return None
         return demographics, attributes
-
-    def invalidate_patient_tables(self, dataset_name: str) -> None:
-        """Start a new processed-cache generation and drop persisted patient tables.
-
-        The generation advances before any table is removed, so stale tables become
-        unreachable even if their removal fails or a concurrent writer recreates one.
-        """
-        table_dir = self._patient_tables_dir(dataset_name)
-        table_dir.mkdir(parents=True, exist_ok=True)
-        self._replace_atomically(
-            table_dir / PATIENT_TABLES_GENERATION_FILE,
-            lambda path: path.write_text(uuid.uuid4().hex, encoding="utf-8"),
-        )
-        for entry in table_dir.iterdir():
-            if entry.is_dir():
-                shutil.rmtree(entry, ignore_errors=True)
 
     def clear_cache(self, dataset_name: Optional[str] = None):
         """
         Clear cache for a specific dataset or all datasets.
+
+        Deletes raw data, every processed snapshot and the processing lock file,
+        so run it only when no job is reading or processing the dataset.
 
         Args:
             dataset_name (Optional[str]): Name of the dataset to clear, or None for all
