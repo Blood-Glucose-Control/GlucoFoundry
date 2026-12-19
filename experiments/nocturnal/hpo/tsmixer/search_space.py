@@ -10,10 +10,6 @@ from typing import Any, Dict, Tuple
 
 import optuna
 
-from experiments.nocturnal.hpo._shared.covariates import (
-    suggest_covariate_cols,
-)
-
 
 @dataclass
 class TSMixerSearchSpaceBounds:
@@ -63,5 +59,4 @@ class TSMixerSearchSpaceBounds:
                 "num_epochs", list(self.num_epochs_choices)
             ),
         }
-        point["covariate_cols"] = suggest_covariate_cols(trial)
         return point

@@ -10,10 +10,6 @@ from typing import Any, Dict, Tuple
 
 import optuna
 
-from experiments.nocturnal.hpo._shared.covariates import (
-    suggest_covariate_cols,
-)
-
 
 @dataclass
 class TiDESearchSpaceBounds:
@@ -68,5 +64,4 @@ class TiDESearchSpaceBounds:
                 "batch_size", list(self.batch_size_choices)
             ),
         }
-        point["covariate_cols"] = suggest_covariate_cols(trial)
         return point

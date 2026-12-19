@@ -10,10 +10,6 @@ from typing import Any, Dict, Optional, Tuple
 
 import optuna
 
-from experiments.nocturnal.hpo._shared.covariates import (
-    suggest_covariate_cols,
-)
-
 
 @dataclass
 class GBMSearchSpaceBounds:
@@ -66,5 +62,4 @@ class GBMSearchSpaceBounds:
                 ),
             },
         }
-        point["covariate_cols"] = suggest_covariate_cols(trial)
         return point

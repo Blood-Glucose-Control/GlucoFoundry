@@ -38,5 +38,4 @@ class NaiveSearchSpaceBounds:
                 self.context_max,
                 step=self.context_step,
             ),
-            "covariate_cols": [],
         }

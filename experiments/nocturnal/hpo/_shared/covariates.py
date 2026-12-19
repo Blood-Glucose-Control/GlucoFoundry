@@ -1,34 +1,47 @@
 # Copyright (c) 2025 Blood-Glucose-Control
 # SPDX-License-Identifier: Apache-2.0
 
-"""Shared covariate-set selection for nocturnal sweeps.
+"""Fixed covariate input sets for nocturnal sweeps.
 
-The manual ablation grids mainly varied which covariates a model sees (BG-only
-vs BG+IOB vs BG+IOB+COB, etc.). This exposes those as a single categorical search
-dimension so covariate-capable families can tune it uniformly. Only columns that
-exist for every dataset are used.
+The input set (which covariates a model sees) is a study setting, not a tuned
+hyperparameter: tuning it would confound the covariate effect with the
+architecture (#179). Run one study per (family, input set), with the input set
+in the study name, and compare arms with the same tuning budget.
 """
 
 from __future__ import annotations
 
-from typing import Dict, List, Sequence
+from typing import Dict, List
 
-import optuna
+from experiments.nocturnal.covariates import model_supports_past_covariates
 
-# Named covariate sets -> concrete columns (all present post-standardization).
-COVARIATE_SETS: Dict[str, List[str]] = {
-    "none": [],
+# Input set -> concrete columns (all present post-standardization). Names match
+# ``experiments.nocturnal.covariates.INPUT_SETS``.
+INPUT_SET_COLUMNS: Dict[str, List[str]] = {
+    "glucose": [],
     "iob": ["iob"],
-    "iob_insulin_availability": ["iob", "insulin_availability"],
     "iob_cob": ["iob", "cob"],
 }
 
-DEFAULT_COVARIATE_CHOICES: Sequence[str] = ("none", "iob", "iob_cob")
+DEFAULT_INPUT_SET = "glucose"
 
 
-def suggest_covariate_cols(
-    trial: optuna.Trial, choices: Sequence[str] = DEFAULT_COVARIATE_CHOICES
-) -> List[str]:
-    """Suggest a covariate column set for a trial (returns the concrete columns)."""
-    name = trial.suggest_categorical("covariate_set", list(choices))
-    return list(COVARIATE_SETS[name])
+def covariates_for_input_set(input_set: str, model_type: str) -> List[str]:
+    """Columns for *input_set*, checked against what *model_type* can consume.
+
+    Raises:
+        ValueError: For an unknown input set, or covariates requested for a
+            model that drops past covariates (the study would silently be
+            glucose-only).
+    """
+    if input_set not in INPUT_SET_COLUMNS:
+        raise ValueError(
+            f"Unknown input_set {input_set!r}; choose one of {sorted(INPUT_SET_COLUMNS)}"
+        )
+    columns = list(INPUT_SET_COLUMNS[input_set])
+    if columns and not model_supports_past_covariates(model_type):
+        raise ValueError(
+            f"{model_type} does not consume past covariates, so input_set="
+            f"{input_set!r} would silently be glucose-only. Use input_set='glucose'."
+        )
+    return columns

@@ -52,5 +52,4 @@ class Moirai2SearchSpaceBounds:
             "num_epochs": trial.suggest_categorical(
                 "num_epochs", list(self.num_epochs_choices)
             ),
-            "covariate_cols": [],
         }
