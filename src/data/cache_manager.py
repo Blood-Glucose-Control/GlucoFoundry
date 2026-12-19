@@ -854,8 +854,11 @@ class CacheManager:
         processed_path.mkdir(parents=True, exist_ok=True)
         nested_data_file = processed_path / "nested_test_data.pkl.gz"
 
-        with gzip.open(nested_data_file, "wb") as f:
-            pickle.dump(nested_data, f, protocol=pickle.HIGHEST_PROTOCOL)
+        def write(path: Path) -> None:
+            with gzip.open(path, "wb") as f:
+                pickle.dump(nested_data, f, protocol=pickle.HIGHEST_PROTOCOL)
+
+        self._replace_atomically(nested_data_file, write)
 
     def nested_test_data_exists(self, dataset_name: str, dataset_type: str) -> bool:
         """

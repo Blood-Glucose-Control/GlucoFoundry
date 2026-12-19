@@ -254,6 +254,26 @@ def test_unusable_snapshots_read_as_missing(manager: CacheManager) -> None:
     assert manager.current_snapshot(DATASET) is None
 
 
+def test_interrupted_nested_test_data_write_keeps_the_previous_file(
+    manager: CacheManager,
+) -> None:
+    class Unpicklable:
+        def __reduce__(self):
+            raise RuntimeError("interrupted")
+
+    manager.save_nested_test_data(DATASET, {"p1": {"full": _frame(5.0)}})
+    with pytest.raises(RuntimeError, match="interrupted"):
+        manager.save_nested_test_data(
+            DATASET,
+            {"p1": {"full": _frame(9.0), "bad": Unpicklable()}},  # type: ignore[dict-item]
+        )
+
+    loaded = manager.load_nested_test_data(DATASET, "test")
+    assert loaded is not None
+    pd.testing.assert_frame_equal(loaded["p1"]["full"], _frame(5.0))
+    assert [p.name for p in _root(manager).iterdir()] == ["nested_test_data.pkl.gz"]
+
+
 def test_saving_advances_patient_table_generation(manager: CacheManager) -> None:
     before = manager.patient_tables_generation(DATASET)
     manager.save_full_processed_data(DATASET, {"p1": _frame(5.0)})
