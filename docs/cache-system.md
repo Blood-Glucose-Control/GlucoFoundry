@@ -56,7 +56,7 @@ superseded snapshot stays on disk until it is deleted.
 Writers:
 
 - `save_full_processed_data(dataset, data)` writes one CSV per patient
-  (`<patient_id>_full.csv`, layout `patient_csv`). It does not cache empty
+  (`<patient_id>_full.csv`, layout `patient_csv`). It raises on empty
   data, and it rejects patient ids that cannot be file names.
 - Loaders with their own layout, such as Metabonet's per-patient Parquet
   fragments plus static-covariate tables, write under `writer.path`, set

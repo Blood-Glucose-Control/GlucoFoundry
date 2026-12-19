@@ -590,15 +590,14 @@ class CacheManager:
         Save full processed data (before train/validation split) as a new snapshot.
         We split the data at the code level not the cache level because that gives us more flexibility and control.
 
-        An empty ``data`` is not cached (a later cached load would hide the problem).
+        Empty ``data`` raises ``ValueError``: processing that yields no patients has
+        failed, and returning quietly would leave an older snapshot current for
+        the next cached load to serve.
 
         Args:
             dataset_name (str): Name of the dataset
             data (dict[str, pd.DataFrame]): Dictionary mapping patient_id -> DataFrame
         """
-        if not data:
-            logger.warning(f"Not caching empty processed data for {dataset_name}")
-            return
         with self.write_snapshot(dataset_name) as writer:
             writer.write_patients(data)
 

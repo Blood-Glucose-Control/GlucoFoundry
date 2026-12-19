@@ -178,15 +178,19 @@ def test_pre_snapshot_cache_reads_as_missing(
     assert (root / "p1_full.csv").exists()  # ignored, never deleted
 
 
-def test_empty_data_is_not_cached(manager: CacheManager) -> None:
-    manager.save_full_processed_data(DATASET, {})
-    assert manager.current_snapshot(DATASET) is None
-
+def test_empty_data_is_an_error_and_keeps_the_previous_snapshot(
+    manager: CacheManager,
+) -> None:
     with pytest.raises(ValueError, match="empty processed snapshot"):
-        with manager.write_snapshot(DATASET):
-            pass
-    snapshots_dir = _root(manager) / SNAPSHOTS_DIRNAME
-    assert not list(snapshots_dir.iterdir())
+        manager.save_full_processed_data(DATASET, {})
+    assert manager.current_snapshot(DATASET) is None
+    assert not list((_root(manager) / SNAPSHOTS_DIRNAME).iterdir())
+
+    manager.save_full_processed_data(DATASET, {"p1": _frame(5.0)})
+    previous = manager.current_snapshot(DATASET)
+    with pytest.raises(ValueError, match="empty processed snapshot"):
+        manager.save_full_processed_data(DATASET, {})
+    assert manager.current_snapshot(DATASET) == previous
 
 
 @pytest.mark.parametrize("patient_id", ["", ".", "..", "a/b", "a\\b"])
