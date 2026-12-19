@@ -252,6 +252,8 @@ class NocturnalObjective:
         trial.set_user_attr("model_kwargs", _jsonable(model_kwargs))
         trial.set_user_attr("fitted", fit)
         trial.set_user_attr("gpu", self.gpu_label)
+        # Tells a disabled FLOP probe from one that counted nothing.
+        trial.set_user_attr("flop_probe_episodes", self.flop_probe_episodes)
 
         trial_dir = self.output_root / f"trial_{trial.number:05d}"
         try:
