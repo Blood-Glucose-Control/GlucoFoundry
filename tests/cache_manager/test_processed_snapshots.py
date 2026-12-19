@@ -468,22 +468,34 @@ def test_concurrent_cold_starts_process_once(tmp_path: Path) -> None:
     assert counter.read_text().splitlines() == ["processed"]
 
 
-class _PublishedWhileWaiting(CacheManager):
-    """Publishes a snapshot the first time the lock is taken, as a concurrent
-    writer that finishes while this process waits would; records whether the
-    lock was held during cached reads."""
+def _damage_batches(manager: CacheManager) -> None:
+    snapshot = manager.current_snapshot(DATASET)
+    assert snapshot is not None
+    for batch in (snapshot.path / PATIENT_BATCHES_DIRNAME).iterdir():
+        batch.write_bytes(b"not parquet")
 
-    def __init__(self, cache_root: str) -> None:
+
+class _PublishedWhileWaiting(CacheManager):
+    """Publishes a snapshot the first ``damaged + 1`` times the lock is taken,
+    as concurrent writers that finish while this process waits would; all but
+    the last are unreadable. Records whether the lock was held during cached
+    reads."""
+
+    def __init__(self, cache_root: str, damaged: int = 0) -> None:
         super().__init__(cache_root=cache_root)
-        self.published = False
+        self.to_publish = damaged + 1
         self.reads_under_lock: list[bool] = []
 
     @contextmanager
     def processing_lock(self, dataset_name: str):
         with super().processing_lock(dataset_name):
-            if not self.published:
-                self.published = True
+            # Saving takes the lock again, so count down first.
+            publish, self.to_publish = self.to_publish, 0
+            if publish:
                 self.save_full_processed_data(DATASET, {"p1": _frame(7.0)})
+                self.to_publish = publish - 1
+                if self.to_publish:
+                    _damage_batches(self)
             yield
 
     def load_processed_data(self, *args, **kwargs):
@@ -491,17 +503,18 @@ class _PublishedWhileWaiting(CacheManager):
         return super().load_processed_data(*args, **kwargs)
 
 
+@pytest.mark.parametrize("damaged", [0, 1])
 def test_waiters_read_a_published_snapshot_after_releasing_the_lock(
-    tmp_path: Path,
+    tmp_path: Path, damaged: int
 ) -> None:
     counter = tmp_path / "counter.txt"
     loader = _CountingLoader(str(tmp_path), str(counter))
-    manager = _PublishedWhileWaiting(str(tmp_path))
+    manager = _PublishedWhileWaiting(str(tmp_path), damaged=damaged)
     loader.cache_manager = manager
     loader.load_data()
     assert not counter.exists()  # it did not process
     assert loader.processed_data["p1"]["bg_mM"].iloc[0] == 7.0
-    assert manager.reads_under_lock == [False]
+    assert manager.reads_under_lock == [False] * (damaged + 1)
 
 
 def test_a_damaged_snapshot_seen_before_waiting_is_reprocessed(
@@ -511,9 +524,7 @@ def test_a_damaged_snapshot_seen_before_waiting_is_reprocessed(
     manager = CacheManager(cache_root=str(tmp_path))
     manager.save_full_processed_data(DATASET, {"p1": _frame(5.0)})
     snapshot = manager.current_snapshot(DATASET)
-    assert snapshot is not None
-    for batch in (snapshot.path / PATIENT_BATCHES_DIRNAME).iterdir():
-        batch.write_bytes(b"not parquet")
+    _damage_batches(manager)
     loader = _CountingLoader(str(tmp_path), str(counter))
     loader.load_data()
     assert counter.read_text().splitlines() == ["processed"]

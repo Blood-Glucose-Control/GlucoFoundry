@@ -62,9 +62,10 @@ usable snapshot takes the lock, checks whether a new snapshot was published
 meanwhile, and processes only if not. When several jobs start on a cold cache
 at once, the first one processes and the rest wait (logging "Waiting for
 another process…"), then release the lock and load the snapshot it published,
-so waiters do not take turns reading the whole dataset. Reprocessing with `use_cached=False` also takes
-the lock, so two writers never run at the same time. Reading a snapshot does
-not take the lock.
+so waiters do not take turns reading the whole dataset. If that snapshot cannot
+be read, the loader starts over, so it still processes only when no newer one
+has appeared. Reprocessing with `use_cached=False` also takes the lock, so two
+writers never run at the same time. Reading a snapshot does not take the lock.
 
 The lock is reentrant within a thread, so `write_snapshot` can be called while
 the loader already holds it. `flock` is released when the process exits, even
