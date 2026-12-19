@@ -28,7 +28,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
-import numpy as np
 import optuna
 import yaml
 
@@ -418,32 +417,6 @@ def build_pruner(config: dict):
     )
 
 
-def _warm_start(study: optuna.Study, config: Dict[str, Any]) -> None:
-    """Seed a fresh single-objective study with a prior study's trials."""
-    source = config.get("warm_start_from")
-    if not source or len(study.trials) > 0:
-        return
-    primary = _parse_objectives(config)[0][0]
-    src = optuna.load_study(study_name=str(source), storage=_build_storage(config))
-    added = 0
-    for t in src.trials:
-        if t.state != optuna.trial.TrialState.COMPLETE:
-            continue
-        value = t.user_attrs.get(primary)
-        if value is None or not np.isfinite(value):
-            continue
-        study.add_trial(
-            optuna.trial.create_trial(
-                state=optuna.trial.TrialState.COMPLETE,
-                params=t.params,
-                distributions=t.distributions,
-                value=float(value),
-            )
-        )
-        added += 1
-    print(f"Warm-started {added} trials from '{source}' (metric={primary}).")
-
-
 def load_config(
     spec: StudySpec, path: Optional[str], smoke: bool = False
 ) -> Dict[str, Any]:
@@ -487,7 +460,6 @@ def create_study(spec: StudySpec, config: Dict[str, Any]) -> optuna.Study:
 
 def cmd_create(spec: StudySpec, config: Dict[str, Any]) -> int:
     study = create_study(spec, config)
-    _warm_start(study, config)
     backend = str(config.get("storage_backend", "journal")).lower()
     location = (
         _resolve_journal_path(config["storage"])

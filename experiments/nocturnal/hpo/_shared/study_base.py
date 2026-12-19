@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import json
 from typing import Any, Dict, Optional, Sequence, Type
 
 import optuna
@@ -36,12 +37,8 @@ from src.workflows.hpo.engine import StudySpec, _parse_objectives
 
 EXPERIMENT = "nocturnal"
 
-# Study user attr marking how trials are scored. Studies from before the
-# validation split scored trials on the final holdout and must not be extended.
-SELECTION_SPLIT_ATTR = "selection_split"
-SELECTION_SPLIT = "validation"
-# Study user attr holding the selection config (model family, input set and
-# selection data) that every worker of the study must share.
+# Study user attr holding the selection config (model family, input set,
+# objectives, selection data and search space) every worker must share.
 SELECTION_CONFIG_ATTR = "selection_config"
 
 
@@ -125,18 +122,20 @@ def base_default_config(
 
 
 def selection_config(
-    config: Dict[str, Any], model_type: Optional[str] = None
+    config: Dict[str, Any], bounds_cls: Type[Any], model_type: str
 ) -> Dict[str, Any]:
-    """What decides how this worker's trials are scored.
+    """What this worker's trials are drawn from and how they are scored.
 
-    Every trial of a study must share it, or best-trial comparisons mix
-    validation populations. ``data.validation`` is resolved to its full
-    settings, so ``{}`` and the explicit defaults compare equal.
+    Every trial of a study must share it, or the best trial is picked from
+    mixed search spaces or validation populations. ``data.validation`` and
+    ``search_space`` are resolved to their full settings, so ``{}`` and the
+    explicit defaults compare equal.
     """
     data = config.get("data", {}) or {}
     split = ValidationSplitConfig.from_config(data.get("validation"))
+    bounds = bounds_cls(**(config.get("search_space") or {}))
     metric_names, directions = _parse_objectives(config)
-    return {
+    selection = {
         "model_type": model_type,
         "input_set": config.get("input_set", DEFAULT_INPUT_SET),
         "objectives": [
@@ -151,82 +150,40 @@ def selection_config(
             "patient_limit": data.get("patient_limit"),
             "validation": dataclasses.asdict(split),
         },
+        "search_space": dataclasses.asdict(bounds),
     }
+    # As the storage returns it (tuples become lists), so it compares equal to
+    # the recorded one.
+    return json.loads(json.dumps(selection))
 
 
-_SELECTION_HINTS = {
-    "model_type": "Use one study per model family.",
-    "input_set": "Use one study per input set.",
-    "objectives": "Use the same primary_metric/objectives and direction for "
-    "every worker, or a new study name.",
-    "data": "Use the same datasets and data.validation settings for every "
-    "worker, or a new study name.",
-}
-
-
-def check_study_compatible(
-    study: optuna.Study, config: Dict[str, Any], model_type: Optional[str] = None
-) -> None:
-    """Refuse to extend a study scored differently from this worker.
-
-    Compares this worker's :func:`selection_config` with the one recorded on the
-    study (falling back to the ``input_set`` / ``model_type`` attrs of studies
-    that predate it). ``model_type=None`` skips the family check.
-
-    Raises:
-        ValueError: If the study already has trials scored on the final holdout
-            (from before the validation split), or was run with another model
-            family, ``input_set``, objective metrics or directions, or
-            selection data (datasets, holdout config,
-            forecast length, patient limit or ``data.validation``).
-    """
-    attrs = study.user_attrs
-    if study.trials and attrs.get(SELECTION_SPLIT_ATTR) != SELECTION_SPLIT:
-        raise ValueError(
-            f"Study '{study.study_name}' has trials scored on the final holdout "
-            "(it predates the validation split). Start a new study name."
-        )
-    expected = selection_config(config, model_type)
-    recorded = attrs.get(SELECTION_CONFIG_ATTR) or {
-        "model_type": attrs.get("model_type") or None,
-        "input_set": attrs.get("input_set"),
-    }
-    for key, hint in _SELECTION_HINTS.items():
-        have, want = recorded.get(key), expected[key]
-        if have is not None and want is not None and have != want:
-            raise ValueError(
-                f"Study '{study.study_name}' uses {key}={have!r}, but this "
-                f"worker has {key}={want!r}. {hint}"
-            )
-
-
-def _dashboard_fn(model_name: str, bounds_cls: Type[Any], model_type: str = ""):
+def _dashboard_fn(model_name: str, bounds_cls: Type[Any], model_type: str):
     def _apply(study: optuna.Study, config: Dict[str, Any]) -> None:
         # Before anything is recorded: an input set the family cannot use would
         # otherwise bind the study name to settings that can never run.
-        if model_type:
-            covariates_for_input_set(
-                config.get("input_set", DEFAULT_INPUT_SET), model_type
+        input_set = config.get("input_set", DEFAULT_INPUT_SET)
+        covariates_for_input_set(input_set, model_type)
+        selection = selection_config(config, bounds_cls, model_type)
+        # The config is recorded before a study's first trial, so trials without
+        # one were scored in some unknown way (possibly on the final holdout).
+        if study.trials and SELECTION_CONFIG_ATTR not in study.user_attrs:
+            raise ValueError(
+                f"Study '{study.study_name}' has trials but no recorded "
+                f"{SELECTION_CONFIG_ATTR}, so their scores cannot be compared "
+                "with new ones. Use a new study name."
             )
-        check_study_compatible(study, config, model_type or None)
-        # Race-safe record of the selection config: two workers starting a new
-        # study together with different settings cannot both proceed.
         agree_study_attr(
             study,
             SELECTION_CONFIG_ATTR,
-            selection_config(config, model_type or None),
-            hint="Every worker of a study must use the same model family, "
-            "input_set, objectives, datasets and data.validation settings.",
+            selection,
+            hint="Every worker of a study must use the same settings; use a new "
+            "study name for different ones.",
         )
         metric_names, directions = _parse_objectives(config)
-        bounds = bounds_cls(**config.get("search_space", {}))
         data = config.get("data", {})
         objective_desc = ", ".join(f"{d} {m}" for m, d in zip(metric_names, directions))
         study.set_user_attr("model", model_name)
-        if model_type:
-            study.set_user_attr("model_type", model_type)
-        study.set_user_attr(SELECTION_SPLIT_ATTR, SELECTION_SPLIT)
-        study.set_user_attr("input_set", config.get("input_set", DEFAULT_INPUT_SET))
+        study.set_user_attr("input_set", input_set)
         study.set_user_attr(
             "objective",
             f"{objective_desc} on midnight-anchored episodes of a validation "
@@ -237,7 +194,6 @@ def _dashboard_fn(model_name: str, bounds_cls: Type[Any], model_type: str = ""):
             "forecast",
             f"{data.get('forecast_length', 96)}-step overnight forecast (+6h)",
         )
-        study.set_user_attr("search_space", repr(vars(bounds)))
         study.set_user_attr(
             "logged_metrics", "rmse/wql/brier/mace stored as trial user attrs"
         )

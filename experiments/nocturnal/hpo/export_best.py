@@ -28,8 +28,7 @@ import optuna
 import yaml
 
 from experiments.nocturnal.hpo._shared.study_base import (
-    SELECTION_SPLIT,
-    SELECTION_SPLIT_ATTR,
+    SELECTION_CONFIG_ATTR,
     _experiment_storage,
 )
 from src.workflows.forecasting.modeling import load_model_config_from_yaml
@@ -65,26 +64,23 @@ def build_export(
     """Model config and provenance for *trial*.
 
     Raises:
-        ValueError: If the study was not scored on the validation split, or the
-            trial predates ``model_kwargs`` logging.
+        ValueError: If the study has no recorded selection config, so how its
+            trials were scored is unknown.
     """
-    if study.user_attrs.get(SELECTION_SPLIT_ATTR) != SELECTION_SPLIT:
+    selection = study.user_attrs.get(SELECTION_CONFIG_ATTR)
+    if selection is None:
         raise ValueError(
-            f"Study '{study.study_name}' was not scored on a validation split; "
-            "its best trial was selected on the final holdout."
+            f"Study '{study.study_name}' has no recorded {SELECTION_CONFIG_ATTR}; "
+            "its trials may not have been scored on a validation split."
         )
-    model_kwargs = trial.user_attrs.get("model_kwargs")
-    if not isinstance(model_kwargs, dict):
-        raise ValueError(
-            f"Trial {trial.number} has no 'model_kwargs' user attr to export"
-        )
+    model_kwargs = trial.user_attrs["model_kwargs"]
     # All of it, window lengths included: retraining takes them from the YAML.
     model_config = dict(model_kwargs)
     covariates: List[str] = list(trial.user_attrs.get("covariate_cols") or [])
     budget = summarize_budget(study)
     provenance = {
         "study_name": study.study_name,
-        "model_type": study.user_attrs.get("model_type"),
+        "model_type": selection["model_type"],
         "trial_number": trial.number,
         "metric_names": study.metric_names,
         "validation_values": trial.values,
@@ -93,7 +89,7 @@ def build_export(
         "context_length": model_kwargs.get("context_length"),
         "forecast_length": model_kwargs.get("forecast_length"),
         "fitted": trial.user_attrs.get("fitted"),
-        "selection_split": SELECTION_SPLIT,
+        "selection_config": selection,
         "budget": {
             "n_trials_counted": budget["n_trials_counted"],
             "plan": budget["plan"],
@@ -202,9 +198,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     )
     study = optuna.load_study(study_name=args.study_name, storage=storage)
     export = build_export(study, select_trial(study, args.trial))
-    if not export["provenance"].get("model_type"):
-        print("Study has no 'model_type' attr; cannot validate or export.")
-        return 1
     sidecar = write_export(export, args.output, validate=not args.no_validate)
     print(f"Wrote {args.output} and {sidecar}")
     print("Evaluate with flags: " + " ".join(evaluation_flags(export["provenance"])))

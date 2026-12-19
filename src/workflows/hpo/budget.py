@@ -71,6 +71,21 @@ def budget_plan(config: Dict[str, Any]) -> Dict[str, Any]:
 CLAIM_INFIX = ":claim:"
 
 
+def _differences(recorded: Any, mine: Any, path: str = "") -> List[str]:
+    """Where two JSON values differ, e.g. ``["max_trials: 5, this worker: 8"]``."""
+    if isinstance(recorded, dict) and isinstance(mine, dict):
+        return [
+            line
+            for key in sorted({*recorded, *mine})
+            for line in _differences(
+                recorded.get(key), mine.get(key), f"{path}.{key}" if path else key
+            )
+        ]
+    if recorded == mine:
+        return []
+    return [f"{path or 'value'}: {recorded!r}, this worker: {mine!r}"]
+
+
 def agree_study_attr(study: optuna.Study, attr: str, value: Any, *, hint: str) -> None:
     """Record *value* as the study's ``attr``, or refuse a worker that disagrees.
 
@@ -103,15 +118,14 @@ def agree_study_attr(study: optuna.Study, attr: str, value: Any, *, hint: str) -
         if conflicts:
             raise ValueError(
                 f"Workers of study '{study.study_name}' started with different "
-                f"{attr}: this worker has {value}, others claimed {conflicts}. "
-                f"{hint}"
+                f"{attr} ({'; '.join(_differences(conflicts[0], value))}). {hint}"
             )
         study.set_user_attr(attr, value)
         return
     if existing != value:
         raise ValueError(
-            f"Study '{study.study_name}' was recorded with {attr}={existing}, but "
-            f"this worker has {value}. {hint}"
+            f"Study '{study.study_name}' was recorded with a different {attr} "
+            f"({'; '.join(_differences(existing, value))}). {hint}"
         )
 
 

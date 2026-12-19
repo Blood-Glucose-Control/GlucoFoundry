@@ -187,7 +187,7 @@ def test_racing_workers_with_the_same_plan_proceed() -> None:
     # Later workers compare with the recorded plan and add no claims.
     record_plan(study, plan)
     assert len(_claims(study)) == 2
-    with pytest.raises(ValueError, match="recorded with"):
+    with pytest.raises(ValueError, match="max_trials: 4, this worker: 8"):
         record_plan(study, budget_plan({"max_trials": 8}))
 
 

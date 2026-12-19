@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import copy
 import importlib
 import json
+import re
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Dict, List
@@ -29,11 +31,7 @@ from experiments.nocturnal.hpo._shared.objective import (
 )
 from experiments.nocturnal.hpo._shared.study_base import (
     SELECTION_CONFIG_ATTR,
-    SELECTION_SPLIT,
-    SELECTION_SPLIT_ATTR,
-    check_study_compatible,
     default_output_root,
-    selection_config,
 )
 from src.workflows.forecasting.modeling import (
     ModelFactory,
@@ -478,99 +476,100 @@ def test_moirai2_fine_tune_point_keeps_its_settings(monkeypatch):
     assert config.extra_config["lora_r"] == 8
 
 
+def _family(name: str):
+    return importlib.import_module(f"experiments.nocturnal.hpo.{name}.study").SPEC
+
+
+def _family_config(name: str, **changes) -> dict:
+    config = copy.deepcopy(_family(name).default_config)
+    for key, value in changes.items():
+        if isinstance(value, dict):
+            config[key] = {**config[key], **value}
+        else:
+            config[key] = value
+    return config
+
+
 class TestStudyCompatibility:
-    def test_refuses_studies_scored_on_holdout(self):
-        study = optuna.create_study(study_name="old")
-        study.add_trial(optuna.trial.create_trial(value=1.0))
-        with pytest.raises(ValueError, match="final holdout"):
-            check_study_compatible(study, {"input_set": "glucose"})
+    @pytest.fixture
+    def study(self, tmp_path) -> optuna.Study:
+        """A TFT study in journal storage, as a first worker records it."""
+        from src.workflows.hpo.engine import create_study
 
-    def test_refuses_other_input_set(self):
-        study = optuna.create_study(study_name="arm")
-        study.set_user_attr(SELECTION_SPLIT_ATTR, SELECTION_SPLIT)
-        study.set_user_attr("input_set", "glucose")
-        study.add_trial(optuna.trial.create_trial(value=1.0))
-        check_study_compatible(study, {"input_set": "glucose"})
-        with pytest.raises(ValueError, match="one study per input set"):
-            check_study_compatible(study, {"input_set": "iob"})
+        config = _family_config("tft", storage=str(tmp_path / "study.journal"))
+        return create_study(_family("tft"), config)
 
-    def test_new_study_is_fine(self):
-        check_study_compatible(optuna.create_study(), {"input_set": "iob"})
-
-    @staticmethod
-    def _recorded(config, model_type="tft") -> optuna.Study:
-        study = optuna.create_study(study_name="arm")
-        study.set_user_attr(SELECTION_SPLIT_ATTR, SELECTION_SPLIT)
-        study.set_user_attr(SELECTION_CONFIG_ATTR, selection_config(config, model_type))
+    def test_refuses_trials_without_a_recorded_config(self):
+        study = optuna.create_study(study_name="unknown")
         study.add_trial(optuna.trial.create_trial(value=1.0))
-        return study
+        with pytest.raises(ValueError, match="no recorded selection_config"):
+            _family("tft").apply_dashboard_metadata(study, _family_config("tft"))
+        assert study.user_attrs == {}
 
     @pytest.mark.parametrize(
-        "change",
+        "same",
         [
-            {"validation": {"seed": 7}},
-            {"validation": {"patient_percentage": 0.2}},
-            {"validation": {"min_tail_rows": 100}},
-            {"datasets": ["aleppo_2017"]},
-            {"holdout_config_dir": "configs/data/holdout"},
-            {"forecast_length": 72},
-            {"patient_limit": 2},
+            {},
+            # Spelled-out defaults equal the ones left out, lists equal tuples.
+            {"data": {"validation": {"seed": 1042}}},
+            {"search_space": {"lr_max": 1e-2, "hidden_dim_choices": [16, 32, 64]}},
         ],
     )
-    def test_refuses_other_selection_data(self, change):
-        study = self._recorded({"input_set": "glucose"})
-        check_study_compatible(study, {"input_set": "glucose"}, "tft")
-        # The resolved defaults compare equal to an empty validation block.
-        check_study_compatible(
-            study,
-            {"input_set": "glucose", "data": {"validation": {"seed": 1042}}},
-            "tft",
-        )
-        with pytest.raises(ValueError, match="data.validation settings"):
-            check_study_compatible(
-                study, {"input_set": "glucose", "data": change}, "tft"
+    def test_same_settings_join(self, study, same):
+        study.add_trial(optuna.trial.create_trial(value=1.0))
+        _family("tft").apply_dashboard_metadata(study, _family_config("tft", **same))
+
+    @pytest.mark.parametrize(
+        ("change", "named"),
+        [
+            ({"input_set": "iob"}, "input_set: 'glucose', this worker: 'iob'"),
+            ({"data": {"validation": {"seed": 7}}}, "data.validation.seed: 1042"),
+            (
+                {"data": {"validation": {"patient_percentage": 0.2}}},
+                "data.validation.patient_percentage",
+            ),
+            ({"data": {"datasets": ["aleppo_2017"]}}, "data.datasets"),
+            (
+                {"data": {"holdout_config_dir": "configs/data/holdout"}},
+                "data.holdout_config_dir",
+            ),
+            ({"data": {"forecast_length": 72}}, "data.forecast_length: 96"),
+            ({"data": {"patient_limit": 2}}, "data.patient_limit: None"),
+            ({"primary_metric": "rmse"}, "objectives"),
+            ({"direction": "maximize"}, "objectives"),
+            ({"objectives": [{"metric": "wql"}, {"metric": "rmse"}]}, "objectives"),
+            (
+                {"search_space": {"lr_max": 0.1}},
+                "search_space.lr_max: 0.01, this worker: 0.1",
+            ),
+            (
+                {"search_space": {"hidden_dim_choices": [16, 32]}},
+                "search_space.hidden_dim_choices",
+            ),
+        ],
+    )
+    def test_refuses_other_settings(self, study, change, named):
+        recorded = study.user_attrs
+        with pytest.raises(ValueError, match=re.escape(named)):
+            _family("tft").apply_dashboard_metadata(
+                study, _family_config("tft", **change)
             )
-
-    @pytest.mark.parametrize(
-        "change",
-        [
-            {"primary_metric": "rmse"},
-            {"direction": "maximize"},
-            {"objectives": [{"metric": "wql"}, {"metric": "rmse"}]},
-        ],
-    )
-    def test_refuses_other_objectives(self, change):
-        base = {"input_set": "glucose", "primary_metric": "wql"}
-        study = self._recorded(base)
-        check_study_compatible(study, dict(base), "tft")
-        with pytest.raises(ValueError, match="objectives"):
-            check_study_compatible(study, {**base, **change}, "tft")
-
-    def test_refuses_other_model_family(self):
-        study = self._recorded({"input_set": "glucose"}, model_type="tft")
-        with pytest.raises(ValueError, match="one study per model family"):
-            check_study_compatible(study, {"input_set": "glucose"}, "deepar")
-        legacy = optuna.create_study(study_name="legacy")
-        legacy.set_user_attr("model_type", "tft")
-        with pytest.raises(ValueError, match="one study per model family"):
-            check_study_compatible(legacy, {"input_set": "glucose"}, "deepar")
-
-    def test_workers_of_other_family_or_data_are_refused_before_overwriting(self):
-        tft = importlib.import_module("experiments.nocturnal.hpo.tft.study").SPEC
-        tide = importlib.import_module("experiments.nocturnal.hpo.tide.study").SPEC
-        study = optuna.create_study(study_name="shared")
-        config = json.loads(json.dumps(tft.default_config))
-        tft.apply_dashboard_metadata(study, config)
-        tft.apply_dashboard_metadata(study, config)  # same settings: fine
-        recorded = dict(study.user_attrs)
-
-        with pytest.raises(ValueError, match="model family"):
-            tide.apply_dashboard_metadata(study, config)
-        other = json.loads(json.dumps(config))
-        other["data"]["validation"] = {"seed": 7}
-        with pytest.raises(ValueError, match="data.validation"):
-            tft.apply_dashboard_metadata(study, other)
         assert study.user_attrs == recorded
+
+    def test_refuses_other_model_family(self, study):
+        recorded = study.user_attrs
+        with pytest.raises(ValueError, match="model_type: 'tft'"):
+            _family("tide").apply_dashboard_metadata(study, _family_config("tide"))
+        assert study.user_attrs == recorded
+
+    @pytest.mark.parametrize("name", FAMILIES)
+    def test_every_family_rejoins_its_own_study(self, name, tmp_path):
+        from src.workflows.hpo.engine import create_study
+
+        config = _family_config(name, storage=str(tmp_path / "study.journal"))
+        create_study(_family(name), config)
+        study = create_study(_family(name), config)
+        assert study.user_attrs[SELECTION_CONFIG_ATTR]["search_space"]
 
     def test_refused_worker_does_not_relabel_the_study(self, tmp_path):
         from src.workflows.hpo.engine import _build_storage, create_study
@@ -628,8 +627,9 @@ class TestOutputRoot:
 def _exportable_study() -> optuna.Study:
     study = optuna.create_study(study_name="tft_iob")
     study.set_metric_names(["wql"])
-    study.set_user_attr(SELECTION_SPLIT_ATTR, SELECTION_SPLIT)
-    study.set_user_attr("model_type", "tft")
+    _family("tft").apply_dashboard_metadata(
+        study, _family_config("tft", input_set="iob")
+    )
     for value, lr in ((0.4, 0.001), (0.3, 0.002)):
         study.add_trial(
             optuna.trial.create_trial(
@@ -682,6 +682,7 @@ class TestExport:
         provenance = json.loads(sidecar.read_text())
         assert provenance["validation_values"] == [0.3]
         assert provenance["budget"]["n_trials_counted"] == 2
+        assert provenance["selection_config"]["search_space"]["lr_max"] == 1e-2
         assert provenance["evaluation_flags"] == [
             "--model",
             "tft",
@@ -703,10 +704,10 @@ class TestExport:
         assert not output.exists()
         assert list(tmp_path.iterdir()) == []
 
-    def test_refuses_holdout_scored_study(self):
-        study = _exportable_study()
-        study.set_user_attr(SELECTION_SPLIT_ATTR, "holdout")
-        with pytest.raises(ValueError, match="validation split"):
+    def test_refuses_study_without_a_recorded_config(self):
+        study = optuna.create_study(study_name="unknown")
+        study.add_trial(optuna.trial.create_trial(value=1.0))
+        with pytest.raises(ValueError, match="no recorded selection_config"):
             export_best.build_export(study, study.best_trial)
 
     def test_explicit_trial_must_be_complete(self):
