@@ -53,8 +53,8 @@ The pipeline ships loaders for the datasets registered in
 from src.data.dataset_configs import list_available_datasets
 
 list_available_datasets()
-# ['aleppo_2017', 'brown_2019', 'cgmacros', 'hall_2018', 'lynch_2022',
-#  'metabonet', 'tamborlane_2008']
+# ['aleppo_2017', 'brown_2019', 'but_cgm', 'cgmacros', 'hall_2018',
+#  'lynch_2022', 'metabonet', 'tamborlane_2008']
 ```
 
 ## Data Format Standardization

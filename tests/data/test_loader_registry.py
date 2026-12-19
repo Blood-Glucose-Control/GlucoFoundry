@@ -21,6 +21,7 @@ from src.data.models import DatasetConfig, DatasetSourceType
 BUILTIN_DATASETS = {
     "aleppo_2017",
     "brown_2019",
+    "but_cgm",
     "cgmacros",
     "hall_2018",
     "lynch_2022",
