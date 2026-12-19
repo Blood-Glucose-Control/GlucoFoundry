@@ -17,7 +17,10 @@ from typing import Any, Dict, Optional, Sequence, Type
 
 import optuna
 
-from experiments.nocturnal.hpo._shared.covariates import DEFAULT_INPUT_SET
+from experiments.nocturnal.hpo._shared.covariates import (
+    DEFAULT_INPUT_SET,
+    covariates_for_input_set,
+)
 from experiments.nocturnal.hpo._shared.data import (
     DEFAULT_DATASETS,
     DEFAULT_HOLDOUT_CONFIG_DIR,
@@ -199,6 +202,12 @@ def check_study_compatible(
 
 def _dashboard_fn(model_name: str, bounds_cls: Type[Any], model_type: str = ""):
     def _apply(study: optuna.Study, config: Dict[str, Any]) -> None:
+        # Before anything is recorded: an input set the family cannot use would
+        # otherwise bind the study name to settings that can never run.
+        if model_type:
+            covariates_for_input_set(
+                config.get("input_set", DEFAULT_INPUT_SET), model_type
+            )
         check_study_compatible(study, config, model_type or None)
         # Race-safe record of the selection config: two workers starting a new
         # study together with different settings cannot both proceed.

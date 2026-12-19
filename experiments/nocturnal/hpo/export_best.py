@@ -36,9 +36,6 @@ from src.workflows.forecasting.modeling import load_model_config_from_yaml
 from src.workflows.hpo.budget import summarize_budget
 from src.workflows.hpo.engine import _build_storage
 
-# Set on the CLI of the evaluation run, not in the model YAML.
-_CLI_KEYS = ("context_length", "forecast_length")
-
 
 def select_trial(
     study: optuna.Study, trial_number: Optional[int] = None
@@ -81,7 +78,8 @@ def build_export(
         raise ValueError(
             f"Trial {trial.number} has no 'model_kwargs' user attr to export"
         )
-    model_config = {k: v for k, v in model_kwargs.items() if k not in _CLI_KEYS}
+    # All of it, window lengths included: retraining takes them from the YAML.
+    model_config = dict(model_kwargs)
     covariates: List[str] = list(trial.user_attrs.get("covariate_cols") or [])
     budget = summarize_budget(study)
     provenance = {

@@ -98,8 +98,8 @@ def build_trial_model(
     """Build the trial's model, honouring ``training_mode="fine_tune"``.
 
     ``create_model_and_config`` always builds zero-shot inference types
-    (Chronos-2, Moirai, TimesFM, ...) with ``training_mode="zero_shot"``, so
-    fitting one would only wrap the frozen model. Fine-tune points go through the training pipeline's
+    (Chronos-2, Moirai, TimesFM, ...) with ``training_mode="zero_shot"`` and no
+    epochs. Fine-tune points go through the training pipeline's
     ``ModelFactory.create_finetune_config`` instead.
     """
     if fine_tune and model_type.lower() in ZERO_SHOT_INFERENCE_MODEL_TYPES:

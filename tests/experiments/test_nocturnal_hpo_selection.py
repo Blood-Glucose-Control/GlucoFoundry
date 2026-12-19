@@ -35,6 +35,10 @@ from experiments.nocturnal.hpo._shared.study_base import (
     default_output_root,
     selection_config,
 )
+from src.workflows.forecasting.modeling import (
+    ModelFactory,
+    load_model_config_from_yaml,
+)
 
 FAMILIES = (
     "chronos2",
@@ -444,7 +448,7 @@ class TestBuildTrialModel:
 
     @pytest.mark.parametrize(
         ("model_type", "fine_tune"),
-        [("chronos2", False), ("moirai2", True), ("tft", False)],
+        [("chronos2", False), ("moirai2", False), ("tft", True), ("tft", False)],
     )
     def test_other_cases_use_create_model_and_config(
         self, routes, model_type, fine_tune
@@ -454,6 +458,24 @@ class TestBuildTrialModel:
         )
         assert model[0] == "default-model"
         assert "finetune_config" not in routes
+
+
+def test_moirai2_fine_tune_point_keeps_its_settings(monkeypatch):
+    monkeypatch.setattr(
+        objective_mod.ModelFactory, "create_model", staticmethod(lambda config: config)
+    )
+    point = {
+        "training_mode": "fine_tune",
+        "context_length": 256,
+        "forecast_length": 96,
+        "num_epochs": 5,
+        "learning_rate": 3e-4,
+        "lora_r": 8,
+    }
+    config = objective_mod.build_trial_model("moirai2", point, fine_tune=True)
+    assert (config.training_mode, config.num_epochs) == ("fine_tune", 5)
+    assert config.learning_rate == 3e-4
+    assert config.extra_config["lora_r"] == 8
 
 
 class TestStudyCompatibility:
@@ -565,6 +587,18 @@ class TestStudyCompatibility:
         )
         assert study.metric_names == ["wql"]
 
+    def test_unusable_input_set_does_not_bind_the_study(self, tmp_path):
+        from src.workflows.hpo.engine import create_study
+
+        spec = importlib.import_module("experiments.nocturnal.hpo.deepar.study").SPEC
+        config = json.loads(json.dumps(spec.default_config))
+        config["storage"] = str(tmp_path / "study.journal")
+        with pytest.raises(ValueError, match="glucose-only"):
+            create_study(spec, {**config, "input_set": "iob"})
+        # The same study name still works once the setting is corrected.
+        study = create_study(spec, {**config, "input_set": "glucose"})
+        assert study.user_attrs["input_set"] == "glucose"
+
 
 class TestOutputRoot:
     def test_follows_the_final_study_name(self):
@@ -624,6 +658,8 @@ class TestExport:
         assert trial.number == 1
         export = export_best.build_export(study, trial)
         assert export["model_config"] == {
+            "context_length": 256,
+            "forecast_length": 96,
             "lr": 0.002,
             "hidden_dim": 32,
             "covariate_cols": ["iob"],
@@ -636,6 +672,12 @@ class TestExport:
         assert "final\n# holdout was not used" in text
         assert "--checkpoint <trained model>" in text  # fitted trial
         assert yaml.safe_load(text) == export["model_config"]
+        # Retraining reads the window from the YAML, not the schema's defaults.
+        retrain = ModelFactory.create_finetune_config(
+            "tft",
+            extra_config=load_model_config_from_yaml(str(output), model_type="tft"),
+        )
+        assert (retrain.context_length, retrain.forecast_length) == (256, 96)
 
         provenance = json.loads(sidecar.read_text())
         assert provenance["validation_values"] == [0.3]

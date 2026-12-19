@@ -100,8 +100,8 @@ python -m experiments.nocturnal.hpo.export_best --study-name tft_iob \
   --output experiments/nocturnal/configs/models/tft/hpo_tft_iob.yaml
 ```
 
-The YAML holds the trial's model config, checked against the model's config
-schema, with a comment header naming the study, trial, validation score and the
+The YAML holds the trial's model config, window lengths included, checked against
+the model's config schema, with a comment header naming the study, trial, validation score and the
 `run_evaluation.py` flags to use (`--context-length`, `--covariate-cols`,
 `--strict-covariates`). Trial weights are not kept (unless `keep_models` is
 set), so a fitted or fine-tuned selection is retrained on the full training
