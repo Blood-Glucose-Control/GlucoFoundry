@@ -291,6 +291,40 @@ class TestUplift:
         assert "zero_shot" not in partial.glucose_ranking
         assert any("not every model" in note for note in partial.notes)
 
+    @pytest.mark.parametrize("change", [{"horizon": 2}, {"drop": 1}])
+    def test_models_scored_differently_are_not_ranked(self, tmp_path, change):
+        runs = [
+            _write_run(
+                tmp_path,
+                f"{model}_{dataset}",
+                model=model,
+                dataset=dataset,
+                error=error,
+                **(change if (model, dataset) == ("b", "d2") else {}),
+            )
+            for model, error in (("a", 0.5), ("b", 1.0), ("c", 1.5))
+            for dataset in ("d1", "d2")
+        ]
+        report = _report(runs)
+        assert report.glucose_ranking == {}
+        assert any(
+            "different episodes or horizons on d2" in note for note in report.notes
+        )
+
+    def test_episode_metrics_count_only_the_episodes_they_used(self, tmp_path):
+        glucose = _write_run(tmp_path, "g", error=1.0)
+        covariate = _write_run(
+            tmp_path, "c", input_set="iob", covariates=["iob"], error=0.5
+        )
+        episodes = pd.read_parquet(covariate / "episodes.parquet")
+        missing = (episodes["patient_id"] == "p1") | (episodes.index == 5)
+        episodes.loc[missing, "rmse"] = np.nan
+        episodes.to_parquet(covariate / "episodes.parquet")
+        table = _report([glucose, covariate], episode_metrics=["rmse"]).uplift
+        counts = table.set_index(["metric", "weighting"])[["n_paired", "n_patients"]]
+        assert counts.loc[("rmse", "episode")].tolist() == [8, 3]
+        assert counts.loc[("mae", "step")].tolist() == [12, 4]
+
     def test_write_report(self, tmp_path):
         runs = [
             _write_run(tmp_path, f"{m}_{d}", model=m, dataset=d, error=e)
@@ -371,17 +405,20 @@ class TestMatrix:
         tft_g = next(a for a in arms if a.model == "tft" and a.input_set == "glucose")
         assert "--model-config" not in tft_g.command
 
+    @pytest.mark.parametrize("suffix", ["", "_rerun01"])
     def test_skip_existing_resolves_outputs_from_the_repo_root(
-        self, tmp_path, monkeypatch
+        self, tmp_path, monkeypatch, suffix
     ):
         repo, elsewhere = tmp_path / "repo", tmp_path / "elsewhere"
         elsewhere.mkdir()
         spec = tmp_path / "spec.yaml"
         spec.write_text(json.dumps(SPEC))
         for arm in plan_matrix(SPEC):
-            summary = covariate_matrix.results_summary_path(arm, repo)
-            summary.parent.mkdir(parents=True)
-            summary.write_text("{}")
+            out = repo / arm.output_dir
+            out.mkdir(parents=True)  # with a suffix: a failed first attempt
+            run_dir = out.with_name(out.name + suffix)
+            run_dir.mkdir(exist_ok=True)
+            (run_dir / "results_summary.json").write_text("{}")
         monkeypatch.setattr(covariate_matrix, "REPO_ROOT", repo)
         monkeypatch.chdir(elsewhere)
 

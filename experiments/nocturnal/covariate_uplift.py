@@ -377,6 +377,9 @@ def _episode_rows(
             {
                 "metric": metric,
                 "weighting": "episode",
+                # Episodes missing this metric are left out of it only.
+                "n_paired": int(finite.sum()),
+                "n_patients": len(set(clusters.tolist())),
                 "glucose": float(np.mean(a[finite])),
                 "covariate": float(np.mean(b[finite])),
                 "uplift": result.delta,
@@ -586,14 +589,24 @@ def covariate_uplift(
     )
 
 
+def _unmatched_datasets(arms: Sequence[ArmRun]) -> list[str]:
+    """Datasets on which *arms* did not all score the same episodes and horizon."""
+    scored: dict[str, set[tuple[int, frozenset[Any]]]] = {}
+    for arm in arms:
+        scored.setdefault(arm.dataset, set()).add(
+            (arm.horizon, frozenset(_keys(arm.episodes)))
+        )
+    return sorted(dataset for dataset, sets in scored.items() if len(sets) > 1)
+
+
 def glucose_rankings(
     glucose_arms: Sequence[ArmRun], *, alpha: float = 0.05
 ) -> tuple[pd.DataFrame, dict[str, CriticalDifferenceResult], list[str]]:
     """Step-weighted MAE of glucose-only arms, and a per-regime CD ranking.
 
-    The ranking needs every model on every dataset, at least two datasets and
-    at least three models; otherwise the regime is reported in the notes and
-    left unranked.
+    The ranking needs every model on every dataset, at least two datasets, at
+    least three models, and the same episodes and horizon for every model on a
+    dataset; otherwise the regime is reported in the notes and left unranked.
     """
     means = pd.DataFrame(
         [
@@ -624,6 +637,15 @@ def glucose_rankings(
         if wide.shape[0] < 2 or wide.shape[1] < 3:
             notes.append(
                 f"{regime}: glucose-only ranking needs >= 2 datasets and >= 3 models"
+            )
+            continue
+        unmatched = _unmatched_datasets(
+            [arm for arm in glucose_arms if arm.regime == regime]
+        )
+        if unmatched:
+            notes.append(
+                f"{regime}: glucose-only ranking skipped, models scored different "
+                f"episodes or horizons on {', '.join(unmatched)}"
             )
             continue
         ranking[str(regime)] = critical_difference(

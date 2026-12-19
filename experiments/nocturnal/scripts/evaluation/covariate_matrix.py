@@ -32,7 +32,8 @@ Spec (YAML)::
         checkpoints: {glucose: path/to/tft_glucose, iob: path/to/tft_iob}
         model_configs: {iob: path/to/hpo_tft_iob.yaml}   # optional, per arm
 
-Runs land in ``<output_root>/<model>/<regime>/<input_set>/<dataset>``; pass
+Runs land in ``<output_root>/<model>/<regime>/<input_set>/<dataset>`` (with a
+``_rerunNN`` suffix when an earlier attempt at the arm failed there); pass
 them all to ``python -m experiments.nocturnal.covariate_uplift``. Commands run
 from the repository root, so relative paths in the spec (``output_root``,
 checkpoints, model configs) are relative to it wherever the script is started.
@@ -163,9 +164,17 @@ def plan_matrix(spec: Dict[str, Any]) -> List[Arm]:
 REPO_ROOT = Path(__file__).resolve().parents[4]
 
 
-def results_summary_path(arm: Arm, repo_root: Path = REPO_ROOT) -> Path:
-    """Where *arm*'s command writes ``results_summary.json``."""
-    return repo_root / arm.output_dir / "results_summary.json"
+def completed_run_dir(arm: Arm, repo_root: Path = REPO_ROOT) -> Optional[Path]:
+    """Directory holding *arm*'s results, or None if it has not finished.
+
+    The evaluator never writes into a directory an earlier attempt used, so a
+    retry after a failed run lands in ``<output_dir>_rerunNN``.
+    """
+    out = repo_root / arm.output_dir
+    for run_dir in (out, *sorted(out.parent.glob(f"{out.name}_rerun*"))):
+        if (run_dir / "results_summary.json").is_file():
+            return run_dir
+    return None
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -177,7 +186,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument(
         "--skip-existing",
         action="store_true",
-        help="With --execute, skip arms whose results_summary.json exists.",
+        help="With --execute, skip arms that already have a results_summary.json, "
+        "including one from a retry (<output_dir>_rerunNN).",
     )
     args = parser.parse_args(argv)
 
@@ -194,8 +204,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if not args.execute:
             print(line)
             continue
-        if args.skip_existing and results_summary_path(arm, repo_root).is_file():
-            print(f"skip (exists): {arm.output_dir}")
+        done = completed_run_dir(arm, repo_root) if args.skip_existing else None
+        if done is not None:
+            print(f"skip (exists): {done.relative_to(repo_root)}")
             continue
         print(f"run: {line}", flush=True)
         result = subprocess.run(arm.command, cwd=repo_root, env=env, check=False)

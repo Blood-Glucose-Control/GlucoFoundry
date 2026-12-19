@@ -404,7 +404,9 @@ instead of reporting an uplift from an empty channel.
 **Metrics.** Step-weighted MAE and RMSE come from `forecasts.npz` through
 `paired_cluster_ratio_bootstrap`, so every valid forecast step counts once.
 `--episode-metric` adds episode means of `episodes.parquet` columns (such as
-`wql`) through `paired_cluster_bootstrap`. Both resample patients.
+`wql`) through `paired_cluster_bootstrap`. Both resample patients. Episodes without a value for
+an episode metric are left out of that metric, and its `n_paired` and
+`n_patients` count only what was used.
 
 **Outputs.**
 
@@ -419,7 +421,9 @@ instead of reporting an uplift from an empty channel.
   artifacts.
 - `glucose_means.csv` and `glucose_ranking_<regime>.csv`: glucose-only
   step-weighted MAE, and a critical-difference ranking per regime when at least
-  three models ran on every one of at least two datasets.
+  three models ran on every one of at least two datasets. A regime is left
+  unranked, with a note, when its models scored different episodes or horizons
+  on a dataset.
 
 `experiments/nocturnal/scripts/evaluation/covariate_matrix.py` plans the runs
 from a YAML spec (models, input sets, datasets, and one checkpoint per arm for
@@ -427,7 +431,8 @@ trained models). It prints one `run_evaluation` command per arm with a fixed
 `--episode-context-length`, explicit `--covariate-cols` and
 `--strict-covariates`; `--execute` runs them from the repository root, so
 relative paths in the spec are relative to it. `--skip-existing` skips arms
-that already have a `results_summary.json`. `--strict-covariates` stops a run
+that already have a `results_summary.json`, including one from a retry: an arm
+run again after a failed attempt writes to `<dataset>_rerunNN`. `--strict-covariates` stops a run
 whose model would ignore a requested covariate. A covariate missing from a
 dataset does not stop the run; the coverage gate handles it.
 
