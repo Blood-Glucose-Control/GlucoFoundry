@@ -6,6 +6,8 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
+
 from src.workflows.forecasting.modeling import ModelFactory, create_model_and_config
 
 
@@ -45,6 +47,24 @@ def test_create_model_and_config_uses_zero_shot_path_for_zero_shot_family(
     assert recorded["kwargs"]["model_type"] == "ttm"
     assert model is sentinel_model
     assert config is sentinel_model.config
+
+
+@pytest.mark.parametrize("model_type", ["moirai", "moirai2"])
+def test_moirai_without_a_checkpoint_is_configured_zero_shot(
+    monkeypatch, model_type
+) -> None:
+    monkeypatch.setattr(
+        ModelFactory,
+        "create_model",
+        staticmethod(lambda config: SimpleNamespace(config=config)),
+    )
+
+    _, config = create_model_and_config(
+        model_type, context_length=128, forecast_length=64, num_epochs=3
+    )
+
+    assert (config.training_mode, config.num_epochs) == ("zero_shot", 0)
+    assert config.freeze_backbone is True
 
 
 def test_create_model_and_config_checkpoint_applies_safe_overrides(monkeypatch) -> None:

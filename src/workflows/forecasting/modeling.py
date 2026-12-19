@@ -25,6 +25,7 @@ ZERO_SHOT_INFERENCE_MODEL_TYPES = {
     "timesfm3",
     "toto",
     "moirai",
+    "moirai2",
 }
 
 
