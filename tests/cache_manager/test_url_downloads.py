@@ -193,6 +193,19 @@ def test_required_file_that_no_download_provides_is_reported(
         manager.ensure_raw_data("example", config)
 
 
+def test_directory_in_place_of_a_file_is_not_a_download(
+    host: _FakeHost, manager: CacheManager
+):
+    config = _config(_remote(host, "a.csv", b"a"))
+    raw = manager.get_absolute_path_by_type("example", "raw")
+    (raw / "a.csv").mkdir(parents=True)
+
+    with pytest.raises(RuntimeError) as error:
+        manager.ensure_raw_data("example", config)
+
+    assert str(raw / "a.csv") in str(error.value)
+
+
 def test_permanent_failure_is_not_retried_and_explains_manual_download(
     host: _FakeHost, manager: CacheManager
 ):
@@ -243,6 +256,25 @@ def test_archive_members_cannot_leave_the_dataset(
     raw = manager.get_absolute_path_by_type("example", "raw")
     assert _tree(raw) == []
     assert not list(tmp_path.rglob("e*.txt"))
+
+
+@pytest.mark.parametrize(
+    ("header_offset", "value", "reason"),
+    [(8, 1, "encrypted"), (10, 99, "compression method")],
+)
+def test_archive_that_python_cannot_unpack_explains_manual_download(
+    host: _FakeHost, manager: CacheManager, header_offset: int, value: int, reason: str
+):
+    content = bytearray(_zip({"S1/a": "x"}))
+    content[content.index(b"PK\x01\x02") + header_offset] = value
+    file = _remote(host, "S1", bytes(content), archive=True)
+
+    with pytest.raises(RuntimeError, match=reason) as error:
+        manager.ensure_raw_data("example", _config(file))
+
+    raw = manager.get_absolute_path_by_type("example", "raw")
+    assert file.url in str(error.value)
+    assert str(raw / "S1") in str(error.value)
 
 
 def test_archive_without_the_expected_member_fails(

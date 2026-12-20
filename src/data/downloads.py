@@ -52,7 +52,7 @@ def download_missing_files(files: Sequence[RemoteFile], raw_path: Path) -> None:
             failure are kept.
     """
     raw_path.mkdir(parents=True, exist_ok=True)
-    missing = [file for file in files if not (raw_path / file.path).exists()]
+    missing = [file for file in files if not file.is_in(raw_path)]
     for number, file in enumerate(missing, start=1):
         logger.info("Downloading %d/%d: %s", number, len(missing), file.url)
         # Same filesystem as raw/, so the final move is an atomic rename.
@@ -60,14 +60,14 @@ def download_missing_files(files: Sequence[RemoteFile], raw_path: Path) -> None:
             prefix=".download-", dir=raw_path.parent
         ) as tmp:
             try:
-                ready = _fetch(file, Path(tmp))
-            except (OSError, ValueError, zipfile.BadZipFile) as exc:
+                _move_into_place(_fetch(file, Path(tmp)), file, raw_path)
+            # zipfile raises RuntimeError for encrypted or unsupported archives
+            except (OSError, ValueError, RuntimeError, zipfile.BadZipFile) as exc:
                 raise RuntimeError(
                     f"Could not download {file.url}: {exc}\n"
                     f"To add it by hand, download it{_unpack_hint(file)} and place "
                     f"it at {raw_path / file.path}"
                 ) from exc
-            _move_into_place(ready, raw_path / file.path)
 
 
 def _unpack_hint(file: RemoteFile) -> str:
@@ -88,13 +88,14 @@ def _fetch(file: RemoteFile, tmp: Path) -> Path:
     return member
 
 
-def _move_into_place(source: Path, target: Path) -> None:
+def _move_into_place(source: Path, file: RemoteFile, raw_path: Path) -> None:
+    target = raw_path / file.path
     target.parent.mkdir(parents=True, exist_ok=True)
     try:
         source.rename(target)
     except OSError:
-        # Another process may have put the same directory in place first.
-        if not target.exists():
+        # Another process may have put the same download in place first.
+        if not file.is_in(raw_path):
             raise
 
 
