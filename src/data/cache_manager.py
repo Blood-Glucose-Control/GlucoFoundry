@@ -78,6 +78,7 @@ from .dataset_configs import (
     DatasetSourceType,
     get_dataset_config,
 )
+from .downloads import download_missing_files
 
 logger = logging.getLogger(__name__)
 
@@ -718,6 +719,13 @@ class CacheManager:
             self._fetch_manual_download_data(dataset_name, raw_path, dataset_config)
         elif source == DatasetSourceType.LOCAL:
             self._copy_local_data(dataset_name, raw_path, dataset_config)
+        elif source == DatasetSourceType.URL:
+            download_missing_files(dataset_config.downloads, raw_path)
+            if not self._raw_data_exists(raw_path, dataset_config):
+                raise RuntimeError(
+                    f"The downloads of '{dataset_name}' don't provide all its "
+                    f"required files: {dataset_config.required_files}"
+                )
         else:
             raise ValueError(f"Unsupported data source: {source}")
 
@@ -739,8 +747,11 @@ class CacheManager:
 
         # Check for required files based on dataset configuration
         required_files = dataset_config.required_files
-        if required_files:
-            return all((raw_path / file).exists() for file in required_files)
+        downloads = dataset_config.downloads
+        if required_files or downloads:
+            return all((raw_path / file).exists() for file in required_files) and all(
+                file.is_in(raw_path) for file in downloads
+            )
 
         return any(raw_path.iterdir())
 
