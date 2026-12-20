@@ -746,12 +746,12 @@ class CacheManager:
             return False
 
         # Check for required files based on dataset configuration
-        required_files = [
-            *dataset_config.required_files,
-            *(file.path for file in dataset_config.downloads),
-        ]
-        if required_files:
-            return all((raw_path / file).exists() for file in required_files)
+        required_files = dataset_config.required_files
+        downloads = dataset_config.downloads
+        if required_files or downloads:
+            return all((raw_path / file).exists() for file in required_files) and all(
+                file.is_in(raw_path) for file in downloads
+            )
 
         return any(raw_path.iterdir())
 
