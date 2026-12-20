@@ -33,6 +33,7 @@ __all__ = [
     "HALL_2018_CONFIG",
     "BUT_CGM_CONFIG",
     "COLAS_2019_CONFIG",
+    "SUGIMOTO_2025_CONFIG",
     "get_dataset_config",
     "get_dataset_info",
     "list_available_datasets",
@@ -160,6 +161,22 @@ COLAS_2019_CONFIG: DatasetConfig = DatasetConfig(
     ],
     url="https://doi.org/10.1371/journal.pone.0225817",
     cache_path="colas_2019",
+)
+
+# Sugimoto 2025 dataset (Kuroda lab)
+SUGIMOTO_2025_CONFIG: DatasetConfig = DatasetConfig(
+    source=DatasetSourceType.URL,
+    description="Sugimoto 2025: 72 h of CGM from 64 adults without a previous diabetes diagnosis",
+    citation="Sugimoto et al. 2025, Commun Med 5, 103, doi:10.1038/s43856-025-00819-5; data: doi:10.5281/zenodo.15067145",
+    downloads=[
+        RemoteFile(
+            url="https://zenodo.org/api/records/15067145/files/CGM_data.csv/content",
+            sha256="3d84b3fc9ca7cf9dfc39866d5c9dc9b0fa5cd6703e176ee7c9df8d32b73aef7d",
+            path="CGM_data.csv",
+        ),
+    ],
+    url="https://zenodo.org/records/15067145",
+    cache_path="sugimoto_2025",
 )
 
 
