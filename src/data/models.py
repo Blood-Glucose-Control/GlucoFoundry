@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from enum import Enum
-from pathlib import PurePosixPath, PureWindowsPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -72,6 +72,11 @@ class RemoteFile(BaseModel):
         ):
             raise ValueError("path must be a relative POSIX path inside raw/")
         return path.as_posix()
+
+    def is_in(self, raw_path: Path) -> bool:
+        """Whether the download is in place: a file, or a file or folder of a zip."""
+        target = raw_path / self.path
+        return target.exists() if self.archive else target.is_file()
 
 
 class DatasetConfig(BaseModel):
