@@ -71,6 +71,13 @@ def test_loader_processes_and_reloads_cache(
     loader = Sugimoto2025DataLoader(use_cached=False)
     cached = Sugimoto2025DataLoader(use_cached=True)
 
+    assert loader.processed_data is not None and cached.processed_data is not None
+    assert set(cached.processed_data) == set(loader.processed_data)
+    for patient_id, df in loader.processed_data.items():
+        pd.testing.assert_frame_equal(
+            cached.processed_data[patient_id], df, check_freq=False
+        )
+
     for source in (loader, cached):
         assert source.processed_data is not None
         assert set(source.processed_data) == {"sug_1", "sug_2"}
