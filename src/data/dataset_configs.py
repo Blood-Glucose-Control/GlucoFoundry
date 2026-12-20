@@ -12,7 +12,7 @@ delegate to it so downstream forks can register datasets without editing core.
 
 from typing import Dict
 
-from .download_checksums import BIG_IDEAS_SHA256
+from .download_checksums import BIG_IDEAS_SHA256, BUT_CGM_SHA256
 from .loader_registry import (
     DatasetSpec,
     get_dataset_config,
@@ -32,6 +32,9 @@ __all__ = [
     "CGMACROS_CONFIG",
     "HALL_2018_CONFIG",
     "BIG_IDEAS_CONFIG",
+    "BUT_CGM_CONFIG",
+    "COLAS_2019_CONFIG",
+    "SUGIMOTO_2025_CONFIG",
     "get_dataset_config",
     "get_dataset_info",
     "list_available_datasets",
@@ -142,6 +145,49 @@ BIG_IDEAS_CONFIG: DatasetConfig = DatasetConfig(
     downloads=_physionet_files("big-ideas-glycemic-wearable/1.1.3", BIG_IDEAS_SHA256),
     url="https://physionet.org/content/big-ideas-glycemic-wearable/1.1.3/",
     cache_path="big_ideas",
+)
+
+# Brno University of Technology CGM database (CGM and participant info only)
+BUT_CGM_CONFIG: DatasetConfig = DatasetConfig(
+    source=DatasetSourceType.URL,
+    description="BUT CGM: CGM from 58 healthy adults (63 recordings)",
+    citation="Šaclová et al., BUT CGM v1.0.0 (PhysioNet), doi:10.13026/hv8f-3w60",
+    downloads=_physionet_files("but-cgm/1.0.0", BUT_CGM_SHA256),
+    url="https://physionet.org/content/but-cgm/1.0.0/",
+    cache_path="but_cgm",
+)
+
+# Colás 2019 dataset
+COLAS_2019_CONFIG: DatasetConfig = DatasetConfig(
+    source=DatasetSourceType.URL,
+    description="Colás 2019: 24-48 h of CGM from 208 hypertensive outpatients without a diabetes diagnosis",
+    citation="Colás et al. 2019, PLoS ONE 14(12): e0225817, doi:10.1371/journal.pone.0225817",
+    downloads=[
+        RemoteFile(
+            url="https://doi.org/10.1371/journal.pone.0225817.s001",
+            sha256="4a40842cfc44473e54f05ece12b970f4c85e41e7ec11df0b1b943ac84eb2611b",
+            path="S1",
+            archive=True,
+        ),
+    ],
+    url="https://doi.org/10.1371/journal.pone.0225817",
+    cache_path="colas_2019",
+)
+
+# Sugimoto 2025 dataset (Kuroda lab)
+SUGIMOTO_2025_CONFIG: DatasetConfig = DatasetConfig(
+    source=DatasetSourceType.URL,
+    description="Sugimoto 2025: 72 h of CGM from 64 adults without a previous diabetes diagnosis",
+    citation="Sugimoto et al. 2025, Commun Med 5, 103, doi:10.1038/s43856-025-00819-5; data: doi:10.5281/zenodo.15067145",
+    downloads=[
+        RemoteFile(
+            url="https://zenodo.org/api/records/15067145/files/CGM_data.csv/content",
+            sha256="3d84b3fc9ca7cf9dfc39866d5c9dc9b0fa5cd6703e176ee7c9df8d32b73aef7d",
+            path="CGM_data.csv",
+        ),
+    ],
+    url="https://zenodo.org/records/15067145",
+    cache_path="sugimoto_2025",
 )
 
 
