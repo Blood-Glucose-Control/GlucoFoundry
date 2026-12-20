@@ -12,6 +12,7 @@ Study: CGM + Fitbit + macronutrient-annotated meal logs (with photos)
 
 Data Sources:
 - CGMacros/CGMacros-XXX/CGMacros-XXX.csv - per-minute CGM, Fitbit and meal log
+- CGMacros/bio.csv - demographics and lab values
 """
 
 import logging
@@ -24,7 +25,9 @@ from ...cache_manager import get_cache_manager
 from ...dataset_configs import DatasetConfig, get_dataset_config
 from ..dataset_base import DatasetBase, ProcessedPatientDataFrames
 from .data_cleaner import (
+    BIO_FILENAME,
     RAW_SUBDIR,
+    load_demographics,
     load_raw_cgmacros_data,
     process_single_patient_data,
 )
@@ -40,7 +43,8 @@ class CGMacrosDataLoader(DatasetBase):
     events (``carbohydrate_g``, ``msg_type`` plus macros, ``meal_type`` and
     ``image_path``), Fitbit columns, and the derived pipeline features
     (``cob``, ``hour_sin``...). IOB columns are NaN because nobody in the study
-    used insulin.
+    used insulin. Demographics from ``bio.csv`` are added under their canonical
+    names.
 
     Attributes:
         keep_columns: Specific columns to load from the dataset.
@@ -208,4 +212,23 @@ class CGMacrosDataLoader(DatasetBase):
             )
 
         logger.info(f"Processed {len(patient_dict)} patients")
-        return dict(sorted(patient_dict.items()))
+        return self._add_demographics(dict(sorted(patient_dict.items())))
+
+    def _add_demographics(
+        self, patient_dict: ProcessedPatientDataFrames
+    ) -> ProcessedPatientDataFrames:
+        """Add the canonical demographic columns from ``bio.csv``.
+
+        Done after the preprocessing pipeline, so resampling never aggregates them.
+        """
+        raw_path = self.cache_manager.ensure_raw_data(
+            self.dataset_name, self.dataset_config
+        )
+        demographics = load_demographics(raw_path / RAW_SUBDIR / BIO_FILENAME)
+        missing = sorted(set(patient_dict) - set(demographics))
+        if missing:
+            raise ValueError(f"No {BIO_FILENAME} row for {missing}")
+        return {
+            patient_id: df.assign(**demographics[patient_id])
+            for patient_id, df in patient_dict.items()
+        }

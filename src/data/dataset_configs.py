@@ -91,8 +91,8 @@ METABONET_CONFIG: DatasetConfig = DatasetConfig(
 CGMACROS_CONFIG: DatasetConfig = DatasetConfig(
     source=DatasetSourceType.MANUAL,
     description="CGMacros: CGM + Fitbit + macronutrient-annotated meals, 45 adults (normal/prediabetes/T2D)",
-    citation="CGMacros v1.0.0 (PhysioNet), doi:10.13026/3z8q-x658",
-    required_files=["CGMacros"],
+    citation="Das et al. 2025, Sci Data, doi:10.1038/s41597-025-05851-7; data: CGMacros v1.0.0 (PhysioNet), doi:10.13026/3z8q-x658",
+    required_files=["CGMacros", "CGMacros/bio.csv"],
     url="https://physionet.org/content/cgmacros/1.0.0/",
     cache_path="cgmacros",
 )
