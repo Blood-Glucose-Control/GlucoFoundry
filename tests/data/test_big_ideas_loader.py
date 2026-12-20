@@ -210,6 +210,13 @@ def test_loader_processes_and_reloads_cache(
         assert df["cob"].max() > 0
         assert df["iob"].isna().all()
         assert (df["hba1c_pct"] == 5.5).all()
+        # These two food logs don't match the glucose, even where the dates overlap
+        for patient_id in ("big_15", "big_16"):
+            df = source.processed_data[patient_id]
+            assert df["bg_mM"].notna().any()
+            assert df["carbohydrate_g"].isna().all()
+            assert df["cob"].isna().all()
+            assert (df["msg_type"] == "").all()
         demographics = source.patient_demographics
         assert demographics.loc["big_2", "sex"] == "F"
         assert (demographics["diabetes_type"] == "normoglycemic").all()

@@ -42,7 +42,7 @@ data = loader.processed_data  # dict[patient_id, DataFrame]
 | datetime (index) | Timestamp on a 5-minute grid, date-shifted by the source |
 | patient_id | Participant number: `001` → `big_1` |
 | bg_mM | Glucose (mmol/L), converted from mg/dL |
-| carbohydrate_g | Logged carbohydrates (g), 0 between meals; NaN throughout for `big_15` (see Notes) |
+| carbohydrate_g | Logged carbohydrates (g), 0 between meals; NaN throughout for `big_15` and `big_16` (see Notes) |
 | msg_type | `ANNOUNCE_MEAL` on rows with logged food, including items with 0 g |
 | cob, carb_availability | Derived from `carbohydrate_g` |
 | iob, insulin_availability | Always NaN (no insulin data) |
@@ -56,7 +56,11 @@ data = loader.processed_data  # dict[patient_id, DataFrame]
 
 - Only rows with `Event Type` `EGV` in the Dexcom export are glucose readings. The rest are metadata, alerts and exercise events.
 - Readings and food items are assigned to the nearest 5-minute mark. Items on the same mark are added up. Food logged before the first or after the last glucose reading is dropped.
-- Participant 015's food log is dated 5–13 July 2020, but their glucose covers 19–27 July and their wristband data also falls in that period. The log looks shifted by 14 days. The loader does not correct it, so this participant's carbohydrates are unknown.
+- The food logs of participants 015 and 016 don't match their glucose, so the loader ignores both logs and these participants' carbohydrates are unknown. Their glucose is loaded as published.
+    - 015's food log is dated 5–13 July 2020, but their glucose covers 19–27 July. Their wristband heart rate doesn't settle the dates: it covers 5–7 July and 19–25 July.
+    - Moving 015's log forward 14 days fits the calendar but not the glucose: the average change 30–60 minutes after meals with at least 20 g of carbohydrate is −0.1 mg/dL, against +8 to +36 for participants 001–014. Moved 11 days onto 016's glucose, the same log gives +23.
+    - 016's own log, as published, gives −1.2 mg/dL.
+    - The files look mixed up, but it is not known whether the food logs or the glucose files are misplaced. If it is the glucose files, `sex` and `hba1c_pct` are also wrong for these two participants.
 - Participant 003's food log has no header and fewer columns. Its columns were identified from foods that also appear in other logs.
 - The project description mentions OGTT data, which was not released.
 

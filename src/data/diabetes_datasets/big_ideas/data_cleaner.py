@@ -16,8 +16,10 @@ Quirks in the source files:
   ``date`` column is right, as ``time_begin`` confirms.
 - Participant 003's food log has no header and only 11 columns. Foods that also
   appear in other logs identify them (see ``HEADERLESS_FOOD_COLUMNS``).
-- Participant 015's food log is dated 14 days before their CGM and wristband
-  data. It is not shifted; their carbohydrates are unknown (NaN).
+- The food logs of participants 015 and 016 don't match their glucose, so their
+  carbohydrates are unknown (NaN). 015's log is dated 14 days too early, but
+  shifted by 14 days it still doesn't fit their glucose; it fits 016's (see the
+  README).
 """
 
 from pathlib import Path
@@ -33,6 +35,8 @@ from ...utils.patient_id import format_patient_id
 DATASET_NAME = "big_ideas"
 INTERVAL = "5min"
 PARTICIPANTS = range(1, 17)
+# Food logs that don't match the participant's own glucose (see module docstring)
+MISMATCHED_FOOD_LOGS = frozenset({"big_15", "big_16"})
 DEMOGRAPHICS_FILENAME = "Demographics.csv"
 
 TIMESTAMP_COL = "Timestamp (YYYY-MM-DDThh:mm:ss)"
@@ -157,7 +161,10 @@ def process_participant(
     """Clean one participant, derive features and add demographics.
 
     Demographics are added after the pipeline, so they are never aggregated.
+    Food logs in ``MISMATCHED_FOOD_LOGS`` are ignored.
     """
+    if patient_id in MISMATCHED_FOOD_LOGS:
+        carbs = carbs.iloc[:0]
     processed = preprocessing_pipeline(
         patient_id, clean_participant_data(glucose, carbs, patient_id)
     )
