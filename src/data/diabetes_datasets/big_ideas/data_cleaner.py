@@ -17,9 +17,10 @@ Quirks in the source files:
 - Participant 003's food log has no header and only 11 columns. Foods that also
   appear in other logs identify them (see ``HEADERLESS_FOOD_COLUMNS``).
 - The food logs of participants 015 and 016 don't match their glucose, so their
-  carbohydrates are unknown (NaN). 015's log is dated 14 days too early, but
-  shifted by 14 days it still doesn't fit their glucose; it fits 016's (see the
-  README).
+  carbohydrates are unknown (NaN). 015's log is dated two weeks before their
+  glucose and fits no placement on it; it fits 016's glucose 11 days later.
+  016's log fits neither recording. See the README and
+  ``scripts/data_processing/big_ideas_food_log_check.py``.
 """
 
 from pathlib import Path
