@@ -212,7 +212,11 @@ def test_loader_processes_and_reloads_cache(
 
     cached = CGMacrosDataLoader(use_cached=True)
     assert cached.processed_data is not None
-    assert sorted(cached.processed_data) == ["cgm_1", "cgm_2"]
+    assert set(cached.processed_data) == set(loader.processed_data)
+    for patient_id, df in loader.processed_data.items():
+        pd.testing.assert_frame_equal(
+            cached.processed_data[patient_id], df, check_freq=False
+        )
 
     for source in (loader, cached):
         demographics = source.patient_demographics
