@@ -1,0 +1,26 @@
+dataset_name: cgmacros
+holdout_type: hybrid
+description: 'Hybrid holdout strategy: 10% temporal split + 10% patient holdout. Holdout
+  patients: 10. Fixed seed=42 for reproducibility.'
+created_date: '2026-12-21T17:06:31.051154'
+version: '1.0'
+temporal_config:
+  holdout_percentage: 0.1
+  min_train_samples: 608
+  min_holdout_samples: 608
+patient_config:
+  holdout_patients:
+  - cgm_4
+  - cgm_35
+  - cgm_36
+  - cgm_8
+  - cgm_46
+  - cgm_6
+  - cgm_14
+  - cgm_21
+  - cgm_18
+  - cgm_13
+  holdout_percentage: 0.1
+  min_train_patients: 10
+  min_holdout_patients: 10
+  random_seed: 42
