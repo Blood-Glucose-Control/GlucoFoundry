@@ -1,0 +1,26 @@
+dataset_name: but_cgm
+holdout_type: hybrid
+description: 'Hybrid holdout strategy: 10% temporal split + 10% patient holdout. Holdout
+  patients: 10. Fixed seed=42 for reproducibility.'
+created_date: '2026-12-21T17:06:10.374953'
+version: '1.0'
+temporal_config:
+  holdout_percentage: 0.1
+  min_train_samples: 608
+  min_holdout_samples: 608
+patient_config:
+  holdout_patients:
+  - but_101
+  - but_106
+  - but_135
+  - but_114
+  - but_145
+  - but_154
+  - but_138
+  - but_126
+  - but_147
+  - but_113
+  holdout_percentage: 0.1
+  min_train_patients: 10
+  min_holdout_patients: 10
+  random_seed: 42

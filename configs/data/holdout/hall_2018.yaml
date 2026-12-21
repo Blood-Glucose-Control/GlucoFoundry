@@ -1,0 +1,26 @@
+dataset_name: hall_2018
+holdout_type: hybrid
+description: 'Hybrid holdout strategy: 10% temporal split + 10% patient holdout. Holdout
+  patients: 10. Fixed seed=42 for reproducibility.'
+created_date: '2026-12-21T17:05:39.485494'
+version: '1.0'
+temporal_config:
+  holdout_percentage: 0.1
+  min_train_samples: 608
+  min_holdout_samples: 608
+patient_config:
+  holdout_patients:
+  - hal_163669001
+  - hal_163669048
+  - hal_2133009
+  - hal_163669104
+  - hal_2133013
+  - hal_2133040
+  - hal_2133006
+  - hal_2133010
+  - hal_2133026
+  - hal_163669100
+  holdout_percentage: 0.1
+  min_train_patients: 10
+  min_holdout_patients: 10
+  random_seed: 42
