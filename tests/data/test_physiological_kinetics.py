@@ -163,6 +163,28 @@ def test_series_shorter_than_kernel_matches_loop(n_rows: int):
     )
 
 
+@pytest.mark.parametrize("ts_min", [T_ACTION_MAX_MIN, 240])
+def test_step_at_or_beyond_window_matches_loop(ts_min: int):
+    # 240 > T_ACTION_MAX_MIN leaves empty kernels; the old loop gave zeros.
+    df = _random_frame(n_rows=12, ts_min=ts_min, seed=6)
+    df["dose_units"] = np.linspace(0.5, 3.0, 12)
+    df["carbohydrate_g"] = np.linspace(10.0, 40.0, 12)
+    pd.testing.assert_frame_equal(
+        create_iob_and_ins_availability_cols(df, ts_min),
+        _loop_iob(df, ts_min),
+        check_exact=False,
+        atol=TOLERANCE,
+        rtol=0,
+    )
+    pd.testing.assert_frame_equal(
+        create_cob_and_carb_availability_cols(df, ts_min),
+        _loop_cob(df, ts_min),
+        check_exact=False,
+        atol=TOLERANCE,
+        rtol=0,
+    )
+
+
 def test_no_doses_or_meals_gives_zeros():
     df = _random_frame(n_rows=50, ts_min=5, seed=4)
     df["dose_units"] = np.nan
@@ -214,6 +236,7 @@ NON_REGULAR_INDEXES = {
     ),
     "step_differs_from_ts_min": pd.date_range("2024-01-01", periods=10, freq="1min"),
     "nat": pd.DatetimeIndex(["2024-01-01 00:00", pd.NaT, "2024-01-01 00:10"]),
+    "single_nat": pd.DatetimeIndex([pd.NaT]),
 }
 
 
@@ -282,6 +305,13 @@ def test_cached_kernels_are_read_only():
 def test_activity_from_iob_is_clipped_decrement():
     iob = np.array([1.0, 0.7, 0.75, 0.2, 0.0])
     np.testing.assert_allclose(activity_from_iob(iob), [0.0, 0.3, 0.0, 0.55, 0.2])
+
+
+def test_empty_kernel_gives_zeros_and_empty_activity():
+    np.testing.assert_array_equal(
+        convolve_dose_series(np.array([1.0, np.nan, 2.0]), np.array([])), np.zeros(3)
+    )
+    assert activity_from_iob(np.array([])).shape == (0,)
 
 
 def test_convolve_dose_series_treats_nan_as_zero_and_keeps_length():

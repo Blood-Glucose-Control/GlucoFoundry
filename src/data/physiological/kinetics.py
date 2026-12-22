@@ -22,16 +22,23 @@ def require_regular_grid(index: pd.Index, ts_min: int) -> None:
     Convolution places the kernel by row position, so a gap, a duplicate, an
     unsorted row or a step other than ``ts_min`` would silently shift the curve
     in time. Steps are compared as absolute time, so a tz-aware grid that spans
-    a DST change is still regular. An index with fewer than two rows is regular.
+    a DST change is still regular. An index with fewer than two rows and no NaT
+    is regular.
 
     Raises:
         ValueError: If the index is not a DatetimeIndex, ``ts_min`` is not
-            positive, or any step differs from ``ts_min`` minutes.
+            positive, the index contains NaT, or any step differs from
+            ``ts_min`` minutes.
     """
     if not isinstance(index, pd.DatetimeIndex):
         raise ValueError("DataFrame must have a datetime index")
     if ts_min <= 0:
         raise ValueError(f"ts_min must be a positive number of minutes, got {ts_min}")
+    if index.hasnans:
+        raise ValueError(
+            f"Index is not a regular {ts_min}-minute grid: it contains NaT. "
+            "Regularize the series before computing kinetics features."
+        )
     if len(index) < 2:
         return
     steps = np.diff(index.values)
@@ -50,9 +57,12 @@ def convolve_dose_series(dose_series, kernel: np.ndarray) -> np.ndarray:
 
     Missing doses count as zero. The output at row ``t`` is the sum over earlier
     doses ``d`` at row ``s <= t`` of ``d * kernel[t - s]``; curves that run past
-    the last row are cut off.
+    the last row are cut off. An empty kernel, which a model gives when one step
+    is longer than its action window, gives zeros.
     """
     dose = np.nan_to_num(np.asarray(dose_series, dtype=float))
+    if len(kernel) == 0:
+        return np.zeros_like(dose)
     return np.convolve(dose, kernel)[: dose.shape[0]]
 
 
@@ -63,6 +73,9 @@ def activity_from_iob(iob: np.ndarray) -> np.ndarray:
     is 0 because nothing has been absorbed at the dose instant. The series sums
     to about ``iob[0] - iob[-1]``. Keeping activity on this scale gives every
     model the mass balance ``iob[t] = iob[t-1] - activity[t] + dose[t]``.
+    An empty ``iob`` gives an empty activity.
     """
+    if len(iob) == 0:
+        return np.zeros(0)
     activity = -np.diff(iob, prepend=iob[0])
     return np.clip(activity, 0.0, None)
