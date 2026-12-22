@@ -124,6 +124,7 @@ def create_hybrid_holdout_config(
         all_patients=patient_ids,
         holdout_percentage=patient_pct,
         random_seed=seed,
+        min_holdout=min_holdout_patients,
     )
 
     # Create configs
