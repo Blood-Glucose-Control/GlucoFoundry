@@ -479,7 +479,7 @@ class TotoForecaster(BaseTimeSeriesFoundationModel):
             stable_steps=self.config.stable_steps,
             decay_steps=self.config.decay_steps,
             warmup_steps=self.config.warmup_steps,
-            lr=self.config.lr,
+            lr=self.config.learning_rate,
             min_lr=self.config.min_lr,
             add_exogenous_features=has_covariates,
         )

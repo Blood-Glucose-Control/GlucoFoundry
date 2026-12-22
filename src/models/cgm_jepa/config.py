@@ -79,6 +79,7 @@ class CgmJepaConfig(ModelConfig):
             k: v for k, v in kwargs.items() if k in valid_base and k != "model_type"
         }
         # Pretrained encoder is pinned to 24 h @ 5 min = 288 steps.
+        base_kwargs.setdefault("model_path", "CRUISEResearchGroup/CGM-JEPA")
         base_kwargs.setdefault("context_length", 288)
         base_kwargs.setdefault("forecast_length", 24)
         base_kwargs.setdefault("learning_rate", 1e-3)

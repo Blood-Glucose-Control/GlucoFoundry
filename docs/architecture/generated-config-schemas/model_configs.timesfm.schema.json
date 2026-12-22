@@ -8,18 +8,6 @@
       "title": "Batch Size",
       "type": "integer"
     },
-    "checkpoint_path": {
-      "anyOf": [
-        {
-          "type": "string"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "title": "Checkpoint Path"
-    },
     "context_length": {
       "default": 512,
       "exclusiveMinimum": 0,
@@ -98,19 +86,6 @@
       "title": "Gradient Accumulation Steps",
       "type": "integer"
     },
-    "horizon_length": {
-      "anyOf": [
-        {
-          "exclusiveMinimum": 0,
-          "type": "integer"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "title": "Horizon Length"
-    },
     "imputation_threshold_mins": {
       "default": 45,
       "exclusiveMinimum": 0,
@@ -143,16 +118,10 @@
       "type": "string"
     },
     "model_path": {
-      "anyOf": [
-        {
-          "type": "string"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "title": "Model Path"
+      "default": "google/timesfm-2.0-500m-pytorch",
+      "minLength": 1,
+      "title": "Model Path",
+      "type": "string"
     },
     "model_type": {
       "const": "timesfm",

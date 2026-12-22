@@ -47,7 +47,6 @@ class TiDEConfig(ModelConfig):
 
     # Training
     learning_rate: float = 1.0e-3
-    lr: float = 1.0e-3
     num_batches_per_epoch: int = 300
     batch_size: int = 256
     gradient_clip_val: float = 1.0
@@ -90,19 +89,6 @@ class TiDEConfig(ModelConfig):
                 f"got {self.encoder_hidden_dim} != {self.decoder_hidden_dim}. "
                 f"This is a hard architectural constraint (see GluonTS source)."
             )
-        lr_default = type(self).lr
-        learning_rate_default = type(self).learning_rate
-        if self.lr != self.learning_rate:
-            if self.lr == lr_default and self.learning_rate != learning_rate_default:
-                self.lr = self.learning_rate
-            elif self.learning_rate == learning_rate_default and self.lr != lr_default:
-                self.learning_rate = self.lr
-            else:
-                raise ValueError(
-                    f"Conflicting lr ({self.lr}) and learning_rate ({self.learning_rate}) "
-                    "for TiDEConfig"
-                )
-        self.learning_rate = self.lr
         if self.min_segment_length is None:
             self.min_segment_length = self.context_length + self.forecast_length
 
@@ -124,7 +110,7 @@ class TiDEConfig(ModelConfig):
                 "layer_norm": self.layer_norm,
                 "decoder_output_dim": self.decoder_output_dim,
                 "dropout": self.dropout,
-                "lr": self.lr,
+                "lr": self.learning_rate,
                 "num_batches_per_epoch": self.num_batches_per_epoch,
                 "batch_size": self.batch_size,
                 "scaling": self.scaling,

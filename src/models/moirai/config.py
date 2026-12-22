@@ -143,6 +143,7 @@ class MoiraiConfig(ModelConfig):
             for k, v in kwargs.items()
             if k not in moirai_only_keys and k in base_field_names
         }
+        base_kwargs.setdefault("model_path", "Salesforce/moirai-1.0-R-small")
         super().__init__(**base_kwargs)
 
         self.model_type = "moirai"

@@ -43,8 +43,16 @@ class GenericModelConfig:
     freeze_backbone: bool = False
     use_cpu: bool = False
     fp16: bool = True
-    learning_rate: float = 1e-4
+    # None leaves the model's own default in place.
+    learning_rate: Optional[float] = None
     extra_config: Dict[str, Any] = field(default_factory=dict)
+
+
+def _learning_rate(config: GenericModelConfig) -> Dict[str, float]:
+    """Pass the learning rate on only when one was given."""
+    if config.learning_rate is None:
+        return {}
+    return {"learning_rate": config.learning_rate}
 
 
 def load_model_config_from_yaml(
@@ -170,9 +178,9 @@ def create_model_and_config(
     forecast_length = int(_pop_typed_config_value(config_data, ["forecast_length"], 96))
     batch_size = int(_pop_typed_config_value(config_data, ["batch_size"], 2048))
     num_epochs = int(_pop_typed_config_value(config_data, ["num_epochs"], 1))
-    learning_rate = float(
-        _pop_typed_config_value(config_data, ["learning_rate", "lr"], 1e-4)
-    )
+    learning_rate = _pop_typed_config_value(config_data, ["learning_rate"], None)
+    if learning_rate is not None:
+        learning_rate = float(learning_rate)
     model_path = _pop_typed_config_value(config_data, ["model_path"], None)
     use_cpu = bool(_pop_typed_config_value(config_data, ["use_cpu"], False))
     fp16 = bool(_pop_typed_config_value(config_data, ["fp16"], True))
@@ -278,8 +286,6 @@ class ModelFactory:
             from ...models.ttm import TTMConfig, TTMForecaster
 
             extra = dict(config.extra_config) if config.extra_config else {}
-            if "lr" in extra and "learning_rate" not in extra:
-                extra["learning_rate"] = extra.pop("lr")
             runtime_config = build_model_runtime_config(
                 model_type=model_type,
                 config_data={
@@ -293,7 +299,7 @@ class ModelFactory:
                     "freeze_backbone": config.freeze_backbone,
                     "use_cpu": config.use_cpu,
                     "fp16": config.fp16,
-                    "learning_rate": config.learning_rate,
+                    **_learning_rate(config),
                     **extra,
                 },
             )
@@ -319,7 +325,7 @@ class ModelFactory:
                     "freeze_backbone": config.freeze_backbone,
                     "use_cpu": config.use_cpu,
                     "fp16": config.fp16,
-                    "learning_rate": config.learning_rate,
+                    **_learning_rate(config),
                     **extra,
                 },
             )
@@ -332,8 +338,6 @@ class ModelFactory:
                     f"MOMENT model not available. Install moment dependencies: {e}"
                 ) from e
             extra = dict(config.extra_config) if config.extra_config else {}
-            if "lr" in extra and "learning_rate" not in extra:
-                extra["learning_rate"] = extra.pop("lr")
             runtime_config = build_model_runtime_config(
                 model_type=model_type,
                 config_data={
@@ -347,7 +351,7 @@ class ModelFactory:
                     "freeze_backbone": config.freeze_backbone,
                     "use_cpu": config.use_cpu,
                     "fp16": config.fp16,
-                    "learning_rate": config.learning_rate,
+                    **_learning_rate(config),
                     **extra,
                 },
             )
@@ -373,7 +377,7 @@ class ModelFactory:
                     "freeze_backbone": config.freeze_backbone,
                     "use_cpu": config.use_cpu,
                     "fp16": config.fp16,
-                    "learning_rate": config.learning_rate,
+                    **_learning_rate(config),
                     **extra,
                 },
             )
@@ -387,8 +391,6 @@ class ModelFactory:
                     f"environment (.venvs/timesfm3 with timesfm3 + peft): {e}"
                 ) from e
             extra = dict(config.extra_config) if config.extra_config else {}
-            if "lr" in extra and "learning_rate" not in extra:
-                extra["learning_rate"] = extra.pop("lr")
             runtime_config = build_model_runtime_config(
                 model_type=model_type,
                 config_data={
@@ -402,7 +404,7 @@ class ModelFactory:
                     "freeze_backbone": config.freeze_backbone,
                     "use_cpu": config.use_cpu,
                     "fp16": config.fp16,
-                    "learning_rate": config.learning_rate,
+                    **_learning_rate(config),
                     **extra,
                 },
             )
@@ -416,8 +418,6 @@ class ModelFactory:
                     f"source scripts/setup_model_env.sh timegrad\n{e}"
                 ) from e
             extra = dict(config.extra_config) if config.extra_config else {}
-            if "lr" in extra and "learning_rate" not in extra:
-                extra["learning_rate"] = extra.pop("lr")
             runtime_config = build_model_runtime_config(
                 model_type=model_type,
                 config_data={
@@ -431,7 +431,7 @@ class ModelFactory:
                     "freeze_backbone": config.freeze_backbone,
                     "use_cpu": config.use_cpu,
                     "fp16": config.fp16,
-                    "learning_rate": config.learning_rate,
+                    **_learning_rate(config),
                     **extra,
                 },
             )
@@ -459,6 +459,7 @@ class ModelFactory:
                     "forecast_length": config.forecast_length,
                     "batch_size": config.batch_size,
                     "training_mode": resolved_training_mode,
+                    **_learning_rate(config),
                     **extra,
                 },
             )
@@ -471,8 +472,6 @@ class ModelFactory:
                     f"Toto model not available. Install with: source scripts/setup_model_env.sh toto\n{e}"
                 ) from e
             extra = dict(config.extra_config) if config.extra_config else {}
-            if "lr" in extra and "learning_rate" not in extra:
-                extra["learning_rate"] = extra.pop("lr")
             runtime_config = build_model_runtime_config(
                 model_type=model_type,
                 config_data={
@@ -486,7 +485,7 @@ class ModelFactory:
                     "freeze_backbone": config.freeze_backbone,
                     "use_cpu": config.use_cpu,
                     "fp16": config.fp16,
-                    "learning_rate": config.learning_rate,
+                    **_learning_rate(config),
                     **extra,
                 },
             )
@@ -500,8 +499,6 @@ class ModelFactory:
                     f"pip install 'glucofoundry[moirai]'\n{e}"
                 ) from e
             moirai_kwargs = dict(config.extra_config) if config.extra_config else {}
-            if "lr" in moirai_kwargs and "learning_rate" not in moirai_kwargs:
-                moirai_kwargs["learning_rate"] = moirai_kwargs.pop("lr")
             runtime_config = build_model_runtime_config(
                 model_type=model_type,
                 config_data={
@@ -515,7 +512,7 @@ class ModelFactory:
                     "freeze_backbone": config.freeze_backbone,
                     "use_cpu": config.use_cpu,
                     "fp16": config.fp16,
-                    "learning_rate": config.learning_rate,
+                    **_learning_rate(config),
                     **moirai_kwargs,
                 },
             )
@@ -529,8 +526,6 @@ class ModelFactory:
                     f"pip install 'glucofoundry[moirai]'\n{e}"
                 ) from e
             moirai2_kwargs = dict(config.extra_config) if config.extra_config else {}
-            if "lr" in moirai2_kwargs and "learning_rate" not in moirai2_kwargs:
-                moirai2_kwargs["learning_rate"] = moirai2_kwargs.pop("lr")
             runtime_config = build_model_runtime_config(
                 model_type=model_type,
                 config_data={
@@ -544,7 +539,7 @@ class ModelFactory:
                     "freeze_backbone": config.freeze_backbone,
                     "use_cpu": config.use_cpu,
                     "fp16": config.fp16,
-                    "learning_rate": config.learning_rate,
+                    **_learning_rate(config),
                     **moirai2_kwargs,
                 },
             )
@@ -611,6 +606,7 @@ class ModelFactory:
                     "context_length": config.context_length,
                     "forecast_length": config.forecast_length,
                     "covariate_cols": extra.pop("covariate_cols", []),
+                    **_learning_rate(config),
                     **extra,
                 },
             )
@@ -626,6 +622,7 @@ class ModelFactory:
                     "context_length": config.context_length,
                     "forecast_length": config.forecast_length,
                     "covariate_cols": extra.pop("covariate_cols", []),
+                    **_learning_rate(config),
                     **extra,
                 },
             )
@@ -641,6 +638,7 @@ class ModelFactory:
                     "context_length": config.context_length,
                     "forecast_length": config.forecast_length,
                     "covariate_cols": extra.pop("covariate_cols", []),
+                    **_learning_rate(config),
                     **extra,
                 },
             )
@@ -671,8 +669,6 @@ class ModelFactory:
                 ) from e
 
             extra = dict(config.extra_config) if config.extra_config else {}
-            if "lr" in extra and "learning_rate" not in extra:
-                extra["learning_rate"] = extra.pop("lr")
             runtime_config = build_model_runtime_config(
                 model_type=model_type,
                 config_data={
@@ -686,7 +682,7 @@ class ModelFactory:
                     "forecast_length": config.forecast_length,
                     "batch_size": config.batch_size,
                     "num_epochs": config.num_epochs,
-                    "learning_rate": config.learning_rate,
+                    **_learning_rate(config),
                     **extra,
                 },
             )
@@ -702,8 +698,6 @@ class ModelFactory:
                 ) from e
 
             extra = dict(config.extra_config) if config.extra_config else {}
-            if "lr" in extra and "learning_rate" not in extra:
-                extra["learning_rate"] = extra.pop("lr")
             runtime_config = build_model_runtime_config(
                 model_type=model_type,
                 config_data={
@@ -716,7 +710,7 @@ class ModelFactory:
                     "forecast_length": config.forecast_length,
                     "batch_size": config.batch_size,
                     "num_epochs": config.num_epochs,
-                    "learning_rate": config.learning_rate,
+                    **_learning_rate(config),
                     **extra,
                 },
             )
@@ -817,11 +811,7 @@ class ModelFactory:
             if num_epochs is not None
             else (yaml_epochs if yaml_epochs is not None else 1)
         )
-        resolved_lr = (
-            learning_rate
-            if learning_rate is not None
-            else (yaml_lr if yaml_lr is not None else 1e-4)
-        )
+        resolved_lr = learning_rate if learning_rate is not None else yaml_lr
 
         yaml_config.pop("use_cpu", None)
         yaml_config.pop("fp16", None)
@@ -881,8 +871,6 @@ class ModelFactory:
             from ...models.ttm import TTMConfig, TTMForecaster
 
             extra = dict(config.extra_config) if config.extra_config else {}
-            if "lr" in extra and "learning_rate" not in extra:
-                extra["learning_rate"] = extra.pop("lr")
             runtime_config = build_model_runtime_config(
                 model_type=model_type_lower,
                 config_data={
@@ -896,7 +884,7 @@ class ModelFactory:
                     "freeze_backbone": config.freeze_backbone,
                     "use_cpu": config.use_cpu,
                     "fp16": config.fp16,
-                    "learning_rate": config.learning_rate,
+                    **_learning_rate(config),
                     **extra,
                 },
             )
@@ -912,8 +900,6 @@ class ModelFactory:
             from ...models.moment import MomentConfig, MomentForecaster
 
             extra = dict(config.extra_config) if config.extra_config else {}
-            if "lr" in extra and "learning_rate" not in extra:
-                extra["learning_rate"] = extra.pop("lr")
             runtime_config = build_model_runtime_config(
                 model_type=model_type_lower,
                 config_data={
@@ -927,7 +913,7 @@ class ModelFactory:
                     "freeze_backbone": config.freeze_backbone,
                     "use_cpu": config.use_cpu,
                     "fp16": config.fp16,
-                    "learning_rate": config.learning_rate,
+                    **_learning_rate(config),
                     **extra,
                 },
             )
@@ -952,7 +938,7 @@ class ModelFactory:
                     "freeze_backbone": config.freeze_backbone,
                     "use_cpu": config.use_cpu,
                     "fp16": config.fp16,
-                    "learning_rate": config.learning_rate,
+                    **_learning_rate(config),
                     **extra,
                 },
             )
@@ -964,8 +950,6 @@ class ModelFactory:
             from ...models.timesfm3 import TimesFM3Config, TimesFM3Forecaster
 
             extra = dict(config.extra_config) if config.extra_config else {}
-            if "lr" in extra and "learning_rate" not in extra:
-                extra["learning_rate"] = extra.pop("lr")
             runtime_config = build_model_runtime_config(
                 model_type=model_type_lower,
                 config_data={
@@ -979,7 +963,7 @@ class ModelFactory:
                     "freeze_backbone": config.freeze_backbone,
                     "use_cpu": config.use_cpu,
                     "fp16": config.fp16,
-                    "learning_rate": config.learning_rate,
+                    **_learning_rate(config),
                     **extra,
                 },
             )
@@ -991,8 +975,6 @@ class ModelFactory:
             from ...models.timegrad import TimeGradConfig, TimeGradForecaster
 
             extra = dict(config.extra_config) if config.extra_config else {}
-            if "lr" in extra and "learning_rate" not in extra:
-                extra["learning_rate"] = extra.pop("lr")
             runtime_config = build_model_runtime_config(
                 model_type=model_type_lower,
                 config_data={
@@ -1006,7 +988,7 @@ class ModelFactory:
                     "freeze_backbone": config.freeze_backbone,
                     "use_cpu": config.use_cpu,
                     "fp16": config.fp16,
-                    "learning_rate": config.learning_rate,
+                    **_learning_rate(config),
                     **extra,
                 },
             )
@@ -1032,8 +1014,6 @@ class ModelFactory:
                 ) from e
 
             moirai_kwargs = dict(config.extra_config) if config.extra_config else {}
-            if "lr" in moirai_kwargs and "learning_rate" not in moirai_kwargs:
-                moirai_kwargs["learning_rate"] = moirai_kwargs.pop("lr")
             runtime_config = build_model_runtime_config(
                 model_type=model_type_lower,
                 config_data={
@@ -1047,7 +1027,7 @@ class ModelFactory:
                     "freeze_backbone": config.freeze_backbone,
                     "use_cpu": config.use_cpu,
                     "fp16": config.fp16,
-                    "learning_rate": config.learning_rate,
+                    **_learning_rate(config),
                     **moirai_kwargs,
                 },
             )
@@ -1065,8 +1045,6 @@ class ModelFactory:
                 ) from e
 
             moirai2_kwargs = dict(config.extra_config) if config.extra_config else {}
-            if "lr" in moirai2_kwargs and "learning_rate" not in moirai2_kwargs:
-                moirai2_kwargs["learning_rate"] = moirai2_kwargs.pop("lr")
             runtime_config = build_model_runtime_config(
                 model_type=model_type_lower,
                 config_data={
@@ -1080,7 +1058,7 @@ class ModelFactory:
                     "freeze_backbone": config.freeze_backbone,
                     "use_cpu": config.use_cpu,
                     "fp16": config.fp16,
-                    "learning_rate": config.learning_rate,
+                    **_learning_rate(config),
                     **moirai2_kwargs,
                 },
             )

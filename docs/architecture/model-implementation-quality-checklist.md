@@ -40,6 +40,10 @@ from the base model framework unless there is a documented, necessary exception.
   both the config class and the YAML schema. `covariate_cols` defaults to `[]`
   (glucose only) for every model: covariates are always an explicit choice,
   and a model never adds ones its config does not list.
+- Each setting has one name in the config class, the YAML schema and the
+  workflow factory: `learning_rate` (never `lr`), `forecast_length`,
+  `model_path`. Translate to a backend's own name (e.g. AutoGluon's `lr`)
+  only where the config hands it to that backend.
 
 ### Allowed deviations
 
@@ -129,9 +133,12 @@ Each model family should have tests covering:
 1. **Schema/config validation**
    - valid config fixture passes;
    - invalid field/type fails with actionable error;
-   - alias normalization behavior (when applicable);
-   - default-parity checks for shared fields where model-config defaults must
-     remain behavior-compatible (for example covariate defaults).
+   - retired setting names (`lr`; TimesFM's `horizon_length` and
+     `checkpoint_path`) are rejected, not translated: each setting has one
+     name;
+   - the config class and the YAML schema have the same defaults
+     (`tests/workflows/forecasting/test_model_config_field_names.py` checks
+     every model).
 2. **Factory wiring**
    - factory path routes through schema/runtime adapter;
    - unknown/unsupported fields fail fast (no silent drops);

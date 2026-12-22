@@ -15,7 +15,7 @@ class TotoConfig(ModelConfig):
             (chunk size for _predict_batch). Defaults to 64. None processes
             the entire batch in a single forward pass.
         max_steps: Number of fine-tuning gradient steps.
-        lr: Learning rate for fine-tuning.
+        learning_rate: Learning rate for fine-tuning (default 1e-4).
         min_lr: Minimum learning rate after decay.
         warmup_steps: LR warmup steps.
         stable_steps: Steps at peak LR before decay.
@@ -32,7 +32,6 @@ class TotoConfig(ModelConfig):
             "eval_batch_size",
             "max_steps",
             "num_epochs",
-            "lr",
             "min_lr",
             "warmup_steps",
             "stable_steps",
@@ -45,6 +44,7 @@ class TotoConfig(ModelConfig):
 
         # Filter out Toto-specific params from kwargs for parent class
         base_kwargs = {k: v for k, v in kwargs.items() if k not in toto_specific_params}
+        base_kwargs.setdefault("model_path", "Datadog/Toto-Open-Base-1.0")
 
         # Call parent with filtered kwargs
         super().__init__(**base_kwargs)
@@ -70,7 +70,6 @@ class TotoConfig(ModelConfig):
             self.max_steps = 3000
         else:
             self.max_steps = None
-        self.lr = kwargs.get("lr", 1e-4)
         self.min_lr = kwargs.get("min_lr", 1e-5)
         self.warmup_steps = kwargs.get("warmup_steps", 200)
         self.stable_steps = kwargs.get("stable_steps", 1000)

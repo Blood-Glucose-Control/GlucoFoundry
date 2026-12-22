@@ -10,7 +10,7 @@ hidden_dim: 32
 variable_dim: 32
 num_heads: 4
 dropout_rate: 0.1
-lr: 0.001
+learning_rate: 0.001
 num_batches_per_epoch: 50
 batch_size: 256
 max_epochs: 100

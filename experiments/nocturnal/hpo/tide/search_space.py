@@ -59,7 +59,9 @@ class TiDESearchSpaceBounds:
             "dropout": trial.suggest_float(
                 "dropout", self.dropout_min, self.dropout_max
             ),
-            "lr": trial.suggest_float("lr", self.lr_min, self.lr_max, log=True),
+            "learning_rate": trial.suggest_float(
+                "learning_rate", self.lr_min, self.lr_max, log=True
+            ),
             "batch_size": trial.suggest_categorical(
                 "batch_size", list(self.batch_size_choices)
             ),

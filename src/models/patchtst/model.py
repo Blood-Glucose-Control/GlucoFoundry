@@ -51,6 +51,6 @@ class PatchTSTForecaster(AutoGluonBaseModel):
             f"context={config.context_length} (≈{n_patches} patches), "
             f"d_model={config.d_model}, nhead={config.nhead}, "
             f"depth={config.num_encoder_layers}, "
-            f"batch={config.batch_size}, lr={config.lr}"
+            f"batch={config.batch_size}, learning_rate={config.learning_rate}"
             f"{cov_str}"
         )

@@ -11,10 +11,9 @@ class TimesFMConfig(ModelConfig):
     """Configuration for TimesFM model (HuggingFace implementation).
 
     Attributes:
-        checkpoint_path: HF model ID or local path.
+        model_path: HF model ID or local path.
         context_length: Input context window length (default: 512).
-        forecast_length: Alias for horizon_length (workflow compatibility).
-        horizon_length: Forecast horizon (default: 96).
+        forecast_length: Forecast horizon (default: 96).
         batch_size: Per-device training batch size (default: 32).
         freq_type: Frequency encoding (0=5-min CGM, 1=hourly, 2=weekly+).
         torch_dtype: Model weight dtype ('bfloat16', 'float16', 'float32').
@@ -25,14 +24,10 @@ class TimesFMConfig(ModelConfig):
     model_name: str = "timesfm"
     model_type: str = "timesfm"
 
-    # Model path/checkpoint (aliases for compatibility)
-    model_path: Optional[str] = None
-    checkpoint_path: Optional[str] = None
+    model_path: Optional[str] = "google/timesfm-2.0-500m-pytorch"
 
-    # Sequence lengths (forecast_length aliases horizon_length for workflow compatibility)
     context_length: int = 512
     forecast_length: int = 96
-    horizon_length: int = 96
 
     batch_size: int = 32
     quantiles: List[float] = field(default_factory=lambda: [0.1, 0.5, 0.9])
@@ -90,23 +85,10 @@ class TimesFMConfig(ModelConfig):
     interval_mins: int = 5  # CGM sampling interval in minutes; used for gap-length calculations (e.g. imputation_threshold_mins // interval_mins)
 
     def __post_init__(self):
-        """Post-initialization to handle defaults, aliases, and validation."""
+        """Post-initialization to handle defaults and validation."""
         # Handle None values from generic workflow
         if self.batch_size is None:
             self.batch_size = 32
-        if self.horizon_length is None:
-            self.horizon_length = self.forecast_length
-        if self.forecast_length is None:
-            self.forecast_length = self.horizon_length
-
-        # Synchronize aliases
-        if self.model_path and not self.checkpoint_path:
-            self.checkpoint_path = self.model_path
-        elif self.checkpoint_path and not self.model_path:
-            self.model_path = self.checkpoint_path
-
-        if self.forecast_length != self.horizon_length:
-            self.horizon_length = self.forecast_length
 
         # Set use_cpu based on device
         if self.device == "cpu":
@@ -118,9 +100,9 @@ class TimesFMConfig(ModelConfig):
                 f"context_length must be positive, got {self.context_length}"
             )
 
-        if self.horizon_length <= 0:
+        if self.forecast_length <= 0:
             raise ValueError(
-                f"horizon_length must be positive, got {self.horizon_length}"
+                f"forecast_length must be positive, got {self.forecast_length}"
             )
 
         if self.batch_size <= 0:

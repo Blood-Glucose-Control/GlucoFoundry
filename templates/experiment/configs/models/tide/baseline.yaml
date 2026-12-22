@@ -14,7 +14,7 @@ num_layers_decoder: 2
 distr_hidden_dim: 8
 dropout: 0.1
 scaling: mean
-lr: 0.000931
+learning_rate: 0.000931
 num_batches_per_epoch: 300
 batch_size: 256
 gradient_clip_val: 1.0

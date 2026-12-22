@@ -6,7 +6,6 @@ from collections.abc import Callable
 from typing import Any, Literal, NamedTuple, Optional, cast
 
 from pydantic import (
-    AliasChoices,
     Field,
     ValidationError,
     ValidationInfo,
@@ -48,11 +47,7 @@ class TSMixerModelConfigSchema(BaseConfigSchema):
     use_static_covariates: bool = Field(default=False)
     random_state: int = Field(default=42)
 
-    learning_rate: float = Field(
-        default=1e-3,
-        gt=0.0,
-        validation_alias=AliasChoices("learning_rate", "lr"),
-    )
+    learning_rate: float = Field(default=1e-3, gt=0.0)
     batch_size: int = Field(default=32, gt=0)
     num_epochs: int = Field(default=10, gt=0)
     quantile_levels: Optional[list[float]] = Field(default=None)
@@ -93,11 +88,7 @@ class MoiraiModelConfigSchema(BaseConfigSchema):
     use_cpu: bool = Field(default=False)
     fp16: bool = Field(default=True)
 
-    learning_rate: float = Field(
-        default=1e-4,
-        gt=0.0,
-        validation_alias=AliasChoices("learning_rate", "lr"),
-    )
+    learning_rate: float = Field(default=1e-4, gt=0.0)
     batch_size: int = Field(default=64, gt=0)
     num_epochs: int = Field(default=10, ge=0)
 
@@ -172,11 +163,7 @@ class TimeGradModelConfigSchema(BaseConfigSchema):
     freeze_backbone: bool = Field(default=False)
     use_cpu: bool = Field(default=False)
     fp16: bool = Field(default=True)
-    learning_rate: float = Field(
-        default=1e-4,
-        gt=0.0,
-        validation_alias=AliasChoices("learning_rate", "lr"),
-    )
+    learning_rate: float = Field(default=1e-4, gt=0.0)
     batch_size: int = Field(default=64, gt=0)
     num_epochs: int = Field(default=10, ge=0)
 
@@ -236,11 +223,7 @@ class MomentModelConfigSchema(BaseConfigSchema):
     use_cpu: bool = Field(default=False)
     fp16: bool = Field(default=True)
 
-    learning_rate: float = Field(
-        default=1e-4,
-        gt=0.0,
-        validation_alias=AliasChoices("learning_rate", "lr"),
-    )
+    learning_rate: float = Field(default=1e-4, gt=0.0)
     batch_size: int = Field(default=64, gt=0)
     num_epochs: int = Field(default=10, ge=0)
 
@@ -276,11 +259,7 @@ class TotoModelConfigSchema(BaseConfigSchema):
     use_cpu: bool = Field(default=False)
     fp16: bool = Field(default=True)
 
-    lr: float = Field(
-        default=1e-4,
-        gt=0.0,
-        validation_alias=AliasChoices("lr", "learning_rate"),
-    )
+    learning_rate: float = Field(default=1e-4, gt=0.0)
     batch_size: int = Field(default=64, gt=0)
     num_epochs: Optional[int] = Field(default=None, ge=0)
     max_steps: Optional[int] = Field(default=None, gt=0)
@@ -296,10 +275,10 @@ class TotoModelConfigSchema(BaseConfigSchema):
     eval_batch_size: Optional[int] = Field(default=64, gt=0)
     covariate_cols: list[str] = Field(default_factory=list)
 
-    @field_validator("lr", "min_lr", mode="before")
+    @field_validator("learning_rate", "min_lr", mode="before")
     @classmethod
-    def _normalize_lr_fields(cls, value: Any, info: ValidationInfo) -> Any:
-        field_name = info.field_name or "lr"
+    def _normalize_learning_rate_fields(cls, value: Any, info: ValidationInfo) -> Any:
+        field_name = info.field_name or "learning_rate"
         return _coerce_numeric_string(value, field_name)
 
 
@@ -307,8 +286,7 @@ class TimesFMModelConfigSchema(BaseConfigSchema):
     """Schema contract for TimesFM model YAML configs."""
 
     model_type: Literal["timesfm"] = Field(default="timesfm")
-    model_path: Optional[str] = Field(default=None)
-    checkpoint_path: Optional[str] = Field(default=None)
+    model_path: str = Field(default="google/timesfm-2.0-500m-pytorch", min_length=1)
 
     training_mode: str = Field(default="fine_tune")
     freeze_backbone: bool = Field(default=False)
@@ -317,15 +295,10 @@ class TimesFMModelConfigSchema(BaseConfigSchema):
 
     context_length: int = Field(default=512, gt=0)
     forecast_length: int = Field(default=96, gt=0)
-    horizon_length: Optional[int] = Field(default=None, gt=0)
 
     batch_size: int = Field(default=32, gt=0)
     num_epochs: int = Field(default=10, ge=0)
-    learning_rate: float = Field(
-        default=1e-5,
-        gt=0.0,
-        validation_alias=AliasChoices("learning_rate", "lr"),
-    )
+    learning_rate: float = Field(default=1e-5, gt=0.0)
     weight_decay: float = Field(default=0.01, ge=0.0)
     gradient_accumulation_steps: int = Field(default=4, gt=0)
     torch_dtype: Literal["bfloat16", "float16", "float32"] = Field(default="bfloat16")
@@ -405,11 +378,7 @@ class TimesFM3ModelConfigSchema(BaseConfigSchema):
 
     batch_size: int = Field(default=32, gt=0)
     num_epochs: int = Field(default=10, ge=0)
-    learning_rate: float = Field(
-        default=1e-4,
-        gt=0.0,
-        validation_alias=AliasChoices("learning_rate", "lr"),
-    )
+    learning_rate: float = Field(default=1e-4, gt=0.0)
     weight_decay: float = Field(default=0.01, ge=0.0)
     grad_clip_norm: float = Field(default=1.0, ge=0.0)
     early_stopping_patience: int = Field(default=3, ge=0)
@@ -578,21 +547,17 @@ class DeepARModelConfigSchema(AutoGluonModelConfigSchema):
     hidden_size: int = Field(default=64, gt=0)
     num_layers: int = Field(default=2, gt=0)
     dropout_rate: float = Field(default=0.1, ge=0.0, le=1.0)
-    lr: float = Field(
-        default=1e-3,
-        gt=0.0,
-        validation_alias=AliasChoices("lr", "learning_rate"),
-    )
+    learning_rate: float = Field(default=1e-3, gt=0.0)
     num_batches_per_epoch: int = Field(default=50, gt=0)
     batch_size: int = Field(default=128, gt=0)
     max_epochs: int = Field(default=100, gt=0)
     early_stopping_patience: int = Field(default=20, ge=0)
     gradient_clip_val: float = Field(default=10.0, ge=0.0)
 
-    @field_validator("lr", mode="before")
+    @field_validator("learning_rate", mode="before")
     @classmethod
-    def _normalize_lr(cls, value: Any) -> Any:
-        return _coerce_numeric_string(value, "lr")
+    def _normalize_learning_rate(cls, value: Any) -> Any:
+        return _coerce_numeric_string(value, "learning_rate")
 
 
 class PatchTSTModelConfigSchema(AutoGluonModelConfigSchema):
@@ -604,21 +569,17 @@ class PatchTSTModelConfigSchema(AutoGluonModelConfigSchema):
     d_model: int = Field(default=128, gt=0)
     nhead: int = Field(default=16, gt=0)
     num_encoder_layers: int = Field(default=3, gt=0)
-    lr: float = Field(
-        default=1e-4,
-        gt=0.0,
-        validation_alias=AliasChoices("lr", "learning_rate"),
-    )
+    learning_rate: float = Field(default=1e-4, gt=0.0)
     weight_decay: float = Field(default=1e-8, ge=0.0)
     num_batches_per_epoch: int = Field(default=100, gt=0)
     batch_size: int = Field(default=256, gt=0)
     max_epochs: int = Field(default=100, gt=0)
     early_stopping_patience: int = Field(default=20, ge=0)
 
-    @field_validator("lr", mode="before")
+    @field_validator("learning_rate", mode="before")
     @classmethod
-    def _normalize_lr(cls, value: Any) -> Any:
-        return _coerce_numeric_string(value, "lr")
+    def _normalize_learning_rate(cls, value: Any) -> Any:
+        return _coerce_numeric_string(value, "learning_rate")
 
     @field_validator("weight_decay", mode="before")
     @classmethod
@@ -641,21 +602,17 @@ class TFTModelConfigSchema(AutoGluonModelConfigSchema):
     num_heads: int = Field(default=4, gt=0)
     dropout_rate: float = Field(default=0.1, ge=0.0, le=1.0)
     num_outputs: int = Field(default=1, gt=0)
-    lr: float = Field(
-        default=1e-3,
-        gt=0.0,
-        validation_alias=AliasChoices("lr", "learning_rate"),
-    )
+    learning_rate: float = Field(default=1e-3, gt=0.0)
     num_batches_per_epoch: int = Field(default=50, gt=0)
     batch_size: int = Field(default=256, gt=0)
     max_epochs: int = Field(default=100, gt=0)
     early_stopping_patience: int = Field(default=20, ge=0)
     gradient_clip_val: float = Field(default=1.0, ge=0.0)
 
-    @field_validator("lr", mode="before")
+    @field_validator("learning_rate", mode="before")
     @classmethod
-    def _normalize_lr(cls, value: Any) -> Any:
-        return _coerce_numeric_string(value, "lr")
+    def _normalize_learning_rate(cls, value: Any) -> Any:
+        return _coerce_numeric_string(value, "learning_rate")
 
 
 class TiDEModelConfigSchema(AutoGluonModelConfigSchema):
@@ -676,11 +633,7 @@ class TiDEModelConfigSchema(AutoGluonModelConfigSchema):
     dropout: float = Field(default=0.1, ge=0.0, le=1.0)
     scaling: Literal["mean"] = Field(default="mean")
 
-    lr: float = Field(
-        default=1.0e-3,
-        gt=0.0,
-        validation_alias=AliasChoices("lr", "learning_rate"),
-    )
+    learning_rate: float = Field(default=1.0e-3, gt=0.0)
     num_batches_per_epoch: int = Field(default=300, gt=0)
     batch_size: int = Field(default=256, gt=0)
     gradient_clip_val: float = Field(default=1.0, ge=0.0)
@@ -688,10 +641,10 @@ class TiDEModelConfigSchema(AutoGluonModelConfigSchema):
     early_stopping_patience: int = Field(default=20, ge=0)
     max_epochs: int = Field(default=100, gt=0)
 
-    @field_validator("lr", mode="before")
+    @field_validator("learning_rate", mode="before")
     @classmethod
-    def _normalize_lr(cls, value: Any) -> Any:
-        return _coerce_numeric_string(value, "lr")
+    def _normalize_learning_rate(cls, value: Any) -> Any:
+        return _coerce_numeric_string(value, "learning_rate")
 
     @model_validator(mode="after")
     def _validate_encoder_decoder_dims(self) -> "TiDEModelConfigSchema":
@@ -803,11 +756,7 @@ class TTMModelConfigSchema(BaseConfigSchema):
         default="fine_tune"
     )
     freeze_backbone: bool = Field(default=False)
-    learning_rate: float = Field(
-        default=1e-4,
-        gt=0.0,
-        validation_alias=AliasChoices("learning_rate", "lr"),
-    )
+    learning_rate: float = Field(default=1e-4, gt=0.0)
     batch_size: int = Field(default=64, gt=0)
     num_epochs: int = Field(default=10, ge=0)
     warmup_steps: int = Field(default=1000, ge=0)
@@ -858,11 +807,7 @@ class CgmJepaModelConfigSchema(BaseConfigSchema):
     use_cpu: bool = Field(default=False)
     fp16: bool = Field(default=True)
 
-    learning_rate: float = Field(
-        default=1e-3,
-        gt=0.0,
-        validation_alias=AliasChoices("learning_rate", "lr"),
-    )
+    learning_rate: float = Field(default=1e-3, gt=0.0)
     batch_size: int = Field(default=128, gt=0)
     num_epochs: int = Field(default=20, ge=0)
     weight_decay: float = Field(default=1e-2, ge=0.0)
@@ -998,16 +943,7 @@ def build_toto_runtime_config(config_data: dict[str, Any]) -> dict[str, Any]:
 
 def build_timesfm_runtime_config(config_data: dict[str, Any]) -> dict[str, Any]:
     """Validate and normalize TimesFM runtime config values."""
-    runtime = _build_runtime_config("timesfm", TimesFMModelConfigSchema, config_data)
-
-    checkpoint_path = runtime.get("checkpoint_path") or runtime.get("model_path")
-    if checkpoint_path:
-        runtime["checkpoint_path"] = checkpoint_path
-        if not runtime.get("model_path"):
-            runtime["model_path"] = checkpoint_path
-
-    runtime["horizon_length"] = runtime["forecast_length"]
-    return runtime
+    return _build_runtime_config("timesfm", TimesFMModelConfigSchema, config_data)
 
 
 def build_timesfm3_runtime_config(config_data: dict[str, Any]) -> dict[str, Any]:

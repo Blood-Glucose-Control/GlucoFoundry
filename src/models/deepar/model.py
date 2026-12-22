@@ -52,6 +52,6 @@ class DeepARForecaster(AutoGluonBaseModel):
             f"Starting DeepARForecaster training: "
             f"context={config.context_length}, "
             f"hidden={config.hidden_size}×{config.num_layers} (LSTM), "
-            f"batch={config.batch_size}, lr={config.lr}"
+            f"batch={config.batch_size}, learning_rate={config.learning_rate}"
             f"{cov_str}"
         )

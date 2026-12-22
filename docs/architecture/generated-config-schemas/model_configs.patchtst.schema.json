@@ -62,10 +62,10 @@
       "title": "Interval Mins",
       "type": "integer"
     },
-    "lr": {
+    "learning_rate": {
       "default": 0.0001,
       "exclusiveMinimum": 0.0,
-      "title": "Lr",
+      "title": "Learning Rate",
       "type": "number"
     },
     "max_epochs": {

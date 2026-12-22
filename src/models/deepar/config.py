@@ -39,7 +39,7 @@ class DeepARConfig(ModelConfig):
     dropout_rate: float = 0.1
 
     # Training
-    lr: float = 1e-3
+    learning_rate: float = 1e-3
     num_batches_per_epoch: int = 50
     batch_size: int = 128
     max_epochs: int = 100
@@ -79,7 +79,7 @@ class DeepARConfig(ModelConfig):
                 "hidden_size": self.hidden_size,
                 "num_layers": self.num_layers,
                 "dropout_rate": self.dropout_rate,
-                "lr": self.lr,
+                "lr": self.learning_rate,
                 "num_batches_per_epoch": self.num_batches_per_epoch,
                 "batch_size": self.batch_size,
                 "max_epochs": self.max_epochs,
