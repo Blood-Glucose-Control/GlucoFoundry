@@ -11,16 +11,16 @@ Raw files used, per participant ``NNN``:
 and ``Demographics.csv`` with sex and HbA1c.
 
 Quirks in the source files:
-- Four food logs name the time column ``time_of_day`` instead of ``time``.
+- Two food logs (007 and 013) name the time column ``time_of_day`` instead of
+  ``time``.
 - Two times just after midnight are stored as ``1900-01-01 HH:MM:SS``. The
   ``date`` column is right, as ``time_begin`` confirms.
 - Participant 003's food log has no header and only 11 columns. Foods that also
   appear in other logs identify them (see ``HEADERLESS_FOOD_COLUMNS``).
-- The food logs of participants 015 and 016 don't match their glucose, so their
-  carbohydrates are unknown (NaN). 015's log is dated two weeks before their
-  glucose and fits no placement on it; it fits 016's glucose 11 days later.
-  016's log fits neither recording. See the README and
-  ``scripts/data_processing/big_ideas_food_log_check.py``.
+
+Participants 015 and 016 are excluded: in v1.1.3, 015's food log is dated two
+weeks before their glucose recording, and it is not known which participant
+each of the two food logs belongs to. See the README.
 """
 
 from pathlib import Path
@@ -35,9 +35,9 @@ from ...utils.patient_id import format_patient_id
 
 DATASET_NAME = "big_ideas"
 INTERVAL = "5min"
-PARTICIPANTS = range(1, 17)
-# Food logs that don't match the participant's own glucose (see module docstring)
-MISMATCHED_FOOD_LOGS = frozenset({"big_15", "big_16"})
+# 015 and 016 are excluded until the source corrects their food logs (see the README)
+EXCLUDED_PARTICIPANTS = frozenset({15, 16})
+PARTICIPANTS = tuple(p for p in range(1, 17) if p not in EXCLUDED_PARTICIPANTS)
 DEMOGRAPHICS_FILENAME = "Demographics.csv"
 
 TIMESTAMP_COL = "Timestamp (YYYY-MM-DDThh:mm:ss)"
@@ -143,10 +143,7 @@ def clean_participant_data(
         {
             ColumnNames.P_NUM.value: patient_id,
             ColumnNames.BG.value: mg_dl_to_mmol_l(glucose.reindex(grid)),
-            # 0 g between meals, but unknown when no logged food matches the CGM
-            ColumnNames.CARBOHYDRATE_G.value: carbs.fillna(0.0)
-            if is_meal.any()
-            else carbs,
+            ColumnNames.CARBOHYDRATE_G.value: carbs.fillna(0.0),
             ColumnNames.MSG_TYPE.value: np.where(is_meal, "ANNOUNCE_MEAL", ""),
         },
         index=grid,
@@ -162,10 +159,7 @@ def process_participant(
     """Clean one participant, derive features and add demographics.
 
     Demographics are added after the pipeline, so they are never aggregated.
-    Food logs in ``MISMATCHED_FOOD_LOGS`` are ignored.
     """
-    if patient_id in MISMATCHED_FOOD_LOGS:
-        carbs = carbs.iloc[:0]
     processed = preprocessing_pipeline(
         patient_id, clean_participant_data(glucose, carbs, patient_id)
     )

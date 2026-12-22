@@ -140,7 +140,7 @@ HALL_2018_CONFIG: DatasetConfig = DatasetConfig(
 # BIG IDEAs Lab glycemic variability dataset (CGM and food logs only)
 BIG_IDEAS_CONFIG: DatasetConfig = DatasetConfig(
     source=DatasetSourceType.URL,
-    description="BIG IDEAs: CGM and food logs from 16 adults with HbA1c 5.2-6.4%",
+    description="BIG IDEAs: CGM and food logs from 14 of 16 adults with HbA1c 5.2-6.4% (015 and 016 excluded)",
     citation="Cho et al., BIG IDEAs Lab Glycemic Variability and Wearable Device Data v1.1.3 (PhysioNet), doi:10.13026/aw6y-fc44",
     downloads=_physionet_files("big-ideas-glycemic-wearable/1.1.3", BIG_IDEAS_SHA256),
     url="https://physionet.org/content/big-ideas-glycemic-wearable/1.1.3/",

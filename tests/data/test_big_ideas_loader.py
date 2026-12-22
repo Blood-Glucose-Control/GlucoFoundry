@@ -21,6 +21,8 @@ from src.data.diabetes_datasets.big_ideas.data_cleaner import (
 )
 
 START = pd.Timestamp("2020-02-13 17:23:32")  # nearest 5-minute mark: 17:25
+# Participants 015 and 016 are excluded (see the loader README)
+LOADED = [n for n in range(1, 17) if n not in (15, 16)]
 FOOD_COLUMNS = (
     "date,time,time_begin,time_end,logged_food,amount,unit,searched_food,"
     "calorie,total_carb,dietary_fiber,sugar,protein,total_fat"
@@ -135,19 +137,6 @@ def test_clean_participant_data(tmp_path: Path):
     assert (others["msg_type"] == "").all()
 
 
-def test_food_log_that_never_overlaps_the_cgm_means_unknown_carbs(tmp_path: Path):
-    """Participant 015's log is dated two weeks before their CGM recording."""
-    _write_dexcom(tmp_path / "d.csv", [100] * 12)
-    _write_food(tmp_path / "f.csv", [_food_row(START - pd.Timedelta(days=14), 50)])
-
-    out = clean_participant_data(
-        read_dexcom_csv(tmp_path / "d.csv"), read_food_log(tmp_path / "f.csv"), "big_15"
-    )
-
-    assert out["carbohydrate_g"].isna().all()
-    assert (out["msg_type"] == "").all()
-
-
 @pytest.mark.parametrize(
     ("hba1c", "expected"),
     [
@@ -205,18 +194,12 @@ def test_loader_processes_and_reloads_cache(
 
     for source in (loader, cached):
         assert source.processed_data is not None
-        assert set(source.processed_data) == {f"big_{n}" for n in range(1, 17)}
+        # 015 and 016 are left out even when their files are present
+        assert set(source.processed_data) == {f"big_{n}" for n in LOADED}
         df = source.processed_data["big_2"]
         assert df["cob"].max() > 0
         assert df["iob"].isna().all()
         assert (df["hba1c_pct"] == 5.5).all()
-        # These two food logs don't match the glucose, even where the dates overlap
-        for patient_id in ("big_15", "big_16"):
-            df = source.processed_data[patient_id]
-            assert df["bg_mM"].notna().any()
-            assert df["carbohydrate_g"].isna().all()
-            assert df["cob"].isna().all()
-            assert (df["msg_type"] == "").all()
         demographics = source.patient_demographics
         assert demographics.loc["big_2", "sex"] == "F"
         assert (demographics["diabetes_type"] == "normoglycemic").all()
@@ -226,6 +209,6 @@ def test_only_the_files_the_loader_reads_are_downloaded():
     """The full project is about 34 GB, mostly wearable signals."""
     paths = {file.path for file in get_dataset_config("big_ideas").downloads}
     expected = {"Demographics.csv"}
-    for n in range(1, 17):
+    for n in LOADED:
         expected |= {f"{n:03d}/Dexcom_{n:03d}.csv", f"{n:03d}/Food_Log_{n:03d}.csv"}
     assert paths == expected

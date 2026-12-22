@@ -60,7 +60,8 @@ class BigIdeasDataLoader(DatasetBase):
     def description(self) -> str:
         return (
             "BIG IDEAs Lab Glycemic Variability and Wearable Device Data "
-            "(PhysioNet v1.1.3): 16 adults with HbA1c 5.2-6.4%, Dexcom G6 every "
+            "(PhysioNet v1.1.3): 14 of 16 adults with HbA1c 5.2-6.4% (015 and 016 "
+            "excluded), Dexcom G6 every "
             "5 minutes for 8-10 days, with food logs. Wearable signals are not loaded."
         )
 
