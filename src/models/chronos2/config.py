@@ -44,7 +44,8 @@ class Chronos2Config(ModelConfig):
             Auto-computed as context_length + forecast_length if None.
         covariate_cols: Column names for past-only context covariates (e.g.,
             ["iob"] or ["iob", "cob"]). Included in training data and context
-            windows but NOT provided for the forecast horizon.
+            windows but NOT provided for the forecast horizon. Empty (glucose
+            only) by default.
         target_col: Source column name for the target variable.
         patient_col: Column name for patient identifiers in flat DataFrames.
         time_col: Column name for timestamps in flat DataFrames.
@@ -94,8 +95,8 @@ class Chronos2Config(ModelConfig):
     # Covariates — column names to include as past-only context features.
     # These columns appear in training data and inference context windows but
     # are NOT provided for the forecast horizon (avoiding data leakage from
-    # post-midnight reactive events). Defaults to ["iob"].
-    covariate_cols: List[str] = field(default_factory=lambda: ["iob"])
+    # post-midnight reactive events). Empty (glucose only) unless set.
+    covariate_cols: List[str] = field(default_factory=list)
     # Known future covariates — deterministic features provided for both
     # context and forecast horizon (e.g., hour_sin, hour_cos). AutoGluon
     # receives these as known_covariates_names. Past-only covariates (IOB,

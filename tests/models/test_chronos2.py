@@ -190,6 +190,41 @@ class TestChronos2:
             == []
         )
 
+    def test_midnight_episodes_without_covariates_are_glucose_only(self):
+        """No covariates requested: episodes are built from glucose alone."""
+        episodes = build_overnight_episodes(
+            _make_patient_df(n_days=10, include_iob=True),
+            "bg_mM",
+            interval_mins=5,
+            context_len=512,
+            horizon=72,
+        )
+        assert len(episodes) > 0
+        assert episodes[0]["covariates_at_midnight"] == {}
+
+    def test_segments_without_covariates_are_glucose_only(self):
+        """No covariates requested: the AutoGluon frame has only the target."""
+        segment = _make_patient_df(n_days=2, include_iob=True)
+        ts = format_segments_for_autogluon({"seg": segment}, "bg_mM")
+        assert list(ts.columns) == ["target"]
+
+    def test_evaluation_plots_without_covariates_plot_none(self, monkeypatch, tmp_path):
+        """No covariates requested: no covariate is drawn on the plots."""
+        import src.models.chronos2.visualization as viz
+
+        seen = []
+
+        def _capture(selected, **kwargs):
+            seen.append(kwargs["covariate_cols"])
+            return str(tmp_path / kwargs["filename"])
+
+        monkeypatch.setattr(viz, "_plot_episode_grid", _capture)
+        episode = {"anchor": pd.Timestamp("2024-01-02")}
+        viz.plot_evaluation_episodes(
+            [episode], [{"pred": np.ones(3), "rmse": 1.0}], str(tmp_path)
+        )
+        assert seen and all(cols == [] for cols in seen)
+
     def test_data_pipeline(self):
         """Core pipeline: flat df → segments → TimeSeriesDataFrame with covariates."""
         from src.data.preprocessing.gap_handling import segment_all_patients

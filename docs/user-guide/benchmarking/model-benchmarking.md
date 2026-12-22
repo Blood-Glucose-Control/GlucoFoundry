@@ -148,8 +148,7 @@ evaluator (`experiments/nocturnal/run_evaluation.py`) does this.
 **Requesting covariates.** `--covariate-cols iob cob` requests covariates;
 `--covariate-cols` with no names requests a glucose-only run. Without the flag,
 the model YAML's `covariate_cols` applies. If neither sets them, zero-shot runs
-use glucose only (model defaults such as Chronos-2's `["iob"]` or TTM's
-IOB/COB list don't apply), and checkpoints use the covariates they
+use glucose only, as every model does by default, and checkpoints use the covariates they
 were trained with, read from the config saved in the checkpoint. A checkpoint
 always keeps those covariates: requesting others, by flag or YAML, is reported
 as a mismatch and does not change the model. A zero-shot run's request is written into the model's

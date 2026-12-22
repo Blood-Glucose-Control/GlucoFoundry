@@ -111,8 +111,7 @@ def format_segments_for_autogluon(
     if target_cols and len(target_cols) > 1:
         return _format_segments_multitarget(segments, target_cols)
 
-    if covariate_cols is None:
-        covariate_cols = ["iob"]
+    covariate_cols = list(covariate_cols or [])
 
     data_list = []
     for seg_id, seg_df in segments.items():

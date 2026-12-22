@@ -36,6 +36,10 @@ from the base model framework unless there is a documented, necessary exception.
 - Consistent implementation of required properties (for example:
   `training_backend`, `supports_zero_shot`, probabilistic support flag).
 - Predict/fit/load/save behavior follows base-class contract semantics.
+- Covariates are listed in `covariate_cols` and the target is `target_col`, in
+  both the config class and the YAML schema. `covariate_cols` defaults to `[]`
+  (glucose only) for every model: covariates are always an explicit choice,
+  and a model never adds ones its config does not list.
 
 ### Allowed deviations
 

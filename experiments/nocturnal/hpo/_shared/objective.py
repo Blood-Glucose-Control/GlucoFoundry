@@ -232,9 +232,8 @@ class NocturnalObjective:
         model_kwargs = dict(point)
         model_kwargs["context_length"] = context_length
         model_kwargs["forecast_length"] = self.forecast_length
-        # Explicit whenever the config has the field: some default to
-        # covariates (Chronos-2 and TimesFM3 default to ["iob"]), which would
-        # make a glucose study fit with IOB and then predict without it.
+        # Explicit whenever the config has the field, so the study's
+        # input_set, not a config default, fixes the covariates.
         if covariate_cols or self.config_has_covariates:
             model_kwargs["covariate_cols"] = covariate_cols
         if self.config_has_covariate_dim:

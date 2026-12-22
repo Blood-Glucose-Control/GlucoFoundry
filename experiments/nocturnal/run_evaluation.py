@@ -359,10 +359,8 @@ def covariate_model_overrides(
 ) -> Dict[str, Any]:
     """Model config values that fix which covariates the model consumes.
 
-    Zero-shot models are configured for exactly the requested covariates, so
-    class defaults (Chronos-2 and TimesFM3 default to ``["iob"]``, TTM to an
-    IOB/COB menu) never add covariates the run did not ask for, and Moirai's
-    channel count follows the list. A checkpoint keeps the covariates it was
+    Zero-shot models are configured for exactly the requested covariates, and
+    Moirai's channel count follows the list. A checkpoint keeps the covariates it was
     trained with, whatever the run requests, so that a request for others is
     reported as a mismatch instead of rewriting the trained config.
     """

@@ -73,17 +73,10 @@ class TTMConfig(ModelConfig):
     logging_dir: Optional[str] = None
 
     # --- Data features ---
-    # Past covariates (TSFM's observable columns). Fitting keeps the ones
-    # present in the training data and records them here.
-    covariate_cols: List[str] = field(
-        default_factory=lambda: [
-            "cob",
-            "carb_availability",
-            "insulin_availability",
-            "iob",
-            "step_count",
-        ]
-    )
+    # Past covariates (TSFM's observable columns), empty (glucose only) unless
+    # set. Fitting keeps the ones present in the training data and records
+    # them here.
+    covariate_cols: List[str] = field(default_factory=list)
     target_col: str = "bg_mM"
     resolution_min: int = 5
 

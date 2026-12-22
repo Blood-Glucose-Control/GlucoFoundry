@@ -121,3 +121,22 @@ def test_default_covariates_are_known_columns(model_type: str) -> None:
     known = {c.value for c in ColumnNames}
     default = field.get_default(call_default_factory=True)
     assert set(default) <= known, sorted(set(default) - known)
+
+
+# --- Glucose-only by default (#243) -----------------------------------------
+
+
+@pytest.mark.parametrize("model_type", sorted(MODEL_CONFIG_ROUTES))
+def test_every_schema_defaults_to_no_covariates(model_type: str) -> None:
+    field = _schema_fields(model_type).get("covariate_cols")
+    if field is None:
+        pytest.skip(f"{model_type} has no covariate_cols")
+    assert field.get_default(call_default_factory=True) == []
+
+
+@pytest.mark.parametrize("model_type", sorted(CONFIG_CLASSES))
+def test_every_config_class_defaults_to_no_covariates(model_type: str) -> None:
+    config = config_class(model_type)()
+    if not hasattr(config, "covariate_cols"):
+        pytest.skip(f"{model_type} has no covariate_cols")
+    assert config.covariate_cols == []
