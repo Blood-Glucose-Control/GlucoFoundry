@@ -163,9 +163,9 @@ def test_series_shorter_than_kernel_matches_loop(n_rows: int):
     )
 
 
-@pytest.mark.parametrize("ts_min", [T_ACTION_MAX_MIN, 240])
-def test_step_at_or_beyond_window_matches_loop(ts_min: int):
-    # 240 > T_ACTION_MAX_MIN leaves empty kernels; the old loop gave zeros.
+def test_step_equal_to_window_matches_loop():
+    # One kernel entry: the response at the dose instant only.
+    ts_min = T_ACTION_MAX_MIN
     df = _random_frame(n_rows=12, ts_min=ts_min, seed=6)
     df["dose_units"] = np.linspace(0.5, 3.0, 12)
     df["carbohydrate_g"] = np.linspace(10.0, 40.0, 12)
@@ -183,6 +183,27 @@ def test_step_at_or_beyond_window_matches_loop(ts_min: int):
         atol=TOLERANCE,
         rtol=0,
     )
+
+
+@pytest.mark.parametrize("doses", [1.0, np.nan])
+@pytest.mark.parametrize(
+    "create_cols",
+    [create_iob_and_ins_availability_cols, create_cob_and_carb_availability_cols],
+)
+def test_step_longer_than_window_raises(create_cols, doses: float):
+    # The kernel would be empty, so even the dose row would read 0. Raise,
+    # also when there is nothing to convolve.
+    ts_min = T_ACTION_MAX_MIN + 60
+    index = pd.date_range("2024-01-01", periods=4, freq=f"{ts_min}min")
+    df = pd.DataFrame({"dose_units": doses, "carbohydrate_g": doses}, index=index)
+    with pytest.raises(ValueError, match="longer than the 180-minute action window"):
+        create_cols(df, ts_min)
+
+
+@pytest.mark.parametrize("build", [hovorka_insulin_kernels, hovorka_carb_kernels])
+def test_kernel_builders_reject_step_longer_than_window(build):
+    with pytest.raises(ValueError, match="longer than the 180-minute action window"):
+        build(240, T_ACTION_MAX_MIN)
 
 
 def test_no_doses_or_meals_gives_zeros():
@@ -305,13 +326,6 @@ def test_cached_kernels_are_read_only():
 def test_activity_from_iob_is_clipped_decrement():
     iob = np.array([1.0, 0.7, 0.75, 0.2, 0.0])
     np.testing.assert_allclose(activity_from_iob(iob), [0.0, 0.3, 0.0, 0.55, 0.2])
-
-
-def test_empty_kernel_gives_zeros_and_empty_activity():
-    np.testing.assert_array_equal(
-        convolve_dose_series(np.array([1.0, np.nan, 2.0]), np.array([])), np.zeros(3)
-    )
-    assert activity_from_iob(np.array([])).shape == (0,)
 
 
 def test_convolve_dose_series_treats_nan_as_zero_and_keeps_length():

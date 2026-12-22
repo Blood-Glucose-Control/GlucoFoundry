@@ -52,17 +52,31 @@ def require_regular_grid(index: pd.Index, ts_min: int) -> None:
         )
 
 
+def require_step_within_window(ts_min: int, t_action_max_min: int) -> None:
+    """Raise if one grid step is longer than the model's action window.
+
+    A kernel has ``t_action_max_min // ts_min`` entries. A longer step leaves it
+    empty, so every row, even the one where the dose was given, would read 0.
+
+    Raises:
+        ValueError: If ``ts_min`` is greater than ``t_action_max_min``.
+    """
+    if ts_min > t_action_max_min:
+        raise ValueError(
+            f"Grid step of {ts_min} minutes is longer than the "
+            f"{t_action_max_min}-minute action window, so the kinetics kernel "
+            "would be empty."
+        )
+
+
 def convolve_dose_series(dose_series, kernel: np.ndarray) -> np.ndarray:
     """Convolve a dose series with a unit-dose kernel, keeping the series length.
 
     Missing doses count as zero. The output at row ``t`` is the sum over earlier
     doses ``d`` at row ``s <= t`` of ``d * kernel[t - s]``; curves that run past
-    the last row are cut off. An empty kernel, which a model gives when one step
-    is longer than its action window, gives zeros.
+    the last row are cut off.
     """
     dose = np.nan_to_num(np.asarray(dose_series, dtype=float))
-    if len(kernel) == 0:
-        return np.zeros_like(dose)
     return np.convolve(dose, kernel)[: dose.shape[0]]
 
 
@@ -73,9 +87,6 @@ def activity_from_iob(iob: np.ndarray) -> np.ndarray:
     is 0 because nothing has been absorbed at the dose instant. The series sums
     to about ``iob[0] - iob[-1]``. Keeping activity on this scale gives every
     model the mass balance ``iob[t] = iob[t-1] - activity[t] + dose[t]``.
-    An empty ``iob`` gives an empty activity.
     """
-    if len(iob) == 0:
-        return np.zeros(0)
     activity = -np.diff(iob, prepend=iob[0])
     return np.clip(activity, 0.0, None)

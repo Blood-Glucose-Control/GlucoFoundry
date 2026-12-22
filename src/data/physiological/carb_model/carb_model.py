@@ -8,7 +8,11 @@ from typing import NamedTuple
 import numpy as np
 import pandas as pd
 
-from ..kinetics import convolve_dose_series, require_regular_grid
+from ..kinetics import (
+    convolve_dose_series,
+    require_regular_grid,
+    require_step_within_window,
+)
 from .constants import (
     CARB_ABSORPTION,
     CARB_AVAIL_COL,
@@ -109,7 +113,11 @@ def hovorka_carb_kernels(ts_min: int, t_action_max_min: int) -> HovorkaCarbKerne
     """Unit-meal Hovorka kernels, cached by step and duration.
 
     The arrays are read-only because the cache shares them between callers.
+
+    Raises:
+        ValueError: If ``ts_min`` is longer than ``t_action_max_min``.
     """
+    require_step_within_window(ts_min, t_action_max_min)
     availability, cob = calculate_carb_availability_and_cob_single_meal(
         1.0, CARB_ABSORPTION, ts_min, t_action_max_min
     )
@@ -139,7 +147,8 @@ def create_cob_and_carb_availability_cols(
         pd.DataFrame: A copy of ``df`` with the two columns added.
 
     Raises:
-        ValueError: If the index is not a regular ``ts_min``-minute grid.
+        ValueError: If the index is not a regular ``ts_min``-minute grid, or
+            ``ts_min`` is longer than T_ACTION_MAX_MIN.
     """
     result_df = df.copy()
     result_df[COB_COL] = 0.0

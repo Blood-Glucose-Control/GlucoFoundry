@@ -11,7 +11,12 @@ import pandas as pd
 from ..carb_model.constants import (
     T_ACTION_MAX_MIN,
 )
-from ..kinetics import activity_from_iob, convolve_dose_series, require_regular_grid
+from ..kinetics import (
+    activity_from_iob,
+    convolve_dose_series,
+    require_regular_grid,
+    require_step_within_window,
+)
 from .constants import (
     INSULIN_AVAIL_COL,
     IOB_COL,
@@ -119,7 +124,11 @@ def hovorka_insulin_kernels(
     """Unit-dose Hovorka 2004 kernels, cached by step and duration.
 
     The arrays are read-only because the cache shares them between callers.
+
+    Raises:
+        ValueError: If ``ts_min`` is longer than ``t_action_max_min``.
     """
+    require_step_within_window(ts_min, t_action_max_min)
     availability, iob, _, _, _ = calculate_insulin_availability_and_iob_single_delivery(
         1.0, ts_min, t_action_max_min
     )
@@ -149,7 +158,8 @@ def create_iob_and_ins_availability_cols(df: pd.DataFrame, ts_min: int) -> pd.Da
         pd.DataFrame: A copy of ``df`` with the two columns added.
 
     Raises:
-        ValueError: If the index is not a regular ``ts_min``-minute grid.
+        ValueError: If the index is not a regular ``ts_min``-minute grid, or
+            ``ts_min`` is longer than T_ACTION_MAX_MIN.
     """
     result_df = df.copy()
     result_df[INSULIN_AVAIL_COL] = 0.0
@@ -160,6 +170,7 @@ def create_iob_and_ins_availability_cols(df: pd.DataFrame, ts_min: int) -> pd.Da
     if result_df.empty:
         return result_df
     require_regular_grid(result_df.index, ts_min)
+    kernels = hovorka_insulin_kernels(ts_min, T_ACTION_MAX_MIN)
 
     doses = result_df["dose_units"].to_numpy(dtype=float, na_value=np.nan)
     doses = np.where(doses > 0, doses, 0.0)
@@ -175,7 +186,6 @@ def create_iob_and_ins_availability_cols(df: pd.DataFrame, ts_min: int) -> pd.Da
         )
         return result_df
 
-    kernels = hovorka_insulin_kernels(ts_min, T_ACTION_MAX_MIN)
     result_df[INSULIN_AVAIL_COL] = convolve_dose_series(doses, kernels.availability)
     result_df[IOB_COL] = convolve_dose_series(doses, kernels.iob)
     return result_df
