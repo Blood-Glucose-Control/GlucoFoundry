@@ -60,13 +60,6 @@
       "title": "Freq",
       "type": "string"
     },
-    "input_features": {
-      "items": {
-        "type": "string"
-      },
-      "title": "Input Features",
-      "type": "array"
-    },
     "learning_rate": {
       "default": 0.0001,
       "exclusiveMinimum": 0.0,
@@ -170,13 +163,6 @@
       ],
       "default": null,
       "title": "Split Config"
-    },
-    "target_features": {
-      "items": {
-        "type": "string"
-      },
-      "title": "Target Features",
-      "type": "array"
     },
     "training_mode": {
       "default": "from_scratch",

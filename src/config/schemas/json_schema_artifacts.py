@@ -31,7 +31,6 @@ from .model_configs import (
     TTMModelConfigSchema,
 )
 from .workflow_configs import (
-    EvaluationFeatureOverrideEnvelope,
     ForecastingWorkflowRequestSchema,
 )
 
@@ -154,11 +153,6 @@ SCHEMA_ARTIFACT_SPECS: tuple[SchemaArtifactSpec, ...] = (
         filename="workflow_configs.forecasting_request.schema.json",
         schema_type=ForecastingWorkflowRequestSchema,
         source_symbol="src.config.schemas.workflow_configs.ForecastingWorkflowRequestSchema",
-    ),
-    SchemaArtifactSpec(
-        filename="workflow_configs.feature_override_envelope.schema.json",
-        schema_type=EvaluationFeatureOverrideEnvelope,
-        source_symbol="src.config.schemas.workflow_configs.EvaluationFeatureOverrideEnvelope",
     ),
 )
 

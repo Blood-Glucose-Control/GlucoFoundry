@@ -87,10 +87,6 @@
     {
       "file": "workflow_configs.forecasting_request.schema.json",
       "source_symbol": "src.config.schemas.workflow_configs.ForecastingWorkflowRequestSchema"
-    },
-    {
-      "file": "workflow_configs.feature_override_envelope.schema.json",
-      "source_symbol": "src.config.schemas.workflow_configs.EvaluationFeatureOverrideEnvelope"
     }
   ]
 }

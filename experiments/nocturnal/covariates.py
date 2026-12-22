@@ -289,8 +289,6 @@ MODEL_PROPERTIES: dict[str, dict[str, Any]] = {
         "zero_shot_capable": True,
         "fine_tunable": True,
         "supports_past_covariates": True,
-        # TTM reads its exogenous channels from ``input_features``.
-        "covariate_config_field": "input_features",
         "univariate_only": False,
         "probabilistic": False,
         "architecture_summary": (
@@ -448,17 +446,6 @@ def _model_properties(model_name: str) -> dict[str, Any] | None:
     return MODEL_PROPERTIES.get(model_name.split("/")[0])
 
 
-def covariate_config_field(model_name: str) -> str | None:
-    """Config attribute that lists the covariates *model_name* consumes.
-
-    ``None`` when the model consumes no past covariates.
-    """
-    props = _model_properties(model_name)
-    if not props or not props["supports_past_covariates"]:
-        return None
-    return str(props.get("covariate_config_field", "covariate_cols"))
-
-
 def consumed_covariates(model_name: str, config: Any) -> list[str]:
     """Covariates the model is configured to consume (before data filtering).
 
@@ -466,13 +453,12 @@ def consumed_covariates(model_name: str, config: Any) -> list[str]:
     covariate list and instead conditions on the history of its co-targets, so
     those co-targets are what it consumes.
     """
-    field = covariate_config_field(model_name)
-    if field is None:
+    if not model_supports_past_covariates(model_name):
         return []
     if getattr(config, "is_multitarget", False):
         target = getattr(config, "target_col", None)
         return [str(c) for c in getattr(config, "joint_target_cols", []) if c != target]
-    return [str(c) for c in (getattr(config, field, None) or [])]
+    return [str(c) for c in (getattr(config, "covariate_cols", None) or [])]
 
 
 def covariate_config_overrides(
@@ -480,16 +466,14 @@ def covariate_config_overrides(
 ) -> dict[str, Any]:
     """Config values that make *model_name* consume exactly *covariates*.
 
-    Sets the model's own covariate field (``input_features`` for TTM,
-    ``covariate_cols`` otherwise) and any channel-count field that must match
-    it (Moirai's ``past_covariate_dim``). Empty for models without past
+    Sets ``covariate_cols`` and any channel-count field that must match it
+    (Moirai's ``past_covariate_dim``). Empty for models without past
     covariates.
     """
-    field = covariate_config_field(model_name)
-    if field is None:
+    if not model_supports_past_covariates(model_name):
         return {}
     cols = [str(c) for c in covariates]
-    overrides: dict[str, Any] = {field: cols}
+    overrides: dict[str, Any] = {"covariate_cols": cols}
     dim_field = (_model_properties(model_name) or {}).get("covariate_dim_field")
     if dim_field:
         overrides[str(dim_field)] = len(cols)
@@ -516,11 +500,14 @@ def trained_covariate_config(
         read_checkpoint_json,
     )
 
-    field = covariate_config_field(model_name)
-    if field is None:
+    if not model_supports_past_covariates(model_name):
         return {}
     dim_field = (_model_properties(model_name) or {}).get("covariate_dim_field")
-    names = [field, "joint_target_cols", *([str(dim_field)] if dim_field else [])]
+    names = [
+        "covariate_cols",
+        "joint_target_cols",
+        *([str(dim_field)] if dim_field else []),
+    ]
     paths = checkpoint_bundle_paths(str(checkpoint))
     for path, key in (
         (paths.config_json, None),
@@ -531,22 +518,9 @@ def trained_covariate_config(
             continue
         payload = read_checkpoint_json(path)
         saved: dict[str, Any] = (payload.get(key) or {}) if key else payload
-        if field in saved:
+        if "covariate_cols" in saved:
             return {name: saved[name] for name in names if name in saved}
     return None
-
-
-def narrow_to_trained_channels(model_name: str, model: Any) -> None:
-    """Make a loaded checkpoint's config list only the covariates it was fitted on.
-
-    TTM's ``input_features`` is a menu: fitting keeps the entries the training
-    data had, and records them on the preprocessor saved with the checkpoint.
-    Other families' covariate lists are already exact.
-    """
-    field = covariate_config_field(model_name)
-    fitted = getattr(getattr(model, "preprocessor", None), "observable_columns", None)
-    if field == "input_features" and fitted is not None:
-        setattr(model.config, field, [str(c) for c in fitted])
 
 
 #: ``input_set`` of a run whose model expects covariates the run does not give
@@ -640,11 +614,11 @@ def check_covariate_inputs(
     missing = [c for c in req if c not in avail]
     if missing:
         data_problems.append(f"not present in the evaluation data: {missing}")
-    field = covariate_config_field(model_name)
+    supported = model_supports_past_covariates(model_name)
     expects_unrequested = False
-    if req and field is None:
+    if req and not supported:
         config_problems.append(f"{model_name} does not consume past covariates")
-    if field is not None:
+    if supported:
         ignored = [c for c in req if c not in consumed]
         if ignored:
             config_problems.append(

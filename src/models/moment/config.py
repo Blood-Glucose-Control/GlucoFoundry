@@ -6,7 +6,7 @@ extending the base model configuration with Moment-specific parameters.
 """
 
 from dataclasses import asdict, dataclass, fields
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 from ..base import ModelConfig, TrainingBackend
 
@@ -48,8 +48,6 @@ class MomentDataConfig:
     models, particularly for blood glucose forecasting applications.
 
     Attributes:
-        input_features: List of input feature column names (e.g., ["cob", "iob"]).
-        target_features: List of target column names to predict (e.g., ["bg_mM"]).
         split_config: Dictionary defining train/val/test split ratios.
             Must sum to 1.0. Example: {"train": 0.7, "val": 0.2, "test": 0.1}.
         num_input_channels: Number of input feature channels.
@@ -57,10 +55,6 @@ class MomentDataConfig:
         prediction_filter_length: Optional filter length for predictions.
             If None, uses full forecast_length.
     """
-
-    # Data features
-    input_features: List[str] | None = None
-    target_features: List[str] | None = None
 
     # Data splitting
     split_config: Dict[str, float] | None = None
@@ -70,18 +64,6 @@ class MomentDataConfig:
     prediction_filter_length: Optional[int] = None
 
     def __post_init__(self):
-        if self.input_features is None:
-            self.input_features = [
-                "cob",
-                "carb_availability",
-                "insulin_availability",
-                "iob",
-                "step_count",
-            ]
-
-        if self.target_features is None:
-            self.target_features = ["bg_mM"]
-
         if self.split_config is None:
             self.split_config = {"train": 0.7, "val": 0.2, "test": 0.1}
 

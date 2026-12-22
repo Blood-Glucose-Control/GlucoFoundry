@@ -23,10 +23,7 @@ from typing import Any, Dict, Optional, Tuple
 
 import pandas as pd
 
-from ...config.schemas.workflow_configs import (
-    get_model_feature_override_columns,
-    validate_forecasting_workflow_request,
-)
+from ...config.schemas.workflow_configs import validate_forecasting_workflow_request
 from ...data.preprocessing.dataset_combiner import (
     combine_datasets_for_training,
     print_dataset_column_table,
@@ -439,7 +436,6 @@ def step4_zero_shot_evaluation(
         config_dir=config_dir,
         output_dir=output_dir,
         phase_name="0_zero_shot",
-        model_config_overrides=model_config_overrides,
         experiment=experiment,
     )
 
@@ -522,26 +518,9 @@ def step5_train_model(
     logger.info(f"Training on combined datasets: {', '.join(dataset_names)}")
     logger.info(f"Output directory: {output_dir}")
 
-    # Filter training data to only model config columns if specified
-    # This ensures the preprocessor only learns scalers for the features we'll use at inference
-    train_data_for_model = combined_data
-    model_feature_cols = get_model_feature_override_columns(model_config_overrides)
-    if model_feature_cols:
-        required_cols = ["patient_id", "id", "datetime"]
-        all_cols = [
-            col
-            for col in model_feature_cols + required_cols
-            if col in combined_data.columns
-        ]
-        train_data_for_model = combined_data[all_cols].copy()
-        logger.info(
-            f"Filtered training data to model config columns: {model_feature_cols}"
-        )
-        logger.info(f"  Training data shape: {train_data_for_model.shape}")
-
     try:
         # Train the model (fit() is implemented by each model type)
-        results = model.fit(train_data=train_data_for_model, output_dir=output_dir)
+        results = model.fit(train_data=combined_data, output_dir=output_dir)
         print("\n>>> Model fitting completed; validating post-training forecasts\n")
         logger.info("✓ Model fitting completed; validating post-training forecasts")
         logger.info(f"  Results: {list(results.keys())}")
@@ -561,7 +540,6 @@ def step5_train_model(
             config_dir=config_dir,
             output_dir=output_dir,
             phase_name="1_after_training",
-            model_config_overrides=model_config_overrides,
             experiment=experiment,
         )
 
@@ -581,7 +559,6 @@ def step6_load_checkpoint(
     dataset_names: list,
     config_dir: str,
     output_dir: str,
-    model_config_overrides: Optional[Dict[str, Any]] = None,
     experiment: str = "nocturnal",
 ) -> Optional[Any]:
     """Step 6: Load model from checkpoint and verify it works.
@@ -596,7 +573,6 @@ def step6_load_checkpoint(
         dataset_names: List of dataset names
         config_dir: Holdout config directory
         output_dir: Output directory
-        model_config_overrides: Optional dict of model-specific config from YAML
 
     Returns:
         Loaded model instance, or None if loading failed
@@ -633,7 +609,6 @@ def step6_load_checkpoint(
             config_dir=config_dir,
             output_dir=output_dir,
             phase_name="2_after_loading",
-            model_config_overrides=model_config_overrides,
             experiment=experiment,
         )
 
@@ -653,7 +628,6 @@ def step7_resume_training(
     config_dir: str,
     output_dir: str,
     num_epochs: Optional[int] = None,
-    model_config_overrides: Optional[Dict[str, Any]] = None,
     experiment: str = "nocturnal",
 ) -> Tuple[Any, Dict, Path]:
     """Step 7: Resume training on loaded model for additional epochs.
@@ -669,7 +643,6 @@ def step7_resume_training(
         config_dir: Holdout config directory
         output_dir: Output directory
         num_epochs: Additional epoch override (None keeps model/config value)
-        model_config_overrides: Optional dict of model-specific config from YAML
 
     Returns:
         tuple: (model, results, model_path) - Updated model, results, and save path
@@ -710,22 +683,10 @@ def step7_resume_training(
     print(f">>> Output directory: {resumed_output_dir}")
     print(f">>> Training with {resolved_additional_epochs} additional epoch(s)...\n")
 
-    # Filter training data to same columns used in initial training
-    train_data_for_model = combined_data
-    model_feature_cols = get_model_feature_override_columns(model_config_overrides)
-    if model_feature_cols:
-        required_cols = ["patient_id", "id", "datetime"]
-        all_cols = [
-            col
-            for col in model_feature_cols + required_cols
-            if col in combined_data.columns
-        ]
-        train_data_for_model = combined_data[all_cols].copy()
-
     try:
         # Continue training (fit() is implemented by child class)
         results = model.fit(
-            train_data=train_data_for_model, output_dir=str(resumed_output_dir)
+            train_data=combined_data, output_dir=str(resumed_output_dir)
         )
         print("\n>>> Resumed model fitting completed; validating resumed forecasts\n")
         logger.info("✓ Resumed model fitting completed; validating resumed forecasts")
@@ -745,7 +706,6 @@ def step7_resume_training(
             config_dir=config_dir,
             output_dir=output_dir,
             phase_name="3_after_resumed_training",
-            model_config_overrides=model_config_overrides,
             experiment=experiment,
         )
 
@@ -1225,7 +1185,6 @@ def run_with_args(args: argparse.Namespace) -> int:
                     dataset_names=args.datasets,
                     config_dir=args.config_dir,
                     output_dir=args.output_dir,
-                    model_config_overrides=model_config_overrides,
                     experiment=args.experiment,
                 )
                 if model is None:
@@ -1255,7 +1214,6 @@ def run_with_args(args: argparse.Namespace) -> int:
                     config_dir=args.config_dir,
                     output_dir=args.output_dir,
                     num_epochs=args.epochs,
-                    model_config_overrides=model_config_overrides,
                     experiment=args.experiment,
                 )
                 # Separate from fit_seconds: the final model cost both.

@@ -31,8 +31,6 @@ class TimeGradConfig(ModelConfig):
         "num_batches_per_epoch",
         "freq",
         # Data/feature config keys (handled by the data pipeline, not ModelConfig)
-        "input_features",
-        "target_features",
         "scaler_type",
         "resolution_min",
         "split_config",

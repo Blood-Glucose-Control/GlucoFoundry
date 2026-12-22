@@ -102,8 +102,8 @@ def minimal_ttm_config():
         learning_rate=1e-4,
         training_mode="fine_tune",
         freeze_backbone=False,
-        input_features=["iob", "insulin_availability"],
-        target_features=["bg_mM"],
+        covariate_cols=["iob", "insulin_availability"],
+        target_col="bg_mM",
         num_input_channels=3,  # bg_mM + 2 input features
         num_output_channels=1,
         split_config={"train": 0.8, "val": 0.1, "test": 0.1},
@@ -415,17 +415,17 @@ class TestChannelSelection:
         # Check target columns from preprocessor
         tsp_target = model.preprocessor.target_columns
 
-        # Check config target_features
-        config_target = model.config.target_features
+        # Check config target_col
+        config_target = [model.config.target_col]
 
         print("\n--- Column Configuration ---")
         print(f"  Preprocessor target_columns: {tsp_target}")
-        print(f"  Config target_features: {config_target}")
+        print(f"  Config target_col: {config_target}")
 
         # They should be consistent
         assert tsp_target == config_target, (
             f"Mismatch between preprocessor target_columns ({tsp_target}) "
-            f"and config target_features ({config_target}). "
+            f"and config target_col ({config_target}). "
             "This could cause channel selection issues."
         )
 

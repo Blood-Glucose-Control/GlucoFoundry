@@ -330,6 +330,9 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
         column_specifiers = self._get_or_create_column_specifiers(data)
         self._log_column_specifiers(column_specifiers)
         preprocessor = self._ensure_training_preprocessor(column_specifiers)
+        # The saved config lists the channels this checkpoint really has, so
+        # evaluation reads them from the config as for every other model.
+        self.config.covariate_cols = list(preprocessor.observable_columns)
 
         logger.info("\n")
         info_print("Splitting data into train/val/test sets...")
@@ -650,11 +653,10 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
         if target_columns:
             return target_columns
 
-        expected = self.config.target_features
         raise ValueError(
-            f"target_columns is empty after filtering: none of the configured "
-            f"target features {expected} were found (or had non-NaN values) in "
-            f"the input data. Available columns: {list(data.columns)}"
+            f"target_columns is empty after filtering: the configured target_col "
+            f"{self.config.target_col!r} was not found (or had no non-NaN values) "
+            f"in the input data. Available columns: {list(data.columns)}"
         )
 
     def _normalize_training_input(self, train_data: Any) -> pd.DataFrame:
@@ -665,8 +667,8 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
             reduced = reduce_features_multi_patient(
                 patients_dict=train_data,
                 resolution_min=self.config.resolution_min,
-                x_features=self.config.input_features,
-                y_feature=self.config.target_features,
+                x_features=list(self.config.covariate_cols),
+                y_feature=[self.config.target_col],
             )
             info_print(
                 "Converted multi-patient dict to DataFrame\n"
@@ -900,16 +902,11 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
         # NOTE: target_columns are the ONLY columns that will be forecasted by the model
         # control_columns, observable_columns, and conditional_columns are used as INPUT features only
 
-        # Use input_features from config instead of hardcoded list
-        observable_cols = (
-            self.config.input_features if self.config.input_features else []
-        )
-
         column_specifiers: ColumnSpecifiers = {
             "id_columns": [ColumnNames.P_NUM.value],
             "timestamp_column": ColumnNames.DATETIME.value,
-            "target_columns": self.config.target_features,  # Use config target features
-            "observable_columns": observable_cols,  # Use config input features
+            "target_columns": [self.config.target_col],
+            "observable_columns": list(self.config.covariate_cols),
             "control_columns": [],  # Control columns: known in past AND future (we don't have any)
             "conditional_columns": [],
             "static_categorical_columns": [],
@@ -927,6 +924,19 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
                     for col in columns
                     if col in available_columns and not data[col].isna().all()
                 ]
+
+        dropped = [
+            col
+            for col in self.config.covariate_cols
+            if col not in column_specifiers["observable_columns"]
+        ]
+        if dropped:
+            logger.warning(
+                "TTM: covariate column(s) %s missing or all-NaN in the data; "
+                "using %s without them.",
+                dropped,
+                column_specifiers["observable_columns"],
+            )
 
         return column_specifiers
 

@@ -316,14 +316,6 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
         if config_target_col and config_target_col in df.columns:
             self._target_col = config_target_col
             return config_target_col
-        col = getattr(
-            self.config.data_config,
-            "target_features",
-            [None],
-        )
-        if col and len(col) > 0 and col[0] is not None and col[0] in df.columns:
-            self._target_col = col[0]
-            return col[0]
         bg = ColumnNames.BG.value
         if bg in df.columns:
             self._target_col = bg
