@@ -1,7 +1,9 @@
 # Copyright (c) 2025 Blood-Glucose-Control
 # SPDX-License-Identifier: Apache-2.0
 
+import functools
 import logging
+from typing import NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -9,6 +11,7 @@ import pandas as pd
 from ..carb_model.constants import (
     T_ACTION_MAX_MIN,
 )
+from ..kinetics import activity_from_iob, convolve_dose_series, require_regular_grid
 from .constants import (
     INSULIN_AVAIL_COL,
     IOB_COL,
@@ -92,36 +95,78 @@ def calculate_insulin_availability_and_iob_single_delivery(
     return ins_availability, iob, q1, q2, I_p
 
 
+class HovorkaInsulinKernels(NamedTuple):
+    """Response to one unit of insulin, one value per time step.
+
+    Attributes:
+        iob: Insulin on board (units remaining).
+        activity: Insulin that left IOB in each step (see ``activity_from_iob``).
+            It sums to ``1 - iob[-1]``, the insulin that left IOB within the
+            window, so it is on the same scale as the other models' activity;
+            ``availability`` is not.
+        availability: Plasma insulin (the model's ``I`` compartment).
+    """
+
+    iob: np.ndarray
+    activity: np.ndarray
+    availability: np.ndarray
+
+
+@functools.lru_cache(maxsize=64)
+def hovorka_insulin_kernels(
+    ts_min: int, t_action_max_min: int
+) -> HovorkaInsulinKernels:
+    """Unit-dose Hovorka 2004 kernels, cached by step and duration.
+
+    The arrays are read-only because the cache shares them between callers.
+    """
+    availability, iob, _, _, _ = calculate_insulin_availability_and_iob_single_delivery(
+        1.0, ts_min, t_action_max_min
+    )
+    kernels = HovorkaInsulinKernels(
+        iob=iob, activity=activity_from_iob(iob), availability=availability
+    )
+    for kernel in kernels:
+        kernel.flags.writeable = False
+    return kernels
+
+
 def create_iob_and_ins_availability_cols(df: pd.DataFrame, ts_min: int) -> pd.DataFrame:
     """
-    Computes the insulin availability (INS_AVAIL_COL) and insulin on board (IOB_COL)
-    for each insulin dose in the dataframe.
+    Add insulin availability (INSULIN_AVAIL_COL) and insulin on board (IOB_COL).
 
-    Assumes TS_MIN = 1 minute and that the DataFrame contains only one patient.
+    Each positive ``dose_units`` value starts a Hovorka 2004 response lasting
+    T_ACTION_MAX_MIN; overlapping responses add up. The model is linear in dose,
+    so the columns are the dose series convolved with the unit-dose kernels.
+    Missing, zero and negative doses contribute nothing.
 
     Parameters:
-    df (pd.DataFrame): DataFrame with datetime index containing insulin administration times.
+        df (pd.DataFrame): One patient's data with a ``dose_units`` column, on a
+            regular ``ts_min``-minute DatetimeIndex.
+        ts_min (int): Grid step in minutes.
 
     Returns:
-    pd.DataFrame: Updated DataFrame with computed `ins_availability` and `iob` columns.
+        pd.DataFrame: A copy of ``df`` with the two columns added.
+
+    Raises:
+        ValueError: If the index is not a regular ``ts_min``-minute grid.
     """
-    # Create a copy to avoid modifying the original
     result_df = df.copy()
     result_df[INSULIN_AVAIL_COL] = 0.0
     result_df[IOB_COL] = 0.0
 
     if not isinstance(result_df.index, pd.DatetimeIndex):
         raise ValueError("DataFrame must have a datetime index")
+    if result_df.empty:
+        return result_df
+    require_regular_grid(result_df.index, ts_min)
 
-    # Single patient processing only
-    dose_positive_mask = (result_df["dose_units"].notna()) & (
-        result_df["dose_units"] > 0
-    )
-    num_positive_doses = dose_positive_mask.sum()
+    doses = result_df["dose_units"].to_numpy(dtype=float, na_value=np.nan)
+    doses = np.where(doses > 0, doses, 0.0)
+    num_positive_doses = int(np.count_nonzero(doses))
     logger.info(
         f"\tProcessing insulin dynamics: {num_positive_doses} rows with dose_units > 0"
     )
-
     if num_positive_doses == 0:
         logger.warning(
             f"\t\tNo positive dose_units found! dose_units stats: "
@@ -130,32 +175,7 @@ def create_iob_and_ins_availability_cols(df: pd.DataFrame, ts_min: int) -> pd.Da
         )
         return result_df
 
-    for ins_time in result_df.index[dose_positive_mask]:
-        insulin_dose = result_df.loc[ins_time, "dose_units"]
-        # Simulate insulin dynamics
-        ins_avail, iob, _, _, _ = (
-            calculate_insulin_availability_and_iob_single_delivery(
-                insulin_dose, ts_min, T_ACTION_MAX_MIN
-            )
-        )
-
-        # Create time range for this meal's effect
-        time_range = pd.date_range(
-            start=ins_time, periods=len(ins_avail), freq=f"{ts_min}min"
-        )
-        # Find indices that exist in both the time range and the dataframe
-        valid_indices = time_range.intersection(result_df.index)
-
-        # Calculate the positions in the ins_avail/iob arrays for valid indices
-        time_positions = [
-            (idx - ins_time).total_seconds() // (ts_min * 60) for idx in valid_indices
-        ]
-        time_positions = [int(pos) for pos in time_positions if pos < len(ins_avail)]
-
-        # Get corresponding valid indices (same length as time_positions)
-        valid_indices = valid_indices[: len(time_positions)]
-
-        # Vectorized addition
-        result_df.loc[valid_indices, INSULIN_AVAIL_COL] += ins_avail[time_positions]
-        result_df.loc[valid_indices, IOB_COL] += iob[time_positions]
+    kernels = hovorka_insulin_kernels(ts_min, T_ACTION_MAX_MIN)
+    result_df[INSULIN_AVAIL_COL] = convolve_dose_series(doses, kernels.availability)
+    result_df[IOB_COL] = convolve_dose_series(doses, kernels.iob)
     return result_df

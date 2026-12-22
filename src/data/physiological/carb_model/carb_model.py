@@ -1,11 +1,14 @@
 # Copyright (c) 2025 Blood-Glucose-Control
 # SPDX-License-Identifier: Apache-2.0
 
+import functools
 import logging
+from typing import NamedTuple
 
 import numpy as np
 import pandas as pd
 
+from ..kinetics import convolve_dose_series, require_regular_grid
 from .constants import (
     CARB_ABSORPTION,
     CARB_AVAIL_COL,
@@ -88,56 +91,69 @@ def calculate_carb_availability_and_cob_single_meal(
     return meal_availability, mob
 
 
+class HovorkaCarbKernels(NamedTuple):
+    """Response to one gram of carbohydrate, one value per time step.
+
+    Attributes:
+        cob: Carbohydrate on board (grams still to be absorbed, after the
+            CARB_ABSORPTION fraction).
+        availability: Carbohydrate in plasma (the model's ``q2`` compartment).
+    """
+
+    cob: np.ndarray
+    availability: np.ndarray
+
+
+@functools.lru_cache(maxsize=64)
+def hovorka_carb_kernels(ts_min: int, t_action_max_min: int) -> HovorkaCarbKernels:
+    """Unit-meal Hovorka kernels, cached by step and duration.
+
+    The arrays are read-only because the cache shares them between callers.
+    """
+    availability, cob = calculate_carb_availability_and_cob_single_meal(
+        1.0, CARB_ABSORPTION, ts_min, t_action_max_min
+    )
+    kernels = HovorkaCarbKernels(cob=cob, availability=availability)
+    for kernel in kernels:
+        kernel.flags.writeable = False
+    return kernels
+
+
 def create_cob_and_carb_availability_cols(
     df: pd.DataFrame, ts_min: int
 ) -> pd.DataFrame:
     """
-    Computes the carbohydrate availability (CARB_AVAIL_COL) and carbohydrate on board (COB_COL)
-    for each meal announcement in the dataframe.
+    Add carbohydrate on board (COB_COL) and carbohydrate availability (CARB_AVAIL_COL).
 
-    Assumes TS_MIN = 1 minute and that the DataFrame contains only one patient.
+    Each non-missing ``carbohydrate_g`` value starts a Hovorka response lasting
+    T_ACTION_MAX_MIN; overlapping responses add up. The model is linear in the
+    meal size, so the columns are the carbohydrate series convolved with the
+    unit-meal kernels. Missing values contribute nothing.
 
     Parameters:
-    df (pd.DataFrame): DataFrame with datetime index containing meal announcement times.
+        df (pd.DataFrame): One patient's data with a ``carbohydrate_g`` column, on
+            a regular ``ts_min``-minute DatetimeIndex.
+        ts_min (int): Grid step in minutes.
 
     Returns:
-    pd.DataFrame: Updated DataFrame with computed `carb_availability` and `cob` columns.
+        pd.DataFrame: A copy of ``df`` with the two columns added.
+
+    Raises:
+        ValueError: If the index is not a regular ``ts_min``-minute grid.
     """
-    # Create a copy to avoid modifying the original
     result_df = df.copy()
     result_df[COB_COL] = 0.0
     result_df[CARB_AVAIL_COL] = 0.0
 
     if not isinstance(result_df.index, pd.DatetimeIndex):
         raise ValueError("DataFrame must have a datetime index")
+    if result_df.empty:
+        return result_df
+    require_regular_grid(result_df.index, ts_min)
 
     logger.info("\tProcessing glucose dynamics")
-    # Single patient processing only
-    for meal_time in result_df.index[result_df["carbohydrate_g"].notna()]:
-        meal_value = result_df.loc[meal_time, "carbohydrate_g"]
-        # Simulate glucose dynamics
-        meal_avail, cob = calculate_carb_availability_and_cob_single_meal(
-            meal_value, CARB_ABSORPTION, ts_min, T_ACTION_MAX_MIN
-        )
-
-        # Create time range for this meal's effect
-        time_range = pd.date_range(
-            start=meal_time, periods=len(meal_avail), freq=f"{ts_min}min"
-        )
-        # Find indices that exist in both the time range and the dataframe
-        valid_indices = time_range.intersection(result_df.index)
-
-        # Calculate the positions in the meal_avail/cob arrays for valid indices
-        time_positions = [
-            (idx - meal_time).total_seconds() // (ts_min * 60) for idx in valid_indices
-        ]
-        time_positions = [int(pos) for pos in time_positions if pos < len(meal_avail)]
-
-        # Get corresponding valid indices (same length as time_positions)
-        valid_indices = valid_indices[: len(time_positions)]
-
-        # Vectorized addition
-        result_df.loc[valid_indices, CARB_AVAIL_COL] += meal_avail[time_positions]
-        result_df.loc[valid_indices, COB_COL] += cob[time_positions]
-
+    carbs = result_df["carbohydrate_g"].to_numpy(dtype=float, na_value=np.nan)
+    kernels = hovorka_carb_kernels(ts_min, T_ACTION_MAX_MIN)
+    result_df[COB_COL] = convolve_dose_series(carbs, kernels.cob)
+    result_df[CARB_AVAIL_COL] = convolve_dose_series(carbs, kernels.availability)
     return result_df

@@ -12,11 +12,18 @@ from src.data.diabetes_datasets.lynch_2022 import lynch_2022 as lynch_module
 from src.data.diabetes_datasets.lynch_2022.data_cleaner import (
     clean_dataset_data,
     load_raw_dataset_data,
+    parse_device_datetime,
 )
 from src.data.diabetes_datasets.lynch_2022.lynch_2022 import Lynch2022DataLoader
 
 START = pd.Timestamp("2020-01-01 06:00:00")
 MEAL_TIME = START + pd.Timedelta(minutes=60)
+
+
+def _device_dttm(ts: pd.Timestamp) -> str:
+    """Format a timestamp the way IOBP2DeviceiLet.txt does: 8/14/2020 6:01:23 AM."""
+    hour = ts.hour % 12 or 12
+    return f"{ts.month}/{ts.day}/{ts.year} {hour}:{ts:%M:%S %p}"
 
 
 def _ilet_frame(pid: int, bg_offset: float = 0.0) -> pd.DataFrame:
@@ -25,7 +32,7 @@ def _ilet_frame(pid: int, bg_offset: float = 0.0) -> pd.DataFrame:
     frame = pd.DataFrame(
         {
             "PtID": pid,
-            "DeviceDtTm": ts.strftime("%Y-%m-%d %H:%M:%S"),
+            "DeviceDtTm": [_device_dttm(t) for t in ts],
             "CGMVal": 100.0 + bg_offset + np.arange(len(ts)),
             "MealSize": "",
             "BasalDelivPrev": 0.07,
@@ -44,9 +51,7 @@ def _ilet_frame(pid: int, bg_offset: float = 0.0) -> pd.DataFrame:
         [
             {
                 "PtID": pid,
-                "DeviceDtTm": (START + pd.Timedelta(minutes=92)).strftime(
-                    "%Y-%m-%d %H:%M:%S"
-                ),
+                "DeviceDtTm": _device_dttm(START + pd.Timedelta(minutes=92)),
                 "CGMVal": np.nan,
                 "MealSize": "",
                 "BasalDelivPrev": 0.0,
@@ -120,3 +125,35 @@ def test_loader_processes_and_reloads_cache(
     cached = Lynch2022DataLoader(use_cached=True, parallel=False)
     assert cached.processed_data is not None
     assert sorted(cached.processed_data) == ["lyn_270", "lyn_271"]
+
+
+def test_parse_device_datetime_handles_both_raw_forms():
+    raw = pd.Series(
+        [
+            "8/14/2020 12:01:23 AM",
+            "8/14/2020 12:06:23 PM",
+            "12/3/2020 1:05:00 PM",
+            "5/20/2020",  # midnight is written as the date alone
+            np.nan,
+        ]
+    )
+    parsed = parse_device_datetime(raw)
+    expected = pd.Series(
+        pd.to_datetime(
+            [
+                "2020-08-14 00:01:23",
+                "2020-08-14 12:06:23",
+                "2020-12-03 13:05:00",
+                "2020-05-20 00:00:00",
+                None,
+            ]
+        )
+    )
+    pd.testing.assert_series_equal(parsed, expected)
+
+
+def test_parse_device_datetime_rejects_other_forms():
+    with pytest.raises(ValueError, match="2020-08-14 00:01:23"):
+        parse_device_datetime(
+            pd.Series(["8/14/2020 12:01:23 AM", "2020-08-14 00:01:23"])
+        )
