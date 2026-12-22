@@ -8,14 +8,13 @@ from typing import NamedTuple
 import numpy as np
 import pandas as pd
 
-from ..carb_model.constants import (
-    T_ACTION_MAX_MIN,
-)
 from ..kinetics import (
+    action_window_min,
     activity_from_iob,
+    compartment_kernel,
     convolve_dose_series,
+    kernel_length,
     require_regular_grid,
-    require_step_within_window,
 )
 from .constants import (
     INSULIN_AVAIL_COL,
@@ -27,81 +26,27 @@ from .constants import (
 logger = logging.getLogger(__name__)
 
 
-# This function was ported to Python from a Matlab function provided by PJacobs on (08/10/2023)
-# CMosquera verified/modified the code and verified correctness of outputs
-# Uses a 2-compartment model to represent insulin on board
-# From Hovorka 2004
+# Hovorka 2004 insulin absorption: two subcutaneous compartments in series (rate
+# 1 / TMAX each) feed plasma insulin, which is eliminated at rate KE.
 # https://ieeexplore.ieee.org/ielx7/4664312/10398544/10313965/supp1-3331297.pdf?arnumber=10313965&tag=1
-def calculate_insulin_availability_and_iob_single_delivery(
-    insulin, ts_min, t_action_max_min
-):
-    """
-    Simulates insulin absorption and availability using Hovorka's 3-compartment model (2004).
-
-    Parameters:
-        insulin (float): Amount of insulin injected (units).
-        ts_min (int): Time step in minutes.
-        t_action_max_min (int): Maximum duration of insulin action (minutes).
-
-    Returns:
-        ins_availability (numpy array): Insulin available in plasma over time.
-        iob (numpy array): Insulin on board over time.
-        s1 (numpy array): Subcutaneous insulin compartment 1 (q1).
-        s2 (numpy array): Subcutaneous insulin compartment 2 (q2).
-        I (numpy array): Plasma insulin concentration.
-    """
-
-    # Number of discrete time steps for the simulation
-    result_array_size = t_action_max_min // ts_min
-
-    # Initialize compartments
-    q1 = np.zeros(result_array_size)  # Subcutaneous insulin (slow absorption)
-    q2 = np.zeros(result_array_size)  # Insulin transitioning to plasma
-    I_p = np.zeros(result_array_size)  # Plasma insulin concentration
-    q4 = np.zeros(result_array_size)  # Insulin that has been eliminated
-
-    # Initialize rate of change variables
-    dq1 = np.zeros(result_array_size)
-    dq2 = np.zeros(result_array_size)
-    dI = np.zeros(result_array_size)
-    dq4 = np.zeros(result_array_size)
-
-    # Euler integration loop (iterating over time steps)
-    for tt in range(result_array_size - 1):
-        if tt == 0:
-            # First time step: insulin is injected into q1
-            dq1[tt] = -(q1[tt] / TMAX) + (insulin / ts_min)
-        else:
-            # Subsequent time steps: insulin decays from q1
-            dq1[tt] = -(q1[tt] / TMAX)
-
-        # Transfer insulin from q1 → q2
-        dq2[tt] = (q1[tt] / TMAX) - (q2[tt] / TMAX)
-
-        # Transfer insulin from q2 → plasma (I)
-        dI[tt] = (q2[tt] / TMAX) - (KE * I_p[tt])
-
-        # Track insulin that has been metabolized
-        dq4[tt] = KE * I_p[tt]
-
-        # Update compartments using Euler integration
-        q1[tt + 1] = q1[tt] + dq1[tt] * ts_min
-        q2[tt + 1] = q2[tt] + dq2[tt] * ts_min
-        I_p[tt + 1] = I_p[tt] + dI[tt] * ts_min
-        q4[tt + 1] = q4[tt] + dq4[tt] * ts_min
-
-    # Compute insulin availability (plasma insulin)
-    ins_availability = I_p
-
-    # Compute Insulin on Board (IOB)
-    iob = insulin - q4
-    iob[iob < 0] = 0  # Ensure IOB never goes negative
-
-    return ins_availability, iob, q1, q2, I_p
+#: Rate matrix (per minute) of the compartments that hold insulin on board:
+#: subcutaneous S1, subcutaneous S2 and plasma insulin I, in that order.
+HOVORKA_INSULIN_RATES = np.array(
+    [
+        [-1 / TMAX, 0.0, 0.0],
+        [1 / TMAX, -1 / TMAX, 0.0],
+        [0.0, 1 / TMAX, -KE],
+    ]
+)
+HOVORKA_INSULIN_RATES.flags.writeable = False
+#: Minutes until less than 1% of a dose is on board (``ON_BOARD_TOLERANCE``).
+INSULIN_ACTION_WINDOW_MIN = action_window_min(HOVORKA_INSULIN_RATES)
 
 
 class HovorkaInsulinKernels(NamedTuple):
-    """Response to one unit of insulin, one value per time step.
+    """Response to one unit of insulin given at ``t = 0``, one value per grid time.
+
+    The kernels cover the grid times before INSULIN_ACTION_WINDOW_MIN.
 
     Attributes:
         iob: Insulin on board (units remaining).
@@ -109,7 +54,7 @@ class HovorkaInsulinKernels(NamedTuple):
             It sums to ``1 - iob[-1]``, the insulin that left IOB within the
             window, so it is on the same scale as the other models' activity;
             ``availability`` is not.
-        availability: Plasma insulin (the model's ``I`` compartment).
+        availability: Plasma insulin, in units (the model's ``I`` compartment).
     """
 
     iob: np.ndarray
@@ -118,22 +63,22 @@ class HovorkaInsulinKernels(NamedTuple):
 
 
 @functools.lru_cache(maxsize=64)
-def hovorka_insulin_kernels(
-    ts_min: int, t_action_max_min: int
-) -> HovorkaInsulinKernels:
-    """Unit-dose Hovorka 2004 kernels, cached by step and duration.
+def hovorka_insulin_kernels(ts_min: float) -> HovorkaInsulinKernels:
+    """Exact unit-dose Hovorka 2004 kernels on a ``ts_min``-minute grid, cached.
 
     The arrays are read-only because the cache shares them between callers.
 
     Raises:
-        ValueError: If ``ts_min`` is longer than ``t_action_max_min``.
+        ValueError: If ``ts_min`` is not positive.
     """
-    require_step_within_window(ts_min, t_action_max_min)
-    availability, iob, _, _, _ = calculate_insulin_availability_and_iob_single_delivery(
-        1.0, ts_min, t_action_max_min
+    states = compartment_kernel(
+        HOVORKA_INSULIN_RATES,
+        ts_min,
+        kernel_length(INSULIN_ACTION_WINDOW_MIN, ts_min),
     )
+    iob = states.sum(axis=1)
     kernels = HovorkaInsulinKernels(
-        iob=iob, activity=activity_from_iob(iob), availability=availability
+        iob=iob, activity=activity_from_iob(iob), availability=states[:, 2]
     )
     for kernel in kernels:
         kernel.flags.writeable = False
@@ -145,9 +90,9 @@ def create_iob_and_ins_availability_cols(df: pd.DataFrame, ts_min: int) -> pd.Da
     Add insulin availability (INSULIN_AVAIL_COL) and insulin on board (IOB_COL).
 
     Each positive ``dose_units`` value starts a Hovorka 2004 response lasting
-    T_ACTION_MAX_MIN; overlapping responses add up. The model is linear in dose,
-    so the columns are the dose series convolved with the unit-dose kernels.
-    Missing, zero and negative doses contribute nothing.
+    INSULIN_ACTION_WINDOW_MIN; overlapping responses add up. The model is linear
+    in dose, so the columns are the dose series convolved with the exact
+    unit-dose kernels. Missing, zero and negative doses contribute nothing.
 
     Parameters:
         df (pd.DataFrame): One patient's data with a ``dose_units`` column, on a
@@ -158,8 +103,7 @@ def create_iob_and_ins_availability_cols(df: pd.DataFrame, ts_min: int) -> pd.Da
         pd.DataFrame: A copy of ``df`` with the two columns added.
 
     Raises:
-        ValueError: If the index is not a regular ``ts_min``-minute grid, or
-            ``ts_min`` is longer than T_ACTION_MAX_MIN.
+        ValueError: If the index is not a regular ``ts_min``-minute grid.
     """
     result_df = df.copy()
     result_df[INSULIN_AVAIL_COL] = 0.0
@@ -170,7 +114,7 @@ def create_iob_and_ins_availability_cols(df: pd.DataFrame, ts_min: int) -> pd.Da
     if result_df.empty:
         return result_df
     require_regular_grid(result_df.index, ts_min)
-    kernels = hovorka_insulin_kernels(ts_min, T_ACTION_MAX_MIN)
+    kernels = hovorka_insulin_kernels(ts_min)
 
     doses = result_df["dose_units"].to_numpy(dtype=float, na_value=np.nan)
     doses = np.where(doses > 0, doses, 0.0)

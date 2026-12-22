@@ -1,19 +1,93 @@
 # Copyright (c) 2025 Blood-Glucose-Control
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit-dose kernel convolution for insulin and carbohydrate kinetics.
+"""Unit-dose kernels and their convolution for insulin and carbohydrate kinetics.
 
-The kinetics models are linear in dose. On a regular time grid, simulating each
-dose separately and summing the curves gives the same result as convolving the
-dose series once with the curve for a single unit dose (the *kernel*). This
-module holds the pieces every model shares: the grid check, the convolution, and
-the activity kernel derived from an on-board kernel. Each model builds its own
-kernels next to its simulation (see ``insulin_model.hovorka_insulin_kernels`` and
+The kinetics models are linear compartment models, so they are linear in dose:
+on a regular time grid, the response to a dose series is the series convolved
+with the response to a single unit dose (the *kernel*). This module holds what
+every model shares: the exact kernel of a linear compartment model, the window
+the kernel covers, the grid check, the convolution, and the activity kernel
+derived from an on-board kernel. Each model defines its rate matrix and builds
+its kernels next to it (see ``insulin_model.hovorka_insulin_kernels`` and
 ``carb_model.hovorka_carb_kernels``).
 """
 
+import math
+
 import numpy as np
 import pandas as pd
+from scipy.linalg import expm
+
+#: A kernel runs until less than this fraction of the dose is still on board.
+ON_BOARD_TOLERANCE = 0.01
+#: The longest action window ``action_window_min`` searches, in minutes.
+MAX_ACTION_WINDOW_MIN = 7 * 24 * 60
+
+
+def compartment_kernel(rates: np.ndarray, ts_min: float, n_steps: int) -> np.ndarray:
+    """Exact amount in each compartment after a unit dose, every ``ts_min`` minutes.
+
+    ``rates`` is the matrix ``A`` of the linear model ``dx/dt = A x``. The unit
+    dose enters the first compartment at ``t = 0``. The solution is advanced by
+    the matrix exponential ``expm(A * ts_min)``, which is exact for any step, so
+    the values do not depend on the grid beyond where the curve is sampled.
+
+    Returns:
+        Array of shape ``(n_steps, n_compartments)``; row ``k`` is the state at
+        ``t = k * ts_min``.
+
+    Raises:
+        ValueError: If ``ts_min`` is not positive or ``n_steps`` is less than 1.
+    """
+    if ts_min <= 0:
+        raise ValueError(f"ts_min must be a positive number of minutes, got {ts_min}")
+    if n_steps < 1:
+        raise ValueError(f"n_steps must be at least 1, got {n_steps}")
+    rates = np.asarray(rates, dtype=float)
+    step = expm(rates * ts_min)
+    states = np.zeros((n_steps, rates.shape[0]))
+    states[0, 0] = 1.0
+    for k in range(1, n_steps):
+        states[k] = step @ states[k - 1]
+    return states
+
+
+def action_window_min(rates: np.ndarray) -> int:
+    """Whole minutes until less than ``ON_BOARD_TOLERANCE`` of a unit dose is on board.
+
+    ``rates`` must hold only the compartments a dose passes through before it
+    leaves the model, so the amount on board is the sum over all compartments.
+
+    Raises:
+        ValueError: If the dose is still on board after ``MAX_ACTION_WINDOW_MIN``.
+    """
+    rates = np.asarray(rates, dtype=float)
+    step = expm(rates)
+    state = np.zeros(rates.shape[0])
+    state[0] = 1.0
+    for minute in range(1, MAX_ACTION_WINDOW_MIN + 1):
+        state = step @ state
+        if state.sum() < ON_BOARD_TOLERANCE:
+            return minute
+    raise ValueError(
+        f"More than {ON_BOARD_TOLERANCE:.0%} of a unit dose is still on board after "
+        f"{MAX_ACTION_WINDOW_MIN} minutes; check the model's rate constants."
+    )
+
+
+def kernel_length(window_min: float, ts_min: float) -> int:
+    """Number of grid times ``0, ts_min, 2 * ts_min, ...`` before ``window_min``.
+
+    Rounds up, so a kernel always has at least the dose row and the first grid
+    time it leaves out is at or past the window.
+
+    Raises:
+        ValueError: If ``ts_min`` is not positive.
+    """
+    if ts_min <= 0:
+        raise ValueError(f"ts_min must be a positive number of minutes, got {ts_min}")
+    return math.ceil(window_min / ts_min)
 
 
 def require_regular_grid(index: pd.Index, ts_min: int) -> None:
@@ -49,23 +123,6 @@ def require_regular_grid(index: pd.Index, ts_min: int) -> None:
             f"Index is not a regular {ts_min}-minute grid: {off_grid.size} step(s) "
             f"differ, the first from {index[i]} to {index[i + 1]}. "
             "Regularize the series before computing kinetics features."
-        )
-
-
-def require_step_within_window(ts_min: int, t_action_max_min: int) -> None:
-    """Raise if one grid step is longer than the model's action window.
-
-    A kernel has ``t_action_max_min // ts_min`` entries. A longer step leaves it
-    empty, so every row, even the one where the dose was given, would read 0.
-
-    Raises:
-        ValueError: If ``ts_min`` is greater than ``t_action_max_min``.
-    """
-    if ts_min > t_action_max_min:
-        raise ValueError(
-            f"Grid step of {ts_min} minutes is longer than the "
-            f"{t_action_max_min}-minute action window, so the kinetics kernel "
-            "would be empty."
         )
 
 

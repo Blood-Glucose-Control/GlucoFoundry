@@ -17,8 +17,8 @@ Models
 * ``exponential`` — the fast peak-time/DIA model used by real-time AID systems
   (Loop/OpenAPS), with **brand-specific** rapid-acting parameters (Fiasp,
   Lyumjev, Humalog/Novolog, Apidra, Afrezza, ...).
-* ``hovorka`` — the repository's Hovorka 2004 model; its cached unit-dose
-  kernels come from ``src.data.physiological.insulin_model``.
+* ``hovorka`` — the repository's Hovorka 2004 model; its cached, exact
+  unit-dose kernels come from ``src.data.physiological.insulin_model``.
 * ``wilinska`` — the Wilinska 2005 dual-pathway subcutaneous absorption
   structure (fast + slow channels), implemented as a linear biexponential
   unit-dose kernel using the paper's median rates. The paper's saturable
@@ -196,14 +196,19 @@ def wilinska_kernels(
 def insulin_kernels(
     model: str, interval_mins: int, *, brand: str | None = None, dia_min: int = 300
 ) -> Tuple[np.ndarray, np.ndarray]:
-    """Return (iob_kernel, activity_kernel) for the requested kinetics model."""
+    """Return (iob_kernel, activity_kernel) for the requested kinetics model.
+
+    ``dia_min`` sets the Wilinska kernel's length. The exponential kernel takes
+    its DIA from ``brand``, and the Hovorka kernel runs until less than 1% of the
+    dose is on board (``INSULIN_ACTION_WINDOW_MIN``).
+    """
     model = model.lower()
     if model == "exponential":
         peak, dia = brand_params(brand)
         iob, act = exponential_kernels(peak, dia, interval_mins)
         return np.asarray(iob), np.asarray(act)
     if model == "hovorka":
-        kernels = hovorka_insulin_kernels(interval_mins, dia_min)
+        kernels = hovorka_insulin_kernels(interval_mins)
         return kernels.iob, kernels.activity
     if model == "wilinska":
         iob, act = wilinska_kernels(interval_mins, dia_min)
