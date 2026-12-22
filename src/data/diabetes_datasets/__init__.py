@@ -4,6 +4,7 @@
 # Import existing dataset loaders
 
 from .aleppo_2017.aleppo_2017 import Aleppo2017DataLoader
+from .big_ideas.big_ideas import BigIdeasDataLoader
 from .brown_2019.brown_2019 import Brown2019DataLoader
 from .but_cgm.but_cgm import ButCgmDataLoader
 from .cgmacros.cgmacros import CGMacrosDataLoader
@@ -27,6 +28,7 @@ __all__ = [
     "MetabonetDataLoader",
     "CGMacrosDataLoader",
     "Hall2018DataLoader",
+    "BigIdeasDataLoader",
     "ButCgmDataLoader",
     "Colas2019DataLoader",
     "Sugimoto2025DataLoader",

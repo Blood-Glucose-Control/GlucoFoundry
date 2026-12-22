@@ -12,7 +12,7 @@ delegate to it so downstream forks can register datasets without editing core.
 
 from typing import Dict
 
-from .download_checksums import BUT_CGM_SHA256
+from .download_checksums import BIG_IDEAS_SHA256, BUT_CGM_SHA256
 from .loader_registry import (
     DatasetSpec,
     get_dataset_config,
@@ -31,6 +31,7 @@ __all__ = [
     "METABONET_CONFIG",
     "CGMACROS_CONFIG",
     "HALL_2018_CONFIG",
+    "BIG_IDEAS_CONFIG",
     "BUT_CGM_CONFIG",
     "COLAS_2019_CONFIG",
     "SUGIMOTO_2025_CONFIG",
@@ -134,6 +135,16 @@ HALL_2018_CONFIG: DatasetConfig = DatasetConfig(
     ],
     url="https://doi.org/10.1371/journal.pbio.2005143",
     cache_path="hall_2018",
+)
+
+# BIG IDEAs Lab glycemic variability dataset (CGM and food logs only)
+BIG_IDEAS_CONFIG: DatasetConfig = DatasetConfig(
+    source=DatasetSourceType.URL,
+    description="BIG IDEAs: CGM and food logs from 14 of 16 adults with HbA1c 5.2-6.4% (015 and 016 excluded)",
+    citation="Cho et al., BIG IDEAs Lab Glycemic Variability and Wearable Device Data v1.1.3 (PhysioNet), doi:10.13026/aw6y-fc44",
+    downloads=_physionet_files("big-ideas-glycemic-wearable/1.1.3", BIG_IDEAS_SHA256),
+    url="https://physionet.org/content/big-ideas-glycemic-wearable/1.1.3/",
+    cache_path="big_ideas",
 )
 
 # Brno University of Technology CGM database (CGM and participant info only)
