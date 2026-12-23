@@ -82,6 +82,26 @@ Why exclude instead of fixing:
 
 We reported this to the dataset's authors in December 2026. When PhysioNet publishes a new version, check these two participants again before moving the loader to it, and update or remove this exclusion (`EXCLUDED_PARTICIPANTS` in `data_cleaner.py`).
 
+## Participant 011's breakfast on 2020-04-14 may be logged wrong
+
+The loader keeps this entry exactly as logged. Check it before you use `carbohydrate_g` or `cob` for `big_11` on that morning.
+
+`Food_Log_011.csv` has three items at 08:00 on 2020-04-14, which the loader adds up to 463 g of carbohydrate on that mark:
+
+| Item (as logged) | Amount | Carbohydrate |
+|---|---|---|
+| Sausage Biscuit | 3.0 (no unit) | 100 g |
+| (Pillsbury) Cinammon Rolls | 24.0 ounce | 363 g |
+| Diet Mountain Dew | 8.0 ounce | 0 g |
+
+The glucose rise after it is small for 463 g of carbohydrate:
+
+- 107 mg/dL (5.9 mmol/L) just before 08:00
+- a peak of 146 mg/dL (8.1 mmol/L) at 09:20, a rise of 39 mg/dL (2.2 mmol/L)
+- back to 107 mg/dL by 10:15
+
+This suggests a logging error, such as the wrong amount of cinnamon rolls (24 oz is logged as 2,245 kcal), or a meal logged at the wrong time: glucose rises again to 129 mg/dL (7.2 mmol/L) at 11:40, and no food is logged between 08:00 and 15:00. The source doesn't say which, so the loader does not change the entry.
+
 ## Citation
 
 Cho P, Kim J, Bent B, Dunn J. *BIG IDEAs Lab Glycemic Variability and Wearable Device Data* (version 1.1.3). PhysioNet. https://doi.org/10.13026/aw6y-fc44. https://physionet.org/content/big-ideas-glycemic-wearable/1.1.3/
