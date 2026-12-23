@@ -191,6 +191,45 @@ class TestEnsureRegularTimeIntervalsWithAggregation:
         pd.testing.assert_frame_equal(df, before)
         assert np.isnan(result["bg_mM"].iloc[1])
 
+    def test_unsorted_input_keeps_the_latest_basal_record(self):
+        """Order-sensitive columns follow time, not the order rows arrive in."""
+        dt = pd.to_datetime(
+            [
+                "2024-01-01 00:10:00",
+                "2024-01-01 00:04:54",  # resume: latest record in the 00:05 bin
+                "2024-01-01 00:00:00",
+                "2024-01-01 00:04:33",  # suspend
+            ]
+        )
+        df = pd.DataFrame(
+            {
+                "patient_id": ["patient_01"] * 4,
+                "bg_mM": [6.0, np.nan, 5.0, np.nan],
+                "rate": [np.nan, 1.3, np.nan, 0.0],
+                "basal_duration_mins": [np.nan, 340.0, np.nan, 0.0],
+            },
+            index=dt,
+        )
+        df.index.name = "datetime"
+
+        result, _ = ensure_regular_time_intervals_with_aggregation(df, freq_mins=5)
+
+        assert list(result.index) == list(
+            pd.date_range("2024-01-01 00:00", "2024-01-01 00:10", freq="5min")
+        )
+        assert result.loc["2024-01-01 00:05:00", "rate"] == 1.3
+        assert result.loc["2024-01-01 00:05:00", "basal_duration_mins"] == 340.0
+
+    def test_rejects_more_than_one_patient(self):
+        """Bins are keyed on time alone, so two patients would share bins."""
+        dt = pd.date_range("2024-01-01", periods=4, freq="5min", name="datetime")
+        df = pd.DataFrame(
+            {"patient_id": ["p1", "p1", "p2", "p2"], "bg_mM": [5.0, 6.0, 7.0, 8.0]},
+            index=dt,
+        )
+        with pytest.raises(ValueError, match="one patient"):
+            ensure_regular_time_intervals_with_aggregation(df)
+
     def test_empty_dataframe(self):
         empty = pd.DataFrame(columns=["patient_id", "bg_mM"])
         empty.index = pd.DatetimeIndex([])

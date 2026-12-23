@@ -159,6 +159,9 @@ def ensure_regular_time_intervals_with_aggregation(
       are summed
     - Basal columns (``LAST_COLUMNS``) take the last non-missing value: the basal
       record that is in effect when the bin ends
+    - Rows are put in time order first, so "first" and "last" follow time
+
+    The input must hold one patient: bins are keyed on time alone.
     - Every other column takes the first non-missing value. This includes
       numeric per-row constants and demographics, which summing would multiply.
 
@@ -186,6 +189,18 @@ def ensure_regular_time_intervals_with_aggregation(
 
     if not isinstance(df.index, pd.DatetimeIndex):
         raise ValueError("DataFrame must have datetime index")
+
+    # Bins are keyed on time alone, so rows of two patients would be combined.
+    patient_ids = df[ColumnNames.P_NUM.value].dropna().unique()
+    if len(patient_ids) > 1:
+        raise ValueError(
+            f"DataFrame must hold one patient, got {len(patient_ids)}: "
+            f"{list(patient_ids[:5])}"
+        )
+
+    # "first" and "last" follow row order, so put the rows in time order. A
+    # stable sort keeps rows with the same timestamp in the order received.
+    df = df.sort_index(kind="stable")
 
     datetime_index = pd.DatetimeIndex(df.index)
     freq = freq_mins if freq_mins is not None else get_most_common_time_interval(df)
