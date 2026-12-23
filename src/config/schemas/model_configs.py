@@ -795,8 +795,6 @@ class TTMModelConfigSchema(BaseConfigSchema):
     )
     context_length: int = Field(default=512, gt=0)
     forecast_length: int = Field(default=96, gt=0)
-    num_input_channels: int = Field(default=1, gt=0)
-    num_output_channels: int = Field(default=1, gt=0)
     prediction_filter_length: Optional[int] = Field(default=None, gt=0)
 
     training_mode: Literal["zero_shot", "fine_tune", "from_scratch"] = Field(
