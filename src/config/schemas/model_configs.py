@@ -180,8 +180,6 @@ class TimeGradModelConfigSchema(BaseConfigSchema):
     batch_size: int = Field(default=64, gt=0)
     num_epochs: int = Field(default=10, ge=0)
 
-    input_features: list[str] = Field(default_factory=list)
-    target_features: list[str] = Field(default_factory=lambda: ["bg_mM"])
     scaler_type: str = Field(default="standard", min_length=1)
     resolution_min: int = Field(default=5, gt=0)
     split_config: Optional[dict[str, float]] = Field(default=None)
@@ -205,13 +203,6 @@ class TimeGradModelConfigSchema(BaseConfigSchema):
     def _normalize_numeric_fields(cls, value: Any, info: ValidationInfo) -> Any:
         field_name = info.field_name or "numeric_field"
         return _coerce_numeric_string(value, field_name)
-
-    @field_validator("target_features")
-    @classmethod
-    def _validate_target_features(cls, target_features: list[str]) -> list[str]:
-        if not target_features:
-            raise ValueError("target_features cannot be empty")
-        return target_features
 
     @model_validator(mode="after")
     def _validate_split_config(self) -> "TimeGradModelConfigSchema":
@@ -804,8 +795,6 @@ class TTMModelConfigSchema(BaseConfigSchema):
     )
     context_length: int = Field(default=512, gt=0)
     forecast_length: int = Field(default=96, gt=0)
-    num_input_channels: int = Field(default=1, gt=0)
-    num_output_channels: int = Field(default=1, gt=0)
     prediction_filter_length: Optional[int] = Field(default=None, gt=0)
 
     training_mode: Literal["zero_shot", "fine_tune", "from_scratch"] = Field(
@@ -839,16 +828,16 @@ class TTMModelConfigSchema(BaseConfigSchema):
     find_optimal_lr: bool = Field(default=False)
     fewshot_percent: int = Field(default=5, ge=0, le=100)
     logging_dir: Optional[str] = Field(default=None)
-    input_features: list[str] = Field(
+    covariate_cols: list[str] = Field(
         default_factory=lambda: [
             "cob",
             "carb_availability",
             "insulin_availability",
             "iob",
-            "steps",
+            "step_count",
         ]
     )
-    target_features: list[str] = Field(default_factory=lambda: ["bg_mM"])
+    target_col: str = Field(default="bg_mM", min_length=1)
     resolution_min: int = Field(default=5, gt=0)
     split_config: TTMSplitConfigSchema = Field(default_factory=TTMSplitConfigSchema)
 
@@ -856,13 +845,6 @@ class TTMModelConfigSchema(BaseConfigSchema):
     @classmethod
     def _normalize_learning_rate(cls, value: Any) -> Any:
         return _coerce_numeric_string(value, "learning_rate")
-
-    @field_validator("target_features")
-    @classmethod
-    def _validate_target_features(cls, target_features: list[str]) -> list[str]:
-        if not target_features:
-            raise ValueError("target_features cannot be empty")
-        return target_features
 
 
 class CgmJepaModelConfigSchema(BaseConfigSchema):

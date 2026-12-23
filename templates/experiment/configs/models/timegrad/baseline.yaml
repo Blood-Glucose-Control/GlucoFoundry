@@ -4,9 +4,6 @@
 # Copy into your experiment's configs/models/ and tune from here.
 training_mode: from_scratch
 num_epochs: 10
-input_features: []
-target_features:
-- bg_mM
 scaler_type: standard
 resolution_min: 5
 split_config:

@@ -46,10 +46,8 @@ from experiments.nocturnal.covariates import (
     bucket_from_covariates,
     check_covariate_inputs,
     consumed_covariates,
-    covariate_config_field,
     covariate_config_overrides,
     model_supports_past_covariates,
-    narrow_to_trained_channels,
     trained_covariate_config,
 )
 from experiments.nocturnal.episodes import (
@@ -283,8 +281,8 @@ def parse_arguments() -> argparse.Namespace:
         default=None,
         help=(
             "Covariate column names (e.g., iob cob). Pass the flag with no names "
-            "for a glucose-only run. Default: the model YAML's covariate list "
-            "(covariate_cols, or input_features for TTM); zero-shot runs "
+            "for a glucose-only run. Default: the model YAML's covariate_cols; "
+            "zero-shot runs "
             "otherwise use glucose only, checkpoints the covariates they were "
             "trained with."
         ),
@@ -336,14 +334,11 @@ def resolve_requested_covariates(
     config_dict: Dict[str, Any],
     *,
     has_checkpoint: bool,
-    model_name: Optional[str] = None,
 ) -> Optional[list[str]]:
     """Covariates requested for a run: the CLI, else the model YAML.
 
     *config_dict* holds only what the YAML sets (no schema defaults), so a YAML
-    that omits its covariates counts as not specifying them.
-    The YAML field is the one *model_name* reads its covariates from
-    (``input_features`` for TTM, ``covariate_cols`` otherwise).
+    that omits ``covariate_cols`` counts as not specifying them.
     ``--covariate-cols`` with no names requests a glucose-only run. When
     neither specifies covariates, zero-shot runs use glucose only (``[]``) and
     checkpoints return ``None``: they use what they were trained with, which is
@@ -351,10 +346,7 @@ def resolve_requested_covariates(
     """
     if cli_covariates is not None:
         return [str(c) for c in cli_covariates]
-    field = (covariate_config_field(model_name) if model_name else None) or (
-        "covariate_cols"
-    )
-    configured = config_dict.get(field)
+    configured = config_dict.get("covariate_cols")
     if configured is not None:
         return [str(c) for c in configured]
     return None if has_checkpoint else []
@@ -534,7 +526,6 @@ def main() -> int:
             args.covariate_cols,
             explicit_config,
             has_checkpoint=bool(args.checkpoint),
-            model_name=args.model,
         )
         model_kwargs.update(
             covariate_model_overrides(args.model, requested_covariates, args.checkpoint)
@@ -561,9 +552,6 @@ def main() -> int:
             args.model, checkpoint=args.checkpoint, **model_kwargs
         )
         timings["load_seconds"] = time.perf_counter() - phase_start
-
-        if args.checkpoint:
-            narrow_to_trained_channels(args.model, model)
 
         # Early check: ensure model supports probabilistic forecasting if requested
         if args.probabilistic and not model.supports_probabilistic_forecast:

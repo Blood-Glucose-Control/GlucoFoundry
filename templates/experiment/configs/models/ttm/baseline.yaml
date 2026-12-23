@@ -9,11 +9,8 @@ training_mode: zero_shot
 freeze_backbone: true
 num_epochs: 0
 batch_size: 4096
-input_features: []
-target_features:
-- bg_mM
+covariate_cols: []
+target_col: bg_mM
 scaler_type: standard
 resolution_min: 5
-num_input_channels: 5
-num_output_channels: 1
 fp16: true

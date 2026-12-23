@@ -20,7 +20,6 @@ from experiments.nocturnal.covariates import (
     covariate_config_overrides,
     input_set_from_covariates,
     model_supports_past_covariates,
-    narrow_to_trained_channels,
     run_model_label,
     trained_covariate_config,
 )
@@ -156,8 +155,8 @@ def test_check_covariate_inputs_flags_checkpoint_mismatch() -> None:
     assert any("not requested" in p for p in check.config_problems)
 
 
-def test_check_covariate_inputs_uses_ttm_input_features() -> None:
-    config = SimpleNamespace(input_features=["iob"])
+def test_check_covariate_inputs_reads_ttm_covariate_cols() -> None:
+    config = SimpleNamespace(covariate_cols=["iob"])
     matched = check_covariate_inputs("ttm", config, ["iob"], ["iob", "cob"])
     assert matched.input_set == "iob" and matched.problems == ()
     ignored = check_covariate_inputs("ttm", config, ["iob", "ia"], ["iob", "ia"])
@@ -167,22 +166,17 @@ def test_check_covariate_inputs_uses_ttm_input_features() -> None:
     assert glucose.input_set == "mismatch"
 
 
-def test_ttm_checkpoints_count_only_the_channels_they_were_fitted_on() -> None:
-    menu = ["cob", "iob", "step_count"]
-    ttm = SimpleNamespace(
-        config=SimpleNamespace(input_features=list(menu)),
-        preprocessor=SimpleNamespace(observable_columns=["iob"]),
-    )
-    narrow_to_trained_channels("ttm", ttm)
-    assert ttm.config.input_features == ["iob"]
-    check = check_covariate_inputs("ttm", ttm.config, ["iob"], ["iob", "cob"])
-    assert check.input_set == "iob" and check.problems == ()
-
-    unfitted = SimpleNamespace(
-        config=SimpleNamespace(input_features=list(menu)), preprocessor=None
-    )
-    narrow_to_trained_channels("ttm", unfitted)
-    assert unfitted.config.input_features == menu
+@pytest.mark.parametrize("model", ["ttm", "chronos2", "timesfm3", "moirai2"])
+def test_covariates_missing_from_the_data_are_handled_alike(model: str) -> None:
+    # A covariate the evaluation data lacks keeps the run in its arm and is
+    # reported as a data problem, for TTM as for every other model.
+    config = SimpleNamespace(covariate_cols=["iob", "step_count"])
+    check = check_covariate_inputs(model, config, ["iob", "step_count"], ["iob"])
+    assert check.input_set == input_set_from_covariates(["iob", "step_count"])
+    assert check.configured == ("iob", "step_count")
+    assert check.effective == ("iob",)
+    assert check.config_problems == ()
+    assert check.data_problems and "step_count" in check.data_problems[0]
 
 
 def test_multi_target_chronos2_consumes_its_co_targets() -> None:
@@ -208,7 +202,7 @@ def test_multi_target_chronos2_consumes_its_co_targets() -> None:
     ("model", "expected"),
     [
         ("chronos2", {"covariate_cols": ["iob", "cob"]}),
-        ("ttm", {"input_features": ["iob", "cob"]}),
+        ("ttm", {"covariate_cols": ["iob", "cob"]}),
         ("moirai", {"covariate_cols": ["iob", "cob"], "past_covariate_dim": 2}),
         ("moirai2", {"covariate_cols": ["iob", "cob"], "past_covariate_dim": 2}),
         ("patchtst", {}),
@@ -275,27 +269,6 @@ def test_resolve_requested_covariates_precedence() -> None:
     assert resolve_requested_covariates(None, {}, has_checkpoint=True) is None
 
 
-def test_resolve_requested_covariates_reads_the_models_own_field() -> None:
-    from experiments.nocturnal.run_evaluation import resolve_requested_covariates
-
-    ttm_yaml = {"input_features": ["iob"]}
-    assert resolve_requested_covariates(
-        None, ttm_yaml, has_checkpoint=False, model_name="ttm"
-    ) == ["iob"]
-    # The CLI still wins.
-    assert (
-        resolve_requested_covariates(
-            [], ttm_yaml, has_checkpoint=False, model_name="ttm"
-        )
-        == []
-    )
-    # Models without past covariates still see covariate_cols, so the
-    # "does not support past covariates" check can reject them.
-    assert resolve_requested_covariates(
-        None, {"covariate_cols": ["iob"]}, has_checkpoint=False, model_name="patchtst"
-    ) == ["iob"]
-
-
 @pytest.mark.parametrize("model", ["chronos2", "timesfm3", "ttm"])
 def test_yaml_without_covariates_is_not_a_covariate_request(
     tmp_path: Path, model: str
@@ -309,9 +282,7 @@ def test_yaml_without_covariates_is_not_a_covariate_request(
     assert explicit == {"model_type": model, "batch_size": 8}
     for has_checkpoint, expected in ((False, []), (True, None)):
         assert (
-            resolve_requested_covariates(
-                None, explicit, has_checkpoint=has_checkpoint, model_name=model
-            )
+            resolve_requested_covariates(None, explicit, has_checkpoint=has_checkpoint)
             == expected
         )
 
@@ -337,8 +308,8 @@ def test_trained_covariates_skip_a_hugging_face_config(tmp_path: Path) -> None:
     # TTM's save_pretrained replaces config.json with the Hugging Face config.
     _write_json(tmp_path / "config.json", {"architectures": ["TinyTimeMixer"]})
     assert trained_covariate_config("ttm", tmp_path) is None
-    _write_json(tmp_path / "metadata.json", {"config": {"input_features": ["iob"]}})
-    assert trained_covariate_config("ttm", tmp_path) == {"input_features": ["iob"]}
+    _write_json(tmp_path / "metadata.json", {"config": {"covariate_cols": ["iob"]}})
+    assert trained_covariate_config("ttm", tmp_path) == {"covariate_cols": ["iob"]}
 
 
 def test_a_request_never_rewrites_a_checkpoints_covariates(tmp_path: Path) -> None:

@@ -51,8 +51,6 @@ class TTMConfig(ModelConfig):
     # --- Architecture ---
     context_length: int = 512
     forecast_length: int = 96
-    num_input_channels: int = 1  # auto-set from input_features in model.fit()
-    num_output_channels: int = 1
     prediction_filter_length: Optional[int] = None
 
     # --- Training ---
@@ -73,7 +71,9 @@ class TTMConfig(ModelConfig):
     logging_dir: Optional[str] = None
 
     # --- Data features ---
-    input_features: List[str] = field(
+    # Past covariates (TSFM's observable columns). Fitting keeps the ones
+    # present in the training data and records them here.
+    covariate_cols: List[str] = field(
         default_factory=lambda: [
             "cob",
             "carb_availability",
@@ -82,7 +82,7 @@ class TTMConfig(ModelConfig):
             "step_count",
         ]
     )
-    target_features: List[str] = field(default_factory=lambda: ["bg_mM"])
+    target_col: str = "bg_mM"
     resolution_min: int = 5
 
     # --- Data splitting ---
@@ -126,16 +126,12 @@ class TTMConfig(ModelConfig):
             errors.append("num_epochs must be >= 0")
         if self.resolution_min <= 0:
             errors.append("resolution_min must be positive")
-        if self.num_input_channels <= 0:
-            errors.append("num_input_channels must be positive")
-        if self.num_output_channels <= 0:
-            errors.append("num_output_channels must be positive")
         if not (0 <= self.fewshot_percent <= 100):
             errors.append("fewshot_percent must be between 0 and 100")
-        if self.input_features is None:
-            errors.append("input_features must be a list (can be empty for univariate)")
-        if not self.target_features:
-            errors.append("target_features cannot be empty")
+        if self.covariate_cols is None:
+            errors.append("covariate_cols must be a list (can be empty for univariate)")
+        if not self.target_col:
+            errors.append("target_col cannot be empty")
         if self.split_config:
             required_keys = {"train", "val", "test"}
             missing = required_keys - set(self.split_config)

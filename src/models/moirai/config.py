@@ -43,8 +43,6 @@ class MoiraiDataConfig:
     models, particularly for blood glucose forecasting applications.
 
     Attributes:
-        input_features: List of input feature column names (e.g., ["cob", "iob"]).
-        target_features: List of target column names to predict (e.g., ["bg_mM"]).
         split_config: Dictionary defining train/val/test split ratios.
             Must sum to 1.0. Example: {"train": 0.7, "val": 0.2, "test": 0.1}.
         num_input_channels: Number of input feature channels.
@@ -53,24 +51,12 @@ class MoiraiDataConfig:
             If None, uses full forecast_length.
     """
 
-    input_features: List[str] | None = None
-    target_features: List[str] | None = None
     split_config: Dict[str, float] | None = None
     num_input_channels: int = 5
     num_output_channels: int = 1
     prediction_filter_length: Optional[int] = None
 
     def __post_init__(self):
-        if self.input_features is None:
-            self.input_features = [
-                "cob",
-                "carb_availability",
-                "insulin_availability",
-                "iob",
-                "step_count",
-            ]
-        if self.target_features is None:
-            self.target_features = ["bg_mM"]
         if self.split_config is None:
             self.split_config = {"train": 0.7, "val": 0.2, "test": 0.1}
 
@@ -220,8 +206,6 @@ class MoiraiConfig(ModelConfig):
         data_config_dict = {}
         if hasattr(self, "data_config") and self.data_config:
             data_config_dict = {
-                "input_features": self.data_config.input_features,
-                "target_features": self.data_config.target_features,
                 "split_config": self.data_config.split_config,
                 "num_input_channels": self.data_config.num_input_channels,
                 "num_output_channels": self.data_config.num_output_channels,

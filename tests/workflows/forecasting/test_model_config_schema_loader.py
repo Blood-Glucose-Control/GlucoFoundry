@@ -365,7 +365,7 @@ def test_ttm_model_config_validates_via_schema_loader() -> None:
 
     assert loaded["model_type"] == "ttm"
     assert loaded["training_mode"] == "zero_shot"
-    assert loaded["target_features"] == ["bg_mM"]
+    assert loaded["target_col"] == "bg_mM"
 
 
 def test_sundial_model_config_validates_via_schema_loader() -> None:
@@ -411,7 +411,6 @@ def test_timegrad_model_config_validates_via_schema_loader() -> None:
 
     assert loaded["model_type"] == "timegrad"
     assert loaded["training_mode"] == "from_scratch"
-    assert loaded["target_features"] == ["bg_mM"]
     assert loaded["split_config"] == {"train": 0.9, "val": 0.05, "test": 0.05}
 
 
@@ -900,13 +899,13 @@ def test_ttm_factory_path_uses_schema_adapter_for_lr_alias(
         batch_size=32,
         num_epochs=3,
         learning_rate=1e-4,
-        extra_config={"lr": 0.002, "target_features": ["bg_mM"]},
+        extra_config={"lr": 0.002, "target_col": "bg_mM"},
     )
 
     model = ModelFactory.create_model(config)
     assert isinstance(model.config, fake_config_class)
     assert model.config.learning_rate == pytest.approx(0.002)
-    assert model.config.target_features == ["bg_mM"]
+    assert model.config.target_col == "bg_mM"
 
 
 def test_ttm_factory_path_reports_unknown_runtime_field(
@@ -1109,13 +1108,12 @@ def test_timegrad_factory_path_uses_schema_adapter_for_lr_alias(
         batch_size=16,
         num_epochs=2,
         learning_rate=1e-4,
-        extra_config={"lr": 0.0012, "target_features": ["bg_mM"]},
+        extra_config={"lr": 0.0012},
     )
 
     model = ModelFactory.create_model(config)
     assert isinstance(model.config, fake_config_class)
     assert model.config.learning_rate == pytest.approx(0.0012)
-    assert model.config.target_features == ["bg_mM"]
 
 
 def test_timegrad_factory_path_reports_unknown_runtime_field(
@@ -1580,7 +1578,7 @@ def test_ttm_factory_path_supports_real_smoke_profile(
     assert model.config.training_mode == "zero_shot"
     assert model.config.freeze_backbone is True
     assert model.config.num_epochs == 0
-    assert model.config.target_features == ["bg_mM"]
+    assert model.config.target_col == "bg_mM"
 
 
 def test_tsmixer_factory_path_supports_real_smoke_profile(
@@ -1710,7 +1708,6 @@ def test_timegrad_factory_path_supports_real_smoke_profile(
     assert isinstance(model.config, fake_config_class)
     assert model.config.model_type == "timegrad"
     assert model.config.training_mode == "from_scratch"
-    assert model.config.target_features == ["bg_mM"]
     assert model.config.diff_steps == 10
 
 

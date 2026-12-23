@@ -33,4 +33,3 @@ python -m src.config.schemas.json_schema_artifacts
 - [`model_configs.tsmixer.schema.json`](./model_configs.tsmixer.schema.json) — `src.config.schemas.model_configs.TSMixerModelConfigSchema`
 - [`data_configs.holdout.schema.json`](./data_configs.holdout.schema.json) — `src.config.schemas.data_configs.HoldoutConfigSchema`
 - [`workflow_configs.forecasting_request.schema.json`](./workflow_configs.forecasting_request.schema.json) — `src.config.schemas.workflow_configs.ForecastingWorkflowRequestSchema`
-- [`workflow_configs.feature_override_envelope.schema.json`](./workflow_configs.feature_override_envelope.schema.json) — `src.config.schemas.workflow_configs.EvaluationFeatureOverrideEnvelope`

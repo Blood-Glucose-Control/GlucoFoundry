@@ -45,6 +45,13 @@
       "title": "Context Length",
       "type": "integer"
     },
+    "covariate_cols": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Covariate Cols",
+      "type": "array"
+    },
     "dataloader_num_workers": {
       "default": 2,
       "minimum": 0,
@@ -112,13 +119,6 @@
       "title": "Greater Is Better",
       "type": "boolean"
     },
-    "input_features": {
-      "items": {
-        "type": "string"
-      },
-      "title": "Input Features",
-      "type": "array"
-    },
     "learning_rate": {
       "default": 0.0001,
       "exclusiveMinimum": 0.0,
@@ -178,18 +178,6 @@
       "title": "Num Epochs",
       "type": "integer"
     },
-    "num_input_channels": {
-      "default": 1,
-      "exclusiveMinimum": 0,
-      "title": "Num Input Channels",
-      "type": "integer"
-    },
-    "num_output_channels": {
-      "default": 1,
-      "exclusiveMinimum": 0,
-      "title": "Num Output Channels",
-      "type": "integer"
-    },
     "prediction_filter_length": {
       "anyOf": [
         {
@@ -227,12 +215,11 @@
     "split_config": {
       "$ref": "#/$defs/TTMSplitConfigSchema"
     },
-    "target_features": {
-      "items": {
-        "type": "string"
-      },
-      "title": "Target Features",
-      "type": "array"
+    "target_col": {
+      "default": "bg_mM",
+      "minLength": 1,
+      "title": "Target Col",
+      "type": "string"
     },
     "training_mode": {
       "default": "fine_tune",

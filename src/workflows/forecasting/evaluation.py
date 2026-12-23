@@ -12,7 +12,6 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from ...config.schemas.workflow_configs import get_model_feature_override_columns
 from ...data.versioning.dataset_registry import DatasetRegistry
 from ...experiments.registry import get_episode_builder
 
@@ -71,7 +70,6 @@ def _generate_forecasts(
     config_dir: str,
     output_dir: str,
     phase_name: str,
-    model_config_overrides: Optional[Dict[str, Any]] = None,
     experiment: str = "nocturnal",
 ) -> Dict[str, Dict[str, Any]]:
     """Generate per-dataset forecasting outputs for a workflow phase."""
@@ -80,10 +78,6 @@ def _generate_forecasts(
         context_length = model.config.context_length
         forecast_length = model.config.forecast_length
         registry = DatasetRegistry(holdout_config_dir=config_dir)
-
-        model_features = get_model_feature_override_columns(model_config_overrides)
-        if model_features:
-            logger.info(f"  Using model config features: {model_features}")
 
         predictions_dir = Path(output_dir) / "predictions" / phase_name
         predictions_dir.mkdir(parents=True, exist_ok=True)
@@ -107,17 +101,9 @@ def _generate_forecasts(
             logger.info(f"  First holdout patient: {first_patient}")
             logger.info(f"  Patient data shape: {patient_data.shape}")
 
-            if model_features:
-                required_cols = ["patient_id", "id", "datetime"]
-                forecast_cols = [
-                    col
-                    for col in model_features + required_cols
-                    if col in patient_data.columns
-                ]
-            else:
-                forecast_cols = [
-                    col for col in training_columns if col in patient_data.columns
-                ]
+            forecast_cols = [
+                col for col in training_columns if col in patient_data.columns
+            ]
 
             glucose_col = "bg_mM"
             patient_ts = patient_data.copy()
@@ -420,7 +406,6 @@ def evaluate_and_plot(
     config_dir: str,
     output_dir: str,
     phase_name: str,
-    model_config_overrides: Optional[Dict[str, Any]] = None,
     experiment: str = "nocturnal",
 ) -> Dict[str, Dict[str, Any]]:
     """Generate forecasts and plots for a workflow phase."""
@@ -434,7 +419,6 @@ def evaluate_and_plot(
         config_dir=config_dir,
         output_dir=output_dir,
         phase_name=phase_name,
-        model_config_overrides=model_config_overrides,
         experiment=experiment,
     )
     if not forecast_results:

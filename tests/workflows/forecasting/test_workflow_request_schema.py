@@ -6,7 +6,6 @@ from pathlib import Path
 import pytest
 
 from src.config.schemas.workflow_configs import (
-    get_model_feature_override_columns,
     load_forecasting_eval_sweep_spec_from_yaml,
     load_forecasting_train_sweep_spec_from_yaml,
     validate_forecasting_workflow_request,
@@ -83,30 +82,6 @@ def test_forecasting_workflow_request_schema_rejects_empty_datasets() -> None:
         )
 
     assert "datasets" in str(exc_info.value)
-
-
-def test_model_feature_override_columns_extracts_valid_lists() -> None:
-    columns = get_model_feature_override_columns(
-        {
-            "input_features": ["iob", "cob"],
-            "target_features": ["bg_mM"],
-            "batch_size": 32,
-        }
-    )
-
-    assert columns == ["iob", "cob", "bg_mM"]
-
-
-def test_model_feature_override_columns_rejects_invalid_types() -> None:
-    with pytest.raises(ValueError) as exc_info:
-        get_model_feature_override_columns(
-            {
-                "input_features": "iob",
-                "target_features": ["bg_mM"],
-            }
-        )
-
-    assert "input_features" in str(exc_info.value)
 
 
 def _write_yaml(path: Path, content: str) -> Path:

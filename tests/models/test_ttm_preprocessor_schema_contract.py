@@ -53,8 +53,8 @@ def test_zero_shot_predict_batch_includes_episode_col_in_pipeline_ids(monkeypatc
         TTMConfig(
             training_mode="zero_shot",
             num_epochs=0,
-            input_features=["iob"],
-            target_features=["bg_mM"],
+            covariate_cols=["iob"],
+            target_col="bg_mM",
         )
     )
     panel = pd.DataFrame(

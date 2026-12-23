@@ -147,14 +147,13 @@ evaluator (`experiments/nocturnal/run_evaluation.py`) does this.
 
 **Requesting covariates.** `--covariate-cols iob cob` requests covariates;
 `--covariate-cols` with no names requests a glucose-only run. Without the flag,
-the model YAML's covariate list applies (`covariate_cols`, or `input_features`
-for TTM). If neither sets them, zero-shot runs
+the model YAML's `covariate_cols` applies. If neither sets them, zero-shot runs
 use glucose only (model defaults such as Chronos-2's `["iob"]` or TTM's
-IOB/COB `input_features` don't apply), and checkpoints use the covariates they
+IOB/COB list don't apply), and checkpoints use the covariates they
 were trained with, read from the config saved in the checkpoint. A checkpoint
 always keeps those covariates: requesting others, by flag or YAML, is reported
-as a mismatch and does not change the model. A zero-shot run's request is written into the model's own
-field, and Moirai's `past_covariate_dim` is set to match it. Covariates are
+as a mismatch and does not change the model. A zero-shot run's request is written into the model's
+`covariate_cols`, and Moirai's `past_covariate_dim` is set to match it. Covariates are
 always past-only: future IOB/COB would leak information.
 
 A multi-target Chronos-2 config (`joint_target_cols`) ignores `covariate_cols`
@@ -191,7 +190,7 @@ still only warns.
 **Which models consume past covariates.** The capability table in
 `experiments/nocturnal/covariates.py` is checked against AutoGluon's own flags in
 the tests. TFT, Chronos-2 (zero-shot and fine-tuned), TSMixer, Moirai/Moirai 2,
-Toto, TimesFM 3, TTM (through `input_features`) and MOMENT consume them.
+Toto, TimesFM 3, TTM and MOMENT consume them.
 PatchTST, DeepAR, TiDE and GBM don't: AutoGluon gives them only known (future)
 covariates, so past-only IOB/COB would be dropped. Requesting covariates for
 these models fails before the model loads.
