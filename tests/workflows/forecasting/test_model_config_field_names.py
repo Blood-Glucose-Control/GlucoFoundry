@@ -86,18 +86,16 @@ def test_every_covariate_model_has_a_schema() -> None:
 
 
 @pytest.mark.parametrize("model_type", sorted(MODEL_CONFIG_ROUTES))
-def test_no_schema_declares_a_retired_feature_field(model_type: str) -> None:
-    assert not set(RETIRED_FIELDS) & set(_schema_fields(model_type))
+def test_every_schema_rejects_settings_it_does_not_declare(model_type: str) -> None:
+    """A retired or misspelt setting fails; it is never ignored or translated."""
+    assert MODEL_CONFIG_ROUTES[model_type].schema_type.model_config["extra"] == "forbid"
+    with pytest.raises(ValueError, match="not_a_setting"):
+        MODEL_CONFIG_ROUTES[model_type].runtime_adapter({"not_a_setting": 1})
 
 
 @pytest.mark.parametrize("model_type", sorted(MODEL_CONFIG_ROUTES))
-@pytest.mark.parametrize("field", RETIRED_FIELDS)
-def test_every_schema_rejects_a_retired_feature_field(
-    model_type: str, field: str
-) -> None:
-    value: Any = ["iob"] if field == "input_features" else ["bg_mM"]
-    with pytest.raises(ValueError, match=field):
-        MODEL_CONFIG_ROUTES[model_type].runtime_adapter({field: value})
+def test_no_schema_declares_a_retired_feature_field(model_type: str) -> None:
+    assert not set(RETIRED_FIELDS) & set(_schema_fields(model_type))
 
 
 @pytest.mark.parametrize("model_type", COVARIATE_MODELS)

@@ -51,8 +51,6 @@ class TTMConfig(ModelConfig):
     # --- Architecture ---
     context_length: int = 512
     forecast_length: int = 96
-    num_input_channels: int = 1
-    num_output_channels: int = 1
     prediction_filter_length: Optional[int] = None
 
     # --- Training ---
@@ -74,8 +72,7 @@ class TTMConfig(ModelConfig):
 
     # --- Data features ---
     # Past covariates (TSFM's observable columns), empty (glucose only) unless
-    # set. Fitting keeps the ones present in the training data and records
-    # them here.
+    # set. Fitting fails if the training data lacks one of them.
     covariate_cols: List[str] = field(default_factory=list)
     target_col: str = "bg_mM"
     resolution_min: int = 5
@@ -121,10 +118,6 @@ class TTMConfig(ModelConfig):
             errors.append("num_epochs must be >= 0")
         if self.resolution_min <= 0:
             errors.append("resolution_min must be positive")
-        if self.num_input_channels <= 0:
-            errors.append("num_input_channels must be positive")
-        if self.num_output_channels <= 0:
-            errors.append("num_output_channels must be positive")
         if not (0 <= self.fewshot_percent <= 100):
             errors.append("fewshot_percent must be between 0 and 100")
         if self.covariate_cols is None:

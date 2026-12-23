@@ -25,7 +25,5 @@ target_col: bg_mM
 scaler_type: "standard"
 resolution_min: 5
 
-num_input_channels: 5
-num_output_channels: 1
 
 fp16: true

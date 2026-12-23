@@ -178,18 +178,6 @@
       "title": "Num Epochs",
       "type": "integer"
     },
-    "num_input_channels": {
-      "default": 1,
-      "exclusiveMinimum": 0,
-      "title": "Num Input Channels",
-      "type": "integer"
-    },
-    "num_output_channels": {
-      "default": 1,
-      "exclusiveMinimum": 0,
-      "title": "Num Output Channels",
-      "type": "integer"
-    },
     "prediction_filter_length": {
       "anyOf": [
         {

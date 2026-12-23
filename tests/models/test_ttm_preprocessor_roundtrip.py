@@ -104,8 +104,6 @@ def minimal_ttm_config():
         freeze_backbone=False,
         covariate_cols=["iob", "insulin_availability"],
         target_col="bg_mM",
-        num_input_channels=3,  # bg_mM + 2 input features
-        num_output_channels=1,
         split_config={"train": 0.8, "val": 0.1, "test": 0.1},
         fp16=False,  # CPU-compatible
         use_cpu=True,  # Force CPU for testing
@@ -504,11 +502,7 @@ class TestEndToEndRoundtrip:
         print("\n--- Prediction Shape Analysis ---")
         print(f"  Shape: {predictions.shape}")
         print(f"  Config forecast_length: {original_model.config.forecast_length}")
-        print(
-            f"  Config num_output_channels: {original_model.config.num_output_channels}"
-        )
-
-        # Shape should be (batch, forecast_length, num_output_channels)
+        # Shape should be (batch, forecast_length, target channels)
         if len(predictions.shape) == 3:
             _, forecast_len, n_channels = predictions.shape
 
@@ -518,7 +512,8 @@ class TestEndToEndRoundtrip:
             )
 
             # Check channel count
-            expected_channels = original_model.config.num_output_channels
+            # TTM forecasts the one target column.
+            expected_channels = 1
             print(f"  Actual channels: {n_channels}")
             print(f"  Expected channels: {expected_channels}")
 
