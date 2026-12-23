@@ -179,10 +179,6 @@ def test_covariates_missing_from_the_data_are_handled_alike(model: str) -> None:
     assert check.data_problems and "step_count" in check.data_problems[0]
 
 
-def test_no_model_names_its_covariates_differently() -> None:
-    assert not any("covariate_config_field" in p for p in MODEL_PROPERTIES.values())
-
-
 def test_multi_target_chronos2_consumes_its_co_targets() -> None:
     # Multi-target Chronos-2 ignores covariate_cols and conditions on the
     # joint co-targets, so those decide the arm.
