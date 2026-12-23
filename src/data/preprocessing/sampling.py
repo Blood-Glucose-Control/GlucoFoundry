@@ -201,12 +201,13 @@ def ensure_regular_time_intervals_with_aggregation(
 
     datetime_col = ColumnNames.DATETIME.value
 
+    tmp = df.copy()
     agg_dict = {}
-    for col in df.columns:
+    for col in tmp.columns:
         if col in MEAN_COLUMNS:
             # A zero glucose or heart rate is a missing reading: keep it out of
             # the mean.
-            df[col] = df[col].replace(0, np.nan)
+            tmp[col] = tmp[col].replace(0, np.nan)
             agg_dict[col] = "mean"
         elif col in SUM_COLUMNS:
             agg_dict[col] = "sum"
@@ -218,7 +219,6 @@ def ensure_regular_time_intervals_with_aggregation(
     logger.info(f"\tAggregation strategy: {agg_dict}")
 
     # Vectorized binning: round timestamps to nearest interval (≈ ± freq/2 window)
-    tmp = df.copy()
     # See: https://pandas.pydata.org/pandas-docs/stable/reference/api/pandas.DatetimeIndex.round.html
     # Honestly in real life we rarely have equal distance between bins
     tmp["_bin"] = datetime_index.round(f"{freq}min")

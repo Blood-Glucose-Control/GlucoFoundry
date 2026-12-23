@@ -173,6 +173,24 @@ class TestEnsureRegularTimeIntervalsWithAggregation:
         assert shared["supr_rate"] == 1.3
         assert shared["supr_basal_type"] == "scheduled"
 
+    def test_input_dataframe_is_not_modified(self):
+        """Zero glucose is dropped from the mean on a copy, not in the caller's frame."""
+        dt = pd.date_range("2024-01-01", periods=3, freq="5min", name="datetime")
+        df = pd.DataFrame(
+            {
+                "patient_id": ["patient_01"] * 3,
+                "bg_mM": [5.0, 0.0, 6.0],
+                "hr_bpm": [70.0, 0.0, 72.0],
+            },
+            index=dt,
+        )
+        before = df.copy()
+
+        result, _ = ensure_regular_time_intervals_with_aggregation(df)
+
+        pd.testing.assert_frame_equal(df, before)
+        assert np.isnan(result["bg_mM"].iloc[1])
+
     def test_empty_dataframe(self):
         empty = pd.DataFrame(columns=["patient_id", "bg_mM"])
         empty.index = pd.DatetimeIndex([])
