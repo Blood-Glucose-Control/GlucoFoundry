@@ -34,6 +34,46 @@ _RAW_TXT_FILENAMES = {
     "demo": "IOBP2DiabScreening.txt",
 }
 
+# The iLet columns the cleaner uses; the file has 26 and 8.6M rows.
+_ILET_COLUMNS = [
+    "PtID",
+    "DeviceDtTm",
+    "CGMVal",
+    "MealSize",
+    "BasalDelivPrev",
+    "BolusDelivPrev",
+    "MealBolusDelivPrev",
+]
+
+# DeviceDtTm is written like "8/14/2020 12:01:23 AM", except that 147 midnight
+# values are written as the date alone, like "5/20/2020".
+_DEVICE_DTTM_FORMAT = "%m/%d/%Y %I:%M:%S %p"
+_DEVICE_DATE_ONLY_FORMAT = "%m/%d/%Y"
+
+
+def parse_device_datetime(values: pd.Series) -> pd.Series:
+    """Parse iLet ``DeviceDtTm`` strings with their two known formats.
+
+    An explicit format avoids pandas falling back to parsing each of the 8.6M
+    rows separately. Missing values stay ``NaT``.
+
+    Raises:
+        ValueError: If a value matches neither format.
+    """
+    parsed = pd.to_datetime(values, format=_DEVICE_DTTM_FORMAT, errors="coerce")
+    date_only = parsed.isna() & values.notna()
+    parsed[date_only] = pd.to_datetime(
+        values[date_only], format=_DEVICE_DATE_ONLY_FORMAT, errors="coerce"
+    )
+    unparsed = parsed.isna() & values.notna()
+    if unparsed.any():
+        examples = values[unparsed].unique()[:5].tolist()
+        raise ValueError(
+            f"{unparsed.sum()} DeviceDtTm value(s) match neither "
+            f"{_DEVICE_DTTM_FORMAT!r} nor {_DEVICE_DATE_ONLY_FORMAT!r}: {examples}"
+        )
+    return parsed
+
 
 def load_lynch2022_raw_dataset(base_dir: Path) -> pd.DataFrame:
     """
@@ -60,7 +100,10 @@ def load_lynch2022_raw_dataset(base_dir: Path) -> pd.DataFrame:
 
     # Load pipe-separated txt files
     ilet_data = pd.read_csv(
-        base_dir / _RAW_TXT_FILENAMES["ilet"], sep="|", low_memory=False
+        base_dir / _RAW_TXT_FILENAMES["ilet"],
+        sep="|",
+        usecols=_ILET_COLUMNS,
+        low_memory=False,
     )
     demo_data = pd.read_csv(
         base_dir / _RAW_TXT_FILENAMES["demo"], sep="|", low_memory=False
@@ -70,14 +113,11 @@ def load_lynch2022_raw_dataset(base_dir: Path) -> pd.DataFrame:
     logger.info("Loaded Demographics data with shape %s", demo_data.shape)
 
     # Parse timestamps
-    ilet_data["DeviceDtTm"] = pd.to_datetime(ilet_data["DeviceDtTm"], errors="coerce")
+    ilet_data["DeviceDtTm"] = parse_device_datetime(ilet_data["DeviceDtTm"])
 
     # Preserve meal size text before any numeric coercion (Bug B fix)
-    if "MealSize" in ilet_data.columns:
-        meal_size_text = ilet_data["MealSize"].fillna("").map(str)
-        ilet_data["meal_size_text"] = meal_size_text.str.strip()
-    else:
-        ilet_data["meal_size_text"] = ""
+    meal_size_text = ilet_data["MealSize"].fillna("").map(str)
+    ilet_data["meal_size_text"] = meal_size_text.str.strip()
 
     # Extract CGM rows: only rows with a valid numeric CGM reading
     ilet_data["CGMVal"] = pd.to_numeric(ilet_data["CGMVal"], errors="coerce")
@@ -96,10 +136,7 @@ def load_lynch2022_raw_dataset(base_dir: Path) -> pd.DataFrame:
     # empirically: 117,865 U / 1,701,765 U total), which distorts IOB features.
     ins_all = ilet_data[["PtID", "DeviceDtTm"]].copy()
     for col in ["BasalDelivPrev", "BolusDelivPrev", "MealBolusDelivPrev"]:
-        if col in ilet_data.columns:
-            ins_all[col] = pd.to_numeric(ilet_data[col], errors="coerce").fillna(0.0)
-        else:
-            ins_all[col] = 0.0
+        ins_all[col] = pd.to_numeric(ilet_data[col], errors="coerce").fillna(0.0)
     ins_all["dose_units"] = (
         ins_all["BasalDelivPrev"]
         + ins_all["BolusDelivPrev"]

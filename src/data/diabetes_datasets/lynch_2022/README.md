@@ -61,6 +61,7 @@ Passing `keep_columns` limits the output to those columns plus `patient_id` and 
 
 ## Notes
 
+- `DeviceDtTm` is written like `8/14/2020 12:01:23 AM`. In the public dataset, 147 midnight values are written as the date alone (`5/20/2020`): 1 row for PtID 112, 76 for 222 and 70 for 463. The loader parses both forms and raises on any other. An explicit format keeps parsing fast: without one, pandas parses each of the 8.6M values separately, which took about 13 minutes.
 - Insulin is kept on the same timestamp as the CGM reading. BabelBetes shifts it back 5 minutes because `*DelivPrev` fields record the previous step; the loader skips that shift.
 - `babelbetes_adapter.py` provides `IOBP2Adapter`, a standalone reimplementation of the BabelBetes IOBP2 extraction for cross-checking. The loader does not use it.
 - Cleaning also writes `cache/data/lynch_2022/cleaning_step/train_after_cleaning.csv`.

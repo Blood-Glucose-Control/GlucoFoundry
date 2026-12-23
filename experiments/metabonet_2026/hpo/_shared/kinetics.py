@@ -9,15 +9,16 @@ expensive to recompute per dose, so we exploit the fact that these models are
 **linear in dose**: compute the UNIT-dose response kernel once (cached by model
 + parameters + interval), then obtain the full series by convolving the dose
 timeline with the kernel. This turns O(doses x ODE) into one cached kernel plus
-an FFT-free convolution.
+an FFT-free convolution. The convolution and the activity kernel are shared with
+the ``src`` IOB/COB features (``src.data.physiological.kinetics``).
 
 Models
 ------
 * ``exponential`` — the fast peak-time/DIA model used by real-time AID systems
   (Loop/OpenAPS), with **brand-specific** rapid-acting parameters (Fiasp,
   Lyumjev, Humalog/Novolog, Apidra, Afrezza, ...).
-* ``hovorka`` — reuses the repository's Hovorka 2004 3-compartment model as a
-  cached unit-dose kernel.
+* ``hovorka`` — the repository's Hovorka 2004 model; its cached, exact
+  unit-dose kernels come from ``src.data.physiological.insulin_model``.
 * ``wilinska`` — the Wilinska 2005 dual-pathway subcutaneous absorption
   structure (fast + slow channels), implemented as a linear biexponential
   unit-dose kernel using the paper's median rates. The paper's saturable
@@ -34,6 +35,9 @@ from typing import Dict, Tuple
 
 import numpy as np
 import pandas as pd
+
+from src.data.physiological.insulin_model.insulin_model import hovorka_insulin_kernels
+from src.data.physiological.kinetics import activity_from_iob, convolve_dose_series
 
 # Brand-specific rapid-acting insulin parameters: (peak_minutes, DIA_minutes).
 # Peaks follow standard exponential-model values used in AID algorithms.
@@ -135,20 +139,6 @@ def brand_params(brand: str | None) -> Tuple[float, float]:
     return INSULIN_BRAND_PARAMS.get(canonical, DEFAULT_RAPID)
 
 
-def _activity_from_iob(iob: np.ndarray) -> np.ndarray:
-    """Per-interval insulin/carb *activity* = the amount that left IOB/COB.
-
-    Defined as the discrete decrement of the on-board kernel, so ``activity[k]``
-    is exactly ``iob[k-1] - iob[k]`` (units that became active during interval
-    ``k``). ``activity[0]`` is 0 (nothing has been absorbed at the dose instant)
-    and the series sums to ``iob[0] - iob[-1] ~= 1`` over the DIA. This keeps IOB
-    and activity on one consistent, interpretable scale for every model and
-    guarantees the mass balance ``iob[t] = iob[t-1] - activity[t] + dose[t]``.
-    """
-    activity = -np.diff(iob, prepend=iob[0])
-    return np.clip(activity, 0.0, None)
-
-
 @functools.lru_cache(maxsize=512)
 def exponential_kernels(
     peak_min: float, dia_min: float, interval_mins: int
@@ -175,32 +165,7 @@ def exponential_kernels(
     )
     iob = np.clip(iob, 0.0, 1.0)
     iob[0] = 1.0
-    activity = _activity_from_iob(iob)
-    return tuple(iob.tolist()), tuple(activity.tolist())
-
-
-@functools.lru_cache(maxsize=64)
-def hovorka_kernels(
-    interval_mins: int, dia_min: int
-) -> Tuple[Tuple[float, ...], Tuple[float, ...]]:
-    """Unit-dose (iob_fraction, activity) kernels from the Hovorka 2004 model.
-
-    ``activity`` is derived as the per-step decrement of the Hovorka IOB curve so
-    it is on the same "units that left IOB this interval" scale as the
-    exponential model (rather than the model's raw plasma-availability signal,
-    which integrates to a different constant).
-    """
-    from src.data.physiological.insulin_model.insulin_model import (
-        calculate_insulin_availability_and_iob_single_delivery,
-    )
-
-    _ins_availability, iob, _q1, _q2, _ip = (
-        calculate_insulin_availability_and_iob_single_delivery(
-            1.0, interval_mins, dia_min
-        )
-    )
-    iob = np.clip(np.asarray(iob, dtype=float), 0.0, 1.0)
-    activity = _activity_from_iob(iob)
+    activity = activity_from_iob(iob)
     return tuple(iob.tolist()), tuple(activity.tolist())
 
 
@@ -224,37 +189,31 @@ def wilinska_kernels(
     iob = f * np.exp(-WILINSKA_KA_SLOW * t) + (1 - f) * np.exp(-WILINSKA_KA_FAST * t)
     iob = np.clip(iob, 0.0, 1.0)
     iob[0] = 1.0
-    activity = _activity_from_iob(iob)
+    activity = activity_from_iob(iob)
     return tuple(iob.tolist()), tuple(activity.tolist())
 
 
 def insulin_kernels(
     model: str, interval_mins: int, *, brand: str | None = None, dia_min: int = 300
 ) -> Tuple[np.ndarray, np.ndarray]:
-    """Return (iob_kernel, activity_kernel) for the requested kinetics model."""
+    """Return (iob_kernel, activity_kernel) for the requested kinetics model.
+
+    ``dia_min`` sets the Wilinska kernel's length. The exponential kernel takes
+    its DIA from ``brand``, and the Hovorka kernel runs until less than 1% of the
+    dose is on board (``INSULIN_ACTION_WINDOW_MIN``).
+    """
     model = model.lower()
     if model == "exponential":
         peak, dia = brand_params(brand)
         iob, act = exponential_kernels(peak, dia, interval_mins)
         return np.asarray(iob), np.asarray(act)
     if model == "hovorka":
-        iob, act = hovorka_kernels(interval_mins, dia_min)
-        return np.asarray(iob), np.asarray(act)
+        kernels = hovorka_insulin_kernels(interval_mins)
+        return kernels.iob, kernels.activity
     if model == "wilinska":
         iob, act = wilinska_kernels(interval_mins, dia_min)
         return np.asarray(iob), np.asarray(act)
     raise ValueError(f"Unknown insulin kinetics model {model!r}.")
-
-
-def convolve_dose_series(
-    dose_series, iob_kernel: np.ndarray, activity_kernel: np.ndarray
-) -> Tuple[np.ndarray, np.ndarray]:
-    """Convolve a dose timeline with unit-dose kernels -> (iob, activity)."""
-    dose = np.nan_to_num(np.asarray(dose_series, dtype=float))
-    n = dose.shape[0]
-    iob = np.convolve(dose, iob_kernel)[:n]
-    activity = np.convolve(dose, activity_kernel)[:n]
-    return iob, activity
 
 
 def add_insulin_features(
@@ -291,7 +250,8 @@ def add_insulin_features(
         # rather than silently falling back to rapid kinetics.
         la_brand = basal_brand if is_long_acting(basal_brand) else "long_acting"
         la_k = insulin_kernels("exponential", interval_mins, brand=la_brand)
-        la_iob, la_act = convolve_dose_series(basal, la_k[0], la_k[1])
+        la_iob = convolve_dose_series(basal, la_k[0])
+        la_act = convolve_dose_series(basal, la_k[1])
 
     for model, suffix in (
         ("exponential", "exp"),
@@ -299,11 +259,13 @@ def add_insulin_features(
         ("wilinska", "wil"),
     ):
         iob_k, act_k = insulin_kernels(model, interval_mins, brand=bolus_brand)
-        bolus_iob, bolus_act = convolve_dose_series(bolus, iob_k, act_k)
+        bolus_iob = convolve_dose_series(bolus, iob_k)
+        bolus_act = convolve_dose_series(bolus, act_k)
         if basal_long_acting:
             basal_iob, basal_act = la_iob, la_act
         else:
-            basal_iob, basal_act = convolve_dose_series(basal, iob_k, act_k)
+            basal_iob = convolve_dose_series(basal, iob_k)
+            basal_act = convolve_dose_series(basal, act_k)
         frame[f"iob_{suffix}"] = bolus_iob + basal_iob
         frame[f"insulin_activity_{suffix}"] = bolus_act + basal_act
     return frame
@@ -334,9 +296,6 @@ def add_carb_features(
     """
     for name, (peak_min, dur_min) in CARB_ABSORPTION_VARIANTS.items():
         iob_k, act_k = exponential_kernels(peak_min, dur_min, interval_mins)
-        cob, activity = convolve_dose_series(
-            carbs, np.asarray(iob_k), np.asarray(act_k)
-        )
-        frame[f"cob_{name}"] = cob
-        frame[f"carb_activity_{name}"] = activity
+        frame[f"cob_{name}"] = convolve_dose_series(carbs, np.asarray(iob_k))
+        frame[f"carb_activity_{name}"] = convolve_dose_series(carbs, np.asarray(act_k))
     return frame

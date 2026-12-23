@@ -9,12 +9,11 @@ import pytest
 from experiments.metabonet_2026.hpo._shared.kinetics import (
     DEFAULT_RAPID,
     brand_params,
-    convolve_dose_series,
     exponential_kernels,
-    hovorka_kernels,
     insulin_kernels,
     wilinska_kernels,
 )
+from src.data.physiological.kinetics import convolve_dose_series
 
 
 def test_brand_params_lookup_and_default():
@@ -53,7 +52,7 @@ def test_activity_equals_iob_decrement():
     # consistent scale (what left IOB this interval), for all models.
     for iob, activity in (
         exponential_kernels(75, 300, 5),
-        hovorka_kernels(5, 300),
+        insulin_kernels("hovorka", 5, dia_min=300),
         wilinska_kernels(5, 300),
     ):
         iob = np.asarray(iob)
@@ -85,12 +84,12 @@ def test_exponential_peak_shifts_with_brand():
 
 
 def test_convolution_is_linear_in_dose():
-    iob_k, act_k = insulin_kernels("exponential", 5, brand="humalog")
+    iob_k, _act_k = insulin_kernels("exponential", 5, brand="humalog")
     dose1 = np.zeros(50)
     dose1[0] = 1.0
     dose2 = dose1 * 3.0
-    iob1, _ = convolve_dose_series(dose1, iob_k, act_k)
-    iob2, _ = convolve_dose_series(dose2, iob_k, act_k)
+    iob1 = convolve_dose_series(dose1, iob_k)
+    iob2 = convolve_dose_series(dose2, iob_k)
     assert iob1[0] == pytest.approx(1.0)
     np.testing.assert_allclose(iob2, iob1 * 3.0, rtol=1e-6)
 
