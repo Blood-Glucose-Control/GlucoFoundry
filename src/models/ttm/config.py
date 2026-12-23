@@ -72,8 +72,7 @@ class TTMConfig(ModelConfig):
 
     # --- Data features ---
     # Past covariates (TSFM's observable columns), empty (glucose only) unless
-    # set. Fitting keeps the ones present in the training data and records
-    # them here.
+    # set. Fitting fails if the training data lacks one of them.
     covariate_cols: List[str] = field(default_factory=list)
     target_col: str = "bg_mM"
     resolution_min: int = 5
