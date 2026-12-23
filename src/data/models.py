@@ -16,7 +16,9 @@ class DatasetSourceType(str, Enum):
     URL = "url"  # Downloaded from the original host (DatasetConfig.downloads)
 
 
-# TODO: Add to the mean_cols list in sampling.py / ensure_regular_time_intervals_with_aggregation if the column is describing rate of change.
+# preprocessing/sampling.py decides how each column is combined when resampling:
+# add a new measured rate to MEAN_COLUMNS, an event quantity to SUM_COLUMNS and a
+# basal-schedule column to LAST_COLUMNS. Anything else keeps its first value.
 class ColumnNames(str, Enum):
     BG = "bg_mM"
     DATETIME = "datetime"  # This shoud be INDEX
