@@ -24,7 +24,7 @@ class TimesFMConfig(ModelConfig):
     model_name: str = "timesfm"
     model_type: str = "timesfm"
 
-    model_path: Optional[str] = "google/timesfm-2.0-500m-pytorch"
+    model_path: str = "google/timesfm-2.0-500m-pytorch"
 
     context_length: int = 512
     forecast_length: int = 96
@@ -86,10 +86,6 @@ class TimesFMConfig(ModelConfig):
 
     def __post_init__(self):
         """Post-initialization to handle defaults and validation."""
-        # Handle None values from generic workflow
-        if self.batch_size is None:
-            self.batch_size = 32
-
         # Set use_cpu based on device
         if self.device == "cpu":
             self.use_cpu = True

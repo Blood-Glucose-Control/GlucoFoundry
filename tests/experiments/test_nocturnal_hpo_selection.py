@@ -573,6 +573,32 @@ class TestStudyCompatibility:
             )
         assert study.user_attrs == recorded
 
+    def test_refuses_a_study_from_another_search_space_revision(
+        self, study, monkeypatch
+    ):
+        """Trials from before a tuned setting reached the model are not resumed."""
+        from experiments.nocturnal.hpo._shared import study_base
+
+        revision = study_base.SEARCH_SPACE_REVISIONS["tft"]
+        recorded = study.user_attrs
+        assert recorded[SELECTION_CONFIG_ATTR]["search_space_revision"] == revision
+        monkeypatch.setitem(study_base.SEARCH_SPACE_REVISIONS, "tft", revision + 1)
+        with pytest.raises(ValueError, match="search_space_revision"):
+            _family("tft").apply_dashboard_metadata(study, _family_config("tft"))
+        assert study.user_attrs == recorded
+
+    def test_refuses_a_study_recorded_without_a_revision(self, tmp_path, monkeypatch):
+        """A TFT study from before #244, whose learning rate never reached the model."""
+        from experiments.nocturnal.hpo._shared import study_base
+        from src.workflows.hpo.engine import create_study
+
+        config = _family_config("tft", storage=str(tmp_path / "study.journal"))
+        with monkeypatch.context() as before:
+            before.delitem(study_base.SEARCH_SPACE_REVISIONS, "tft")
+            create_study(_family("tft"), config)
+        with pytest.raises(ValueError, match="search_space_revision"):
+            create_study(_family("tft"), config)
+
     def test_refuses_other_model_family(self, study):
         recorded = study.user_attrs
         with pytest.raises(ValueError, match="model_type: 'tft'"):

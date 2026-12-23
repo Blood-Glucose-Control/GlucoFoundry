@@ -1229,12 +1229,16 @@ class TimesFMForecaster(BaseTimeSeriesFoundationModel):
         if saved_config is None:
             return
 
-        if saved_config.get("model_path"):
-            self.config.model_path = saved_config["model_path"]
-
         config_path = _shared_checkpoint_paths(
             model_dir, CHECKPOINT_FILENAME_POLICY.timesfm_artifacts[1]
         )[0]
+        if not saved_config.get("model_path"):
+            raise ValueError(
+                f"TimesFM checkpoint config {config_path} has no model_path. It "
+                "was saved before the settings were renamed (#244); retrain the "
+                "model."
+            )
+        self.config.model_path = saved_config["model_path"]
         info_print(f"TimesFM config loaded from {config_path}")
 
     def _load_hf_model_weights(self, hf_model_dir: str) -> bool:

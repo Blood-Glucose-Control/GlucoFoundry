@@ -37,22 +37,25 @@ class GenericModelConfig:
     model_path: str
     context_length: int = 512
     forecast_length: int = 96
-    batch_size: int = 2048
-    num_epochs: int = 1
+    # None leaves the model's own default in place.
+    batch_size: Optional[int] = None
+    num_epochs: Optional[int] = None
+    learning_rate: Optional[float] = None
     training_mode: str = "fine_tune"
     freeze_backbone: bool = False
     use_cpu: bool = False
     fp16: bool = True
-    # None leaves the model's own default in place.
-    learning_rate: Optional[float] = None
     extra_config: Dict[str, Any] = field(default_factory=dict)
 
 
-def _learning_rate(config: GenericModelConfig) -> Dict[str, float]:
-    """Pass the learning rate on only when one was given."""
-    if config.learning_rate is None:
-        return {}
-    return {"learning_rate": config.learning_rate}
+#: Batch size for prediction when none is given. Never a training default.
+INFERENCE_BATCH_SIZE = 2048
+
+
+def _given(config: GenericModelConfig, *names: str) -> Dict[str, Any]:
+    """The named settings that were given; the rest keep the model's default."""
+    values = {name: getattr(config, name) for name in names}
+    return {name: value for name, value in values.items() if value is not None}
 
 
 def load_model_config_from_yaml(
@@ -176,11 +179,20 @@ def create_model_and_config(
 
     context_length = int(_pop_typed_config_value(config_data, ["context_length"], 512))
     forecast_length = int(_pop_typed_config_value(config_data, ["forecast_length"], 96))
-    batch_size = int(_pop_typed_config_value(config_data, ["batch_size"], 2048))
-    num_epochs = int(_pop_typed_config_value(config_data, ["num_epochs"], 1))
+    # None leaves the model's own default in place.
+    batch_size = _pop_typed_config_value(config_data, ["batch_size"], None)
+    if batch_size is not None:
+        batch_size = int(batch_size)
+    num_epochs = _pop_typed_config_value(config_data, ["num_epochs"], None)
+    if num_epochs is not None:
+        num_epochs = int(num_epochs)
     learning_rate = _pop_typed_config_value(config_data, ["learning_rate"], None)
     if learning_rate is not None:
         learning_rate = float(learning_rate)
+    # A loaded or zero-shot model only predicts.
+    inference_batch_size = (
+        batch_size if batch_size is not None else INFERENCE_BATCH_SIZE
+    )
     model_path = _pop_typed_config_value(config_data, ["model_path"], None)
     use_cpu = bool(_pop_typed_config_value(config_data, ["use_cpu"], False))
     fp16 = bool(_pop_typed_config_value(config_data, ["fp16"], True))
@@ -191,7 +203,7 @@ def create_model_and_config(
             model_path=model_path,
             context_length=context_length,
             forecast_length=forecast_length,
-            batch_size=batch_size,
+            batch_size=inference_batch_size,
             num_epochs=num_epochs,
             learning_rate=learning_rate,
             use_cpu=use_cpu,
@@ -209,7 +221,7 @@ def create_model_and_config(
             model_path=model_path,
             context_length=context_length,
             forecast_length=forecast_length,
-            batch_size=batch_size,
+            batch_size=inference_batch_size,
             use_cpu=use_cpu,
             fp16=fp16,
             extra_config=config_data,
@@ -293,13 +305,12 @@ class ModelFactory:
                     "model_path": config.model_path,
                     "context_length": config.context_length,
                     "forecast_length": config.forecast_length,
-                    "batch_size": config.batch_size,
-                    "num_epochs": config.num_epochs,
+                    **_given(config, "batch_size", "num_epochs"),
                     "training_mode": config.training_mode,
                     "freeze_backbone": config.freeze_backbone,
                     "use_cpu": config.use_cpu,
                     "fp16": config.fp16,
-                    **_learning_rate(config),
+                    **_given(config, "learning_rate"),
                     **extra,
                 },
             )
@@ -320,12 +331,12 @@ class ModelFactory:
                     "model_path": config.model_path,
                     "context_length": config.context_length,
                     "forecast_length": config.forecast_length,
-                    "batch_size": config.batch_size,
+                    **_given(config, "batch_size"),
                     "training_mode": config.training_mode,
                     "freeze_backbone": config.freeze_backbone,
                     "use_cpu": config.use_cpu,
                     "fp16": config.fp16,
-                    **_learning_rate(config),
+                    **_given(config, "learning_rate"),
                     **extra,
                 },
             )
@@ -345,13 +356,12 @@ class ModelFactory:
                     "model_path": config.model_path,
                     "context_length": config.context_length,
                     "forecast_length": config.forecast_length,
-                    "batch_size": config.batch_size,
-                    "num_epochs": config.num_epochs,
+                    **_given(config, "batch_size", "num_epochs"),
                     "training_mode": config.training_mode,
                     "freeze_backbone": config.freeze_backbone,
                     "use_cpu": config.use_cpu,
                     "fp16": config.fp16,
-                    **_learning_rate(config),
+                    **_given(config, "learning_rate"),
                     **extra,
                 },
             )
@@ -371,13 +381,12 @@ class ModelFactory:
                     "model_path": config.model_path,
                     "context_length": config.context_length,
                     "forecast_length": config.forecast_length,
-                    "batch_size": config.batch_size,
-                    "num_epochs": config.num_epochs,
+                    **_given(config, "batch_size", "num_epochs"),
                     "training_mode": config.training_mode,
                     "freeze_backbone": config.freeze_backbone,
                     "use_cpu": config.use_cpu,
                     "fp16": config.fp16,
-                    **_learning_rate(config),
+                    **_given(config, "learning_rate"),
                     **extra,
                 },
             )
@@ -398,13 +407,12 @@ class ModelFactory:
                     "model_path": config.model_path,
                     "context_length": config.context_length,
                     "forecast_length": config.forecast_length,
-                    "batch_size": config.batch_size,
-                    "num_epochs": config.num_epochs,
+                    **_given(config, "batch_size", "num_epochs"),
                     "training_mode": config.training_mode,
                     "freeze_backbone": config.freeze_backbone,
                     "use_cpu": config.use_cpu,
                     "fp16": config.fp16,
-                    **_learning_rate(config),
+                    **_given(config, "learning_rate"),
                     **extra,
                 },
             )
@@ -425,13 +433,12 @@ class ModelFactory:
                     "model_path": config.model_path,
                     "context_length": config.context_length,
                     "forecast_length": config.forecast_length,
-                    "batch_size": config.batch_size,
-                    "num_epochs": config.num_epochs,
+                    **_given(config, "batch_size", "num_epochs"),
                     "training_mode": config.training_mode,
                     "freeze_backbone": config.freeze_backbone,
                     "use_cpu": config.use_cpu,
                     "fp16": config.fp16,
-                    **_learning_rate(config),
+                    **_given(config, "learning_rate"),
                     **extra,
                 },
             )
@@ -457,9 +464,9 @@ class ModelFactory:
                     "model_type": "tide",
                     "context_length": config.context_length,
                     "forecast_length": config.forecast_length,
-                    "batch_size": config.batch_size,
+                    **_given(config, "batch_size"),
                     "training_mode": resolved_training_mode,
-                    **_learning_rate(config),
+                    **_given(config, "learning_rate"),
                     **extra,
                 },
             )
@@ -479,13 +486,12 @@ class ModelFactory:
                     "model_path": config.model_path,
                     "context_length": config.context_length,
                     "forecast_length": config.forecast_length,
-                    "batch_size": config.batch_size,
-                    "num_epochs": config.num_epochs,
+                    **_given(config, "batch_size", "num_epochs"),
                     "training_mode": config.training_mode,
                     "freeze_backbone": config.freeze_backbone,
                     "use_cpu": config.use_cpu,
                     "fp16": config.fp16,
-                    **_learning_rate(config),
+                    **_given(config, "learning_rate"),
                     **extra,
                 },
             )
@@ -506,13 +512,12 @@ class ModelFactory:
                     "model_path": config.model_path,
                     "context_length": config.context_length,
                     "forecast_length": config.forecast_length,
-                    "batch_size": config.batch_size,
-                    "num_epochs": config.num_epochs,
+                    **_given(config, "batch_size", "num_epochs"),
                     "training_mode": config.training_mode,
                     "freeze_backbone": config.freeze_backbone,
                     "use_cpu": config.use_cpu,
                     "fp16": config.fp16,
-                    **_learning_rate(config),
+                    **_given(config, "learning_rate"),
                     **moirai_kwargs,
                 },
             )
@@ -533,13 +538,12 @@ class ModelFactory:
                     "model_path": config.model_path,
                     "context_length": config.context_length,
                     "forecast_length": config.forecast_length,
-                    "batch_size": config.batch_size,
-                    "num_epochs": config.num_epochs,
+                    **_given(config, "batch_size", "num_epochs"),
                     "training_mode": config.training_mode,
                     "freeze_backbone": config.freeze_backbone,
                     "use_cpu": config.use_cpu,
                     "fp16": config.fp16,
-                    **_learning_rate(config),
+                    **_given(config, "learning_rate"),
                     **moirai2_kwargs,
                 },
             )
@@ -606,7 +610,7 @@ class ModelFactory:
                     "context_length": config.context_length,
                     "forecast_length": config.forecast_length,
                     "covariate_cols": extra.pop("covariate_cols", []),
-                    **_learning_rate(config),
+                    **_given(config, "batch_size", "learning_rate"),
                     **extra,
                 },
             )
@@ -622,7 +626,7 @@ class ModelFactory:
                     "context_length": config.context_length,
                     "forecast_length": config.forecast_length,
                     "covariate_cols": extra.pop("covariate_cols", []),
-                    **_learning_rate(config),
+                    **_given(config, "batch_size", "learning_rate"),
                     **extra,
                 },
             )
@@ -638,7 +642,7 @@ class ModelFactory:
                     "context_length": config.context_length,
                     "forecast_length": config.forecast_length,
                     "covariate_cols": extra.pop("covariate_cols", []),
-                    **_learning_rate(config),
+                    **_given(config, "batch_size", "learning_rate"),
                     **extra,
                 },
             )
@@ -680,9 +684,7 @@ class ModelFactory:
                     "fp16": config.fp16,
                     "context_length": config.context_length,
                     "forecast_length": config.forecast_length,
-                    "batch_size": config.batch_size,
-                    "num_epochs": config.num_epochs,
-                    **_learning_rate(config),
+                    **_given(config, "batch_size", "num_epochs", "learning_rate"),
                     **extra,
                 },
             )
@@ -708,9 +710,7 @@ class ModelFactory:
                     "fp16": config.fp16,
                     "context_length": config.context_length,
                     "forecast_length": config.forecast_length,
-                    "batch_size": config.batch_size,
-                    "num_epochs": config.num_epochs,
-                    **_learning_rate(config),
+                    **_given(config, "batch_size", "num_epochs", "learning_rate"),
                     **extra,
                 },
             )
@@ -727,7 +727,7 @@ class ModelFactory:
         model_path: Optional[str] = None,
         context_length: int = 512,
         forecast_length: int = 96,
-        batch_size: int = 2048,
+        batch_size: int = INFERENCE_BATCH_SIZE,
         use_cpu: bool = False,
         fp16: bool = True,
         extra_config: Optional[Dict[str, Any]] = None,
@@ -801,16 +801,9 @@ class ModelFactory:
             if forecast_length is not None
             else (yaml_forecast if yaml_forecast is not None else 96)
         )
-        resolved_batch = (
-            batch_size
-            if batch_size is not None
-            else (yaml_batch if yaml_batch is not None else 2048)
-        )
-        resolved_epochs = (
-            num_epochs
-            if num_epochs is not None
-            else (yaml_epochs if yaml_epochs is not None else 1)
-        )
+        # Left as None when neither gives one: the model's own default applies.
+        resolved_batch = batch_size if batch_size is not None else yaml_batch
+        resolved_epochs = num_epochs if num_epochs is not None else yaml_epochs
         resolved_lr = learning_rate if learning_rate is not None else yaml_lr
 
         yaml_config.pop("use_cpu", None)
@@ -878,13 +871,12 @@ class ModelFactory:
                     "model_path": config.model_path,
                     "context_length": config.context_length,
                     "forecast_length": config.forecast_length,
-                    "batch_size": config.batch_size,
-                    "num_epochs": config.num_epochs,
+                    **_given(config, "batch_size", "num_epochs"),
                     "training_mode": config.training_mode,
                     "freeze_backbone": config.freeze_backbone,
                     "use_cpu": config.use_cpu,
                     "fp16": config.fp16,
-                    **_learning_rate(config),
+                    **_given(config, "learning_rate"),
                     **extra,
                 },
             )
@@ -907,13 +899,12 @@ class ModelFactory:
                     "model_path": config.model_path,
                     "context_length": config.context_length,
                     "forecast_length": config.forecast_length,
-                    "batch_size": config.batch_size,
-                    "num_epochs": config.num_epochs,
+                    **_given(config, "batch_size", "num_epochs"),
                     "training_mode": config.training_mode,
                     "freeze_backbone": config.freeze_backbone,
                     "use_cpu": config.use_cpu,
                     "fp16": config.fp16,
-                    **_learning_rate(config),
+                    **_given(config, "learning_rate"),
                     **extra,
                 },
             )
@@ -932,13 +923,12 @@ class ModelFactory:
                     "model_path": config.model_path,
                     "context_length": config.context_length,
                     "forecast_length": config.forecast_length,
-                    "batch_size": config.batch_size,
-                    "num_epochs": config.num_epochs,
+                    **_given(config, "batch_size", "num_epochs"),
                     "training_mode": config.training_mode,
                     "freeze_backbone": config.freeze_backbone,
                     "use_cpu": config.use_cpu,
                     "fp16": config.fp16,
-                    **_learning_rate(config),
+                    **_given(config, "learning_rate"),
                     **extra,
                 },
             )
@@ -957,13 +947,12 @@ class ModelFactory:
                     "model_path": config.model_path,
                     "context_length": config.context_length,
                     "forecast_length": config.forecast_length,
-                    "batch_size": config.batch_size,
-                    "num_epochs": config.num_epochs,
+                    **_given(config, "batch_size", "num_epochs"),
                     "training_mode": config.training_mode,
                     "freeze_backbone": config.freeze_backbone,
                     "use_cpu": config.use_cpu,
                     "fp16": config.fp16,
-                    **_learning_rate(config),
+                    **_given(config, "learning_rate"),
                     **extra,
                 },
             )
@@ -982,13 +971,12 @@ class ModelFactory:
                     "model_path": config.model_path,
                     "context_length": config.context_length,
                     "forecast_length": config.forecast_length,
-                    "batch_size": config.batch_size,
-                    "num_epochs": config.num_epochs,
+                    **_given(config, "batch_size", "num_epochs"),
                     "training_mode": config.training_mode,
                     "freeze_backbone": config.freeze_backbone,
                     "use_cpu": config.use_cpu,
                     "fp16": config.fp16,
-                    **_learning_rate(config),
+                    **_given(config, "learning_rate"),
                     **extra,
                 },
             )
@@ -1021,13 +1009,12 @@ class ModelFactory:
                     "model_path": config.model_path,
                     "context_length": config.context_length,
                     "forecast_length": config.forecast_length,
-                    "batch_size": config.batch_size,
-                    "num_epochs": config.num_epochs,
+                    **_given(config, "batch_size", "num_epochs"),
                     "training_mode": config.training_mode,
                     "freeze_backbone": config.freeze_backbone,
                     "use_cpu": config.use_cpu,
                     "fp16": config.fp16,
-                    **_learning_rate(config),
+                    **_given(config, "learning_rate"),
                     **moirai_kwargs,
                 },
             )
@@ -1052,13 +1039,12 @@ class ModelFactory:
                     "model_path": config.model_path,
                     "context_length": config.context_length,
                     "forecast_length": config.forecast_length,
-                    "batch_size": config.batch_size,
-                    "num_epochs": config.num_epochs,
+                    **_given(config, "batch_size", "num_epochs"),
                     "training_mode": config.training_mode,
                     "freeze_backbone": config.freeze_backbone,
                     "use_cpu": config.use_cpu,
                     "fp16": config.fp16,
-                    **_learning_rate(config),
+                    **_given(config, "learning_rate"),
                     **moirai2_kwargs,
                 },
             )

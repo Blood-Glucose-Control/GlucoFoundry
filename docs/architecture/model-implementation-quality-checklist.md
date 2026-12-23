@@ -43,7 +43,14 @@ from the base model framework unless there is a documented, necessary exception.
 - Each setting has one name in the config class, the YAML schema and the
   workflow factory: `learning_rate` (never `lr`), `forecast_length`,
   `model_path`. Translate to a backend's own name (e.g. AutoGluon's `lr`)
-  only where the config hands it to that backend.
+  only where the config hands it to that backend. Exception: Chronos-2 keeps
+  AutoGluon's `fine_tune_lr`, `fine_tune_steps` and `fine_tune_batch_size`,
+  and rejects `learning_rate` (#267).
+- The workflow factory adds no training defaults of its own. A batch size,
+  epoch count or learning rate reaches the model only when the YAML or the
+  caller gives one; otherwise the model's default applies. Every setting a
+  search space tunes must reach the model
+  (`tests/workflows/forecasting/test_factory_settings.py`).
 
 ### Allowed deviations
 

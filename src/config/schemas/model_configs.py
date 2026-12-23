@@ -479,9 +479,10 @@ class Chronos2ModelConfigSchema(AutoGluonModelConfigSchema):
     freeze_backbone: bool = Field(default=False)
     use_cpu: bool = Field(default=False)
     fp16: bool = Field(default=True)
-    learning_rate: float = Field(default=1e-4, gt=0.0)
 
     fine_tune_steps: int = Field(default=15000, gt=0)
+    # AutoGluon's name for the learning rate. There is no ``learning_rate``
+    # setting here: it never reached AutoGluon.
     fine_tune_lr: float = Field(default=1e-5, gt=0.0)
     fine_tune_mode: Literal["lora", "full"] = Field(default="lora")
     fine_tune_lora_config: Optional[dict[str, Any]] = Field(default=None)
@@ -500,11 +501,10 @@ class Chronos2ModelConfigSchema(AutoGluonModelConfigSchema):
     known_covariate_cols: list[str] = Field(default_factory=list)
     joint_target_cols: list[str] = Field(default_factory=list)
 
-    @field_validator("learning_rate", "fine_tune_lr", mode="before")
+    @field_validator("fine_tune_lr", mode="before")
     @classmethod
-    def _normalize_learning_rate_fields(cls, value: Any, info: ValidationInfo) -> Any:
-        field_name = info.field_name or "learning_rate"
-        return _coerce_numeric_string(value, field_name)
+    def _normalize_fine_tune_lr(cls, value: Any) -> Any:
+        return _coerce_numeric_string(value, "fine_tune_lr")
 
     @model_validator(mode="after")
     def _validate_joint_target_columns(self) -> "Chronos2ModelConfigSchema":

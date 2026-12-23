@@ -114,7 +114,10 @@ Nocturnal sweeps choose hyperparameters without touching the final holdout
   from the same search space and scored with the same metric on the same
   validation population. To change any of them, such as widening a bound, use a
   new study name. A study that has trials but no recorded `selection_config` is
-  refused too.
+  refused too. So is a study from an earlier `search_space_revision` of its
+  family: TFT, DeepAR, PatchTST, TiDE and Moirai 2 studies started before the
+  tuned learning rate and batch size reached the model (#244) cannot be
+  resumed. Start them again under a new study name.
 - **Fine-tuning foundation models.** A trial fits whenever the model is not
   zero-shot, or the family's point sets `training_mode: fine_tune` (Chronos-2,
   Moirai, Moirai 2, TimesFM). Those sweeps therefore fine-tune in every trial and

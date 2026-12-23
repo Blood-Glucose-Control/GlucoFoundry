@@ -182,11 +182,10 @@ def test_no_schema_field_has_an_alias(model_type: str) -> None:
 
 
 @pytest.mark.parametrize("model_type", sorted(MODEL_CONFIG_ROUTES))
-def test_every_schema_rejects_retired_setting_names(model_type: str) -> None:
-    for old in _retired_for(model_type):
-        assert old not in _schema_fields(model_type)
-        with pytest.raises(ValueError, match=old):
-            MODEL_CONFIG_ROUTES[model_type].runtime_adapter({old: 1})
+def test_no_schema_declares_a_retired_setting_name(model_type: str) -> None:
+    # A schema rejects every setting it does not declare (tested above), so
+    # not declaring the old name is what makes a YAML that uses it fail.
+    assert not set(_retired_for(model_type)) & set(_schema_fields(model_type))
 
 
 @pytest.mark.parametrize("model_type", sorted(CONFIG_CLASSES))
