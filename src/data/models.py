@@ -25,6 +25,7 @@ class ColumnNames(str, Enum):
     P_NUM = "patient_id"
     DOSE_UNITS = "dose_units"
     BOLUS = "bolus"
+    EXTENDED_BOLUS = "extendedBolus"  # Insulin delivered over time (U), Aleppo
     CARBOHYDRATE_G = "carbohydrate_g"
     FOOD_G = "carbohydrate_g"  # Legacy alias; prefer CARBOHYDRATE_G
     MSG_TYPE = "msg_type"

@@ -52,6 +52,7 @@ SUM_COLUMNS = frozenset(
         ColumnNames.CARBOHYDRATE_G.value,
         ColumnNames.DOSE_UNITS.value,
         ColumnNames.BOLUS.value,
+        ColumnNames.EXTENDED_BOLUS.value,
         ColumnNames.CALS.value,
         ColumnNames.STEPS.value,
     }

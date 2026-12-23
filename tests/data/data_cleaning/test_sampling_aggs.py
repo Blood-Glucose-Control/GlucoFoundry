@@ -106,6 +106,9 @@ class TestEnsureRegularTimeIntervalsWithAggregation:
                 "bolus": [0.0, 2.0, 1.0, 0.0],
                 "calories": [1.0, 3.0, 4.0, 1.0],
                 "step_count": [0.0, 10.0, 20.0, 0.0],
+                # Aleppo ale_229: a cancelled dual bolus (0.0 U extended), then
+                # one that delivered 0.7 U extended
+                "extendedBolus": [np.nan, 0.0, 0.7, np.nan],
                 # Per-row constants and demographics: unchanged
                 "age_at_diagnosis": [9.0] * 4,
                 "type": [1] * 4,
@@ -126,6 +129,7 @@ class TestEnsureRegularTimeIntervalsWithAggregation:
         assert shared["bolus"] == 3.0
         assert shared["calories"] == 7.0
         assert shared["step_count"] == 30.0
+        assert shared["extendedBolus"] == 0.7
         assert shared["age_at_diagnosis"] == 9.0
         assert shared["type"] == 1
         assert shared["insulinModality"] == 1
