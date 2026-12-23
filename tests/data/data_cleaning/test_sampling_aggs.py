@@ -27,7 +27,7 @@ class TestEnsureRegularTimeIntervalsWithAggregation:
             {
                 "patient_id": ["patient_01", "patient_01", "patient_01", "patient_01"],
                 "bg_mM": [5.0, 6.0, 4.0, 7.0],  # BG should be averaged within bin
-                "rate": [0.8, 0.6, 0.4, 1.0],  # rate should be averaged within bin
+                "rate": [0.8, 0.6, 0.4, 1.0],  # basal rate: last within bin
                 "hr_bpm": [70, 72, 74, 69],  # other numeric should be summed within bin
                 "carbohydrate_g": [5, 10, 2, 0],  # summed
                 "msg_type": ["A", "B", "C", "D"],  # categorical => first within bin
@@ -59,12 +59,12 @@ class TestEnsureRegularTimeIntervalsWithAggregation:
 
         # Check aggregation at 00:05:00 (two rows mapped here: 00:05 and 00:06)
         bg_mean = np.mean([6.0, 4.0])
-        rate_mean = np.mean([0.6, 0.4])
+        rate_last = 0.4
         hr_sum = np.mean([72, 74])
         food_sum = 10 + 2
         # msg_type takes the first within that bin, which should be the first occurrence among rows that map there (00:05 -> "B")
         assert np.isclose(result.loc["2024-01-01 00:05:00", "bg_mM"], bg_mean)
-        assert np.isclose(result.loc["2024-01-01 00:05:00", "rate"], rate_mean)
+        assert np.isclose(result.loc["2024-01-01 00:05:00", "rate"], rate_last)
         assert result.loc["2024-01-01 00:05:00", "hr_bpm"] == hr_sum
         assert result.loc["2024-01-01 00:05:00", "carbohydrate_g"] == food_sum
         assert result.loc["2024-01-01 00:05:00", "msg_type"] == "B"
@@ -81,6 +81,154 @@ class TestEnsureRegularTimeIntervalsWithAggregation:
         assert row_0010["carbohydrate_g"] != row_0010["carbohydrate_g"]  # NaN
         assert row_0010["rate"] != row_0010["rate"]  # NaN
         assert row_0010["msg_type"] != row_0010["msg_type"]  # NaN
+
+    def test_shared_bin_sums_only_event_quantities(self):
+        """Two rows in one bin keep per-row constants and sum event quantities (#218).
+
+        Lynch's lyn_426 had age_at_diagnosis 9 -> 18, type 1 -> 2 and
+        insulinModality 1 -> 2 on bins that held two raw rows.
+        """
+        dt = pd.to_datetime(
+            [
+                "2024-01-01 00:00:00",
+                "2024-01-01 00:05:00",
+                "2024-01-01 00:06:00",  # rounds to 00:05: shares the bin
+                "2024-01-01 00:10:00",
+            ]
+        )
+        df = pd.DataFrame(
+            {
+                "patient_id": ["patient_01"] * 4,
+                "bg_mM": [5.0, 6.0, 4.0, 7.0],
+                # Event quantities: summed
+                "carbohydrate_g": [0.0, 30.0, 15.0, 0.0],
+                "dose_units": [0.0, 2.0, 1.5, 0.0],
+                "bolus": [0.0, 2.0, 1.0, 0.0],
+                "calories": [1.0, 3.0, 4.0, 1.0],
+                "step_count": [0.0, 10.0, 20.0, 0.0],
+                # Aleppo ale_229: a cancelled dual bolus (0.0 U extended), then
+                # one that delivered 0.7 U extended
+                "extendedBolus": [np.nan, 0.0, 0.7, np.nan],
+                # Per-row constants and demographics: unchanged
+                "age_at_diagnosis": [9.0] * 4,
+                "type": [1] * 4,
+                "insulinModality": [1] * 4,
+                "bmi": [24.5] * 4,
+                # Time-varying, but not a quantity: first
+                "cr": [10.0, 10.0, 12.0, 10.0],
+            },
+            index=dt,
+        )
+        df.index.name = "datetime"
+
+        result, _ = ensure_regular_time_intervals_with_aggregation(df)
+
+        shared = result.loc["2024-01-01 00:05:00"]
+        assert shared["carbohydrate_g"] == 45.0
+        assert shared["dose_units"] == 3.5
+        assert shared["bolus"] == 3.0
+        assert shared["calories"] == 7.0
+        assert shared["step_count"] == 30.0
+        assert shared["extendedBolus"] == 0.7
+        assert shared["age_at_diagnosis"] == 9.0
+        assert shared["type"] == 1
+        assert shared["insulinModality"] == 1
+        assert shared["bmi"] == 24.5
+        assert shared["cr"] == 10.0
+        assert np.isclose(shared["bg_mM"], 5.0)
+
+    def test_shared_bin_keeps_the_basal_record_in_effect(self):
+        """Basal records sharing a bin keep the last one: it is in effect afterwards.
+
+        From Aleppo ale_229: a suspend (rate 0, 0 min) and the resumed rate
+        (1.3 U/h for 340 min) 21 s apart. Averaging the rate halves the basal;
+        keeping the first duration drops 340 minutes of it.
+        """
+        dt = pd.to_datetime(
+            [
+                "2024-01-01 00:00:00",
+                "2024-01-01 00:04:33",  # suspend, rounds to 00:05
+                "2024-01-01 00:04:54",  # resume, rounds to 00:05
+                "2024-01-01 00:10:00",
+            ]
+        )
+        df = pd.DataFrame(
+            {
+                "patient_id": ["patient_01"] * 4,
+                "bg_mM": [5.0, np.nan, np.nan, 6.0],
+                "rate": [np.nan, 0.0, 1.3, np.nan],
+                "basal_duration_mins": [np.nan, 0.0, 340.0, np.nan],
+                "supr_rate": [np.nan, 1.3, np.nan, np.nan],
+                "supr_basal_type": [None, "scheduled", None, None],
+            },
+            index=dt,
+        )
+        df.index.name = "datetime"
+
+        result, _ = ensure_regular_time_intervals_with_aggregation(df, freq_mins=5)
+
+        shared = result.loc["2024-01-01 00:05:00"]
+        assert shared["rate"] == 1.3
+        assert shared["basal_duration_mins"] == 340.0
+        assert shared["supr_rate"] == 1.3
+        assert shared["supr_basal_type"] == "scheduled"
+
+    def test_input_dataframe_is_not_modified(self):
+        """Zero glucose is dropped from the mean on a copy, not in the caller's frame."""
+        dt = pd.date_range("2024-01-01", periods=3, freq="5min", name="datetime")
+        df = pd.DataFrame(
+            {
+                "patient_id": ["patient_01"] * 3,
+                "bg_mM": [5.0, 0.0, 6.0],
+                "hr_bpm": [70.0, 0.0, 72.0],
+            },
+            index=dt,
+        )
+        before = df.copy()
+
+        result, _ = ensure_regular_time_intervals_with_aggregation(df)
+
+        pd.testing.assert_frame_equal(df, before)
+        assert np.isnan(result["bg_mM"].iloc[1])
+
+    def test_unsorted_input_keeps_the_latest_basal_record(self):
+        """Order-sensitive columns follow time, not the order rows arrive in."""
+        dt = pd.to_datetime(
+            [
+                "2024-01-01 00:10:00",
+                "2024-01-01 00:04:54",  # resume: latest record in the 00:05 bin
+                "2024-01-01 00:00:00",
+                "2024-01-01 00:04:33",  # suspend
+            ]
+        )
+        df = pd.DataFrame(
+            {
+                "patient_id": ["patient_01"] * 4,
+                "bg_mM": [6.0, np.nan, 5.0, np.nan],
+                "rate": [np.nan, 1.3, np.nan, 0.0],
+                "basal_duration_mins": [np.nan, 340.0, np.nan, 0.0],
+            },
+            index=dt,
+        )
+        df.index.name = "datetime"
+
+        result, _ = ensure_regular_time_intervals_with_aggregation(df, freq_mins=5)
+
+        assert list(result.index) == list(
+            pd.date_range("2024-01-01 00:00", "2024-01-01 00:10", freq="5min")
+        )
+        assert result.loc["2024-01-01 00:05:00", "rate"] == 1.3
+        assert result.loc["2024-01-01 00:05:00", "basal_duration_mins"] == 340.0
+
+    def test_rejects_more_than_one_patient(self):
+        """Bins are keyed on time alone, so two patients would share bins."""
+        dt = pd.date_range("2024-01-01", periods=4, freq="5min", name="datetime")
+        df = pd.DataFrame(
+            {"patient_id": ["p1", "p1", "p2", "p2"], "bg_mM": [5.0, 6.0, 7.0, 8.0]},
+            index=dt,
+        )
+        with pytest.raises(ValueError, match="one patient"):
+            ensure_regular_time_intervals_with_aggregation(df)
 
     def test_empty_dataframe(self):
         empty = pd.DataFrame(columns=["patient_id", "bg_mM"])
@@ -185,9 +333,9 @@ class TestEnsureRegularTimeIntervalsWithAggregation:
 
         # 00:15:00 bin should have data aggregated from 00:13:00 and 00:17:25
         bg_mean_15 = np.mean([7.0, 8.0])
-        rate_mean_15 = np.mean([1.0, 1.2])
+        rate_last_15 = 1.2
         assert np.isclose(result.loc["2024-01-01 00:15:00", "bg_mM"], bg_mean_15)
-        assert np.isclose(result.loc["2024-01-01 00:15:00", "rate"], rate_mean_15)
+        assert np.isclose(result.loc["2024-01-01 00:15:00", "rate"], rate_last_15)
         assert result.loc["2024-01-01 00:15:00", "patient_id"] == "patient_02"
 
     def test_edge_case_large_time_offset(self):
@@ -310,8 +458,8 @@ class TestEnsureRegularTimeIntervalsWithAggregation:
 
     def test_rate_zero_aggregation_preserves_pump_suspension(self):
         """
-        When two rows aggregate in the same bin and one has rate=0 (pump suspension),
-        the mean should include the zero, not skip it.
+        When a pump suspension (rate=0) is the bin's last basal record, the bin
+        keeps rate 0: the suspension is in effect, so no basal is delivered.
         """
         dt = pd.to_datetime(
             [
@@ -326,7 +474,7 @@ class TestEnsureRegularTimeIntervalsWithAggregation:
             {
                 "patient_id": ["patient_01"] * 4,
                 "bg_mM": [6.0, 7.0, 5.0, 6.5],
-                "rate": [0.8, 0.0, 0.4, 0.6],  # 00:05 bin: mean(0.0, 0.4) = 0.2
+                "rate": [0.8, 0.4, 0.0, 0.6],  # 00:05 bin: suspended at 00:06
                 "hr_bpm": [70, 72, 74, 69],
                 "carbohydrate_g": [0, 0, 0, 0],
             },
@@ -336,6 +484,5 @@ class TestEnsureRegularTimeIntervalsWithAggregation:
 
         result, freq = ensure_regular_time_intervals_with_aggregation(df)
 
-        # The 00:05 bin aggregates rate=0.0 and rate=0.4 -> mean should be 0.2
-        # If the bug exists, rate=0.0 would become NaN and the mean would be 0.4
-        assert np.isclose(result.loc["2024-01-01 00:05:00", "rate"], 0.2)
+        # Not NaN (a lost suspension) and not 0.4 (the rate before it)
+        assert result.loc["2024-01-01 00:05:00", "rate"] == 0.0

@@ -257,10 +257,8 @@ def process_single_patient_tamborlane(
 
         # Device clocks drift in phase, so bin readings to the 5-minute grid and
         # average rather than keeping one reading per slot (which drops readings).
-        # Aggregation sums non-glucose numeric columns: keep the first record ID
-        # and derive mg/dL from the averaged mmol/L value.
-        if "record_id" in data_copy.columns:
-            data_copy["record_id"] = data_copy["record_id"].astype("string")
+        # Aggregation keeps the first mg/dL value in a bin: derive it from the
+        # averaged mmol/L value instead.
         processed_data = preprocessing_pipeline(
             patient_id, data_copy, use_aggregation=True, freq_mins=5
         )

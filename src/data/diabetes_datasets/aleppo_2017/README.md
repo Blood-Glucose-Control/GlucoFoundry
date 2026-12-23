@@ -56,7 +56,7 @@ data = loader.processed_data  # dict[patient_id, DataFrame]
 | iob, insulin_availability | Insulin on board and insulin availability (derived from `dose_units`) |
 | hour_sin, hour_cos | Cyclic time-of-day features |
 
-Records are binned to the grid: glucose and basal rate are averaged, other numeric columns are summed and text columns keep the first value. Passing `keep_columns` limits the output to those columns plus `patient_id` and `bg_mM`.
+Records are binned to the grid: glucose is averaged, carbohydrates and insulin doses are summed, the basal columns keep the last record (the one in effect when the bin ends), and every other column keeps its first value. Passing `keep_columns` limits the output to those columns plus `patient_id` and `bg_mM`.
 
 ## Notes
 

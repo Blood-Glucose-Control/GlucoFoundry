@@ -33,6 +33,31 @@ from .time_processing import get_most_common_time_interval
 
 logger = logging.getLogger(__name__)
 
+# How ensure_regular_time_intervals_with_aggregation combines rows that share a
+# bin. Glucose and heart rate are averaged. Event quantities are summed, so that
+# no carbohydrates or insulin are lost. A basal record stays in effect until the
+# next one, so the basal columns keep the bin's last record. Every other column
+# keeps its first value.
+MEAN_COLUMNS = frozenset({ColumnNames.BG.value, ColumnNames.HR_BPM.value})
+LAST_COLUMNS = frozenset(
+    {
+        ColumnNames.RATE.value,
+        ColumnNames.BASAL_DURATION_MINS.value,
+        ColumnNames.SUPR_RATE.value,
+        ColumnNames.SUPR_BASAL_TYPE.value,
+    }
+)
+SUM_COLUMNS = frozenset(
+    {
+        ColumnNames.CARBOHYDRATE_G.value,
+        ColumnNames.DOSE_UNITS.value,
+        ColumnNames.BOLUS.value,
+        ColumnNames.EXTENDED_BOLUS.value,
+        ColumnNames.CALS.value,
+        ColumnNames.STEPS.value,
+    }
+)
+
 
 @deprecated("Use ensure_regular_time_intervals_with_aggregation instead")
 def ensure_regular_time_intervals(
@@ -129,9 +154,16 @@ def ensure_regular_time_intervals_with_aggregation(
     Unlike ensure_regular_time_intervals which only takes one row, this function
     aggregates multiple rows that fall within the same "_bin" (regular interval window).
 
-    - Blood glucose (ColumnNames.BG.value) and other "rate of changes" columns (ColumnNames.RATE.value, ColumnNames.HR_BPM.value) are averaged
-    - All other numerical columns are summed
-    - Categorical columns take the first value
+    - Blood glucose and heart rate (``MEAN_COLUMNS``) are averaged
+    - Event quantities (``SUM_COLUMNS``), such as carbohydrates and insulin doses,
+      are summed
+    - Basal columns (``LAST_COLUMNS``) take the last non-missing value: the basal
+      record that is in effect when the bin ends
+    - Rows are put in time order first, so "first" and "last" follow time
+
+    The input must hold one patient: bins are keyed on time alone.
+    - Every other column takes the first non-missing value. This includes
+      numeric per-row constants and demographics, which summing would multiply.
 
     Args:
         df: Input dataframe with datetime index
@@ -158,6 +190,18 @@ def ensure_regular_time_intervals_with_aggregation(
     if not isinstance(df.index, pd.DatetimeIndex):
         raise ValueError("DataFrame must have datetime index")
 
+    # Bins are keyed on time alone, so rows of two patients would be combined.
+    patient_ids = df[ColumnNames.P_NUM.value].dropna().unique()
+    if len(patient_ids) > 1:
+        raise ValueError(
+            f"DataFrame must hold one patient, got {len(patient_ids)}: "
+            f"{list(patient_ids[:5])}"
+        )
+
+    # "first" and "last" follow row order, so put the rows in time order. A
+    # stable sort keeps rows with the same timestamp in the order received.
+    df = df.sort_index(kind="stable")
+
     datetime_index = pd.DatetimeIndex(df.index)
     freq = freq_mins if freq_mins is not None else get_most_common_time_interval(df)
     if freq_mins is not None and freq_mins <= 0:
@@ -172,42 +216,24 @@ def ensure_regular_time_intervals_with_aggregation(
 
     datetime_col = ColumnNames.DATETIME.value
 
-    # Identify numerical vs non-numerical columns
-    numerical_cols = df.select_dtypes(include=[np.number]).columns.tolist()
-
-    # Remove columns that are not needed for aggregation
-    # bgInput is the finger prick. Not used for now.
-    for col in [ColumnNames.P_NUM.value, "isf", "cr", "iob", "bgInput"]:
-        if col in numerical_cols:
-            numerical_cols.remove(col)
-
-    # Rate of change columns we use mean aggregation.
-    mean_cols = [ColumnNames.BG.value, ColumnNames.RATE.value, ColumnNames.HR_BPM.value]
-
-    # Columns where zero is a legitimate value and must NOT be replaced with NaN.
-    # rate=0 means pump suspension (zero insulin delivery) — converting to NaN
-    # would cause forward-fill to create phantom insulin during basal rollover.
-    zero_preserving_cols = {ColumnNames.RATE.value}
-
-    # Prepare aggregation dict
+    tmp = df.copy()
     agg_dict = {}
-    for col in df.columns:
-        if col in numerical_cols:
-            if col in mean_cols:
-                # Convert numerical zeros to NaN to avoid skewing the aggregation,
-                # but skip columns where zero is a legitimate measurement.
-                if col not in zero_preserving_cols:
-                    df[col] = df[col].replace(0, np.nan)
-                agg_dict[col] = "mean"
-            else:
-                agg_dict[col] = "sum"
+    for col in tmp.columns:
+        if col in MEAN_COLUMNS:
+            # A zero glucose or heart rate is a missing reading: keep it out of
+            # the mean.
+            tmp[col] = tmp[col].replace(0, np.nan)
+            agg_dict[col] = "mean"
+        elif col in SUM_COLUMNS:
+            agg_dict[col] = "sum"
+        elif col in LAST_COLUMNS:
+            agg_dict[col] = "last"
         else:
             agg_dict[col] = "first"
 
     logger.info(f"\tAggregation strategy: {agg_dict}")
 
     # Vectorized binning: round timestamps to nearest interval (≈ ± freq/2 window)
-    tmp = df.copy()
     # See: https://pandas.pydata.org/pandas-docs/stable/reference/api/pandas.DatetimeIndex.round.html
     # Honestly in real life we rarely have equal distance between bins
     tmp["_bin"] = datetime_index.round(f"{freq}min")

@@ -199,9 +199,7 @@ def test_lynch_mapping_declares_diabetes_type() -> None:
     # mapping *behaviour* is covered by test_raw_column_mapped_to_canonical; here we
     # just assert lynch declares it (instantiating the loader would load raw data).
     assert Lynch2022DataLoader.DEMOGRAPHIC_COLUMN_MAP == {"type": "diabetes_type"}
-    assert Lynch2022DataLoader.DEMOGRAPHIC_VALUE_MAP == {
-        "diabetes_type": {"1": "t1d", "2": "t1d"}
-    }
+    assert Lynch2022DataLoader.DEMOGRAPHIC_VALUE_MAP == {"diabetes_type": {"1": "t1d"}}
 
 
 def _persisted_loader(cache_manager, processed_data, **loader_kwargs):
