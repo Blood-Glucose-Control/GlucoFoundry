@@ -107,3 +107,24 @@ def test_input_frame_is_not_modified(frame):
     impute_missing_values(frame, columns=ALL_COLUMNS)
 
     pd.testing.assert_frame_equal(frame, before)
+
+
+@pytest.mark.parametrize(
+    "covariates",
+    [[STEPS, IOB], [HR, IOB], [IOB, STEPS], [IOB, HR]],
+)
+def test_combining_patients_leaves_a_ruleless_covariate_alone(frame, covariates):
+    """TTM's dict input passes every covariate to the imputer in one call."""
+    from src.data.preprocessing.split_or_combine_patients import (
+        reduce_features_multi_patient,
+    )
+
+    # Positional: 5-minute data, covariates, target.
+    combined = reduce_features_multi_patient(
+        {"p1": frame, "p2": frame}, 5, covariates, [BG]
+    )
+
+    for patient_id in ("p1", "p2"):
+        rows = combined[combined["id"] == patient_id]
+        np.testing.assert_array_equal(rows[IOB].to_numpy(), frame[IOB].to_numpy())
+        assert rows[BG].iloc[2] == pytest.approx(7.0)
