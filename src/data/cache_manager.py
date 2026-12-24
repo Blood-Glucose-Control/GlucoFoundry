@@ -128,20 +128,11 @@ PROCESSING_LOCK_FILE = ".lock"
 SUPERSEDED_MARKER = "SUPERSEDED_AT"
 #: How long a superseded snapshot is kept for readers that resolved it earlier.
 SNAPSHOT_RETENTION_SECONDS = 24 * 60 * 60
-#: Files a pre-snapshot processed cache kept directly in the policy directory.
-_LEGACY_PROCESSED_PATTERNS = (
-    "*_full.csv",
-    "*_full.parquet",
-    "patient_timeseries_parquet",
-    ".metabonet_train_cache_complete",
-    PATIENT_TABLES_DIRNAME,
-)
 # Per lock file: a thread lock (reentrant, so a thread holding it can publish)
 # and, while held, the open descriptor carrying the flock and its depth.
 _lock_registry_guard = threading.Lock()
 _thread_locks: dict[Path, threading.RLock] = {}
 _held_flocks: dict[Path, list[int]] = {}
-_warned_legacy_roots: set[Path] = set()
 
 
 def _drop_inherited_locks() -> None:
@@ -566,7 +557,6 @@ def read_current_snapshot(processed_root: Path) -> ProcessedSnapshot | None:
             (processed_root / CURRENT_SNAPSHOT_FILE).read_text(encoding="utf-8").strip()
         )
     except FileNotFoundError:
-        _warn_legacy_files(processed_root)
         return None
     try:
         _check_path_component(snapshot_id, "Snapshot id")
@@ -617,19 +607,6 @@ def _superseded_at(snapshot_dir: Path) -> float | None:
         return datetime.fromisoformat(text).timestamp()
     except (FileNotFoundError, ValueError):
         return None
-
-
-def _warn_legacy_files(processed_root: Path) -> None:
-    """Point out (once) a pre-snapshot cache that is being ignored."""
-    if processed_root in _warned_legacy_roots or not processed_root.is_dir():
-        return
-    if any(any(processed_root.glob(p)) for p in _LEGACY_PROCESSED_PATTERNS):
-        _warned_legacy_roots.add(processed_root)
-        logger.warning(
-            f"Ignoring processed files in {processed_root} written before processed "
-            "snapshots; the dataset will be reprocessed. Delete those files once a "
-            f"snapshot exists under {processed_root / SNAPSHOTS_DIRNAME}."
-        )
 
 
 class CacheManager:
