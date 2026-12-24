@@ -106,12 +106,18 @@ def spread_extended_boluses(patient_df: pd.DataFrame, freq_mins: int) -> pd.Data
     ``square`` bolus, evenly over a set time. The recorded (delivered) amount is
     split into equal shares over the whole ``freq_mins`` steps its duration
     covers, as basal rollover counts them: the first share goes on the bolus's
-    own row, each later share on a new row one step after the last. A duration
-    shorter than two steps delivers in the bolus's own step.
+    own row, each later share on a new row one grid step after the last. A
+    duration shorter than two steps delivers in the bolus's own step.
+
+    The later rows are stamped with grid times, counted from the step the
+    bolus's own row is resampled into. Stamping them at the bolus time plus
+    whole steps would not do: resampling rounds a time exactly half-way between
+    two steps to the even one, so a bolus at hh:02:30 and its share at hh:07:30
+    round in opposite directions and shares pair up in every second step.
 
     The new rows carry only ``patient_id`` and ``dose_units``. Shares that fall
-    after the patient's last record are left out, as a basal rate stops at the
-    end of the data.
+    after the step of the patient's last record are left out, as a basal rate
+    stops at the end of the data.
 
     Args:
         patient_df: One patient's frame from :func:`data_translation` (datetime
@@ -163,8 +169,11 @@ def spread_extended_boluses(patient_df: pd.DataFrame, freq_mins: int) -> pd.Data
     later = steps - 1
     if not later.any():
         return df
+    # Same rounding as the resampling in preprocessing/sampling.py.
+    freq = f"{freq_mins}min"
+    first_step = df.index[is_extended].round(freq)
     step_number = np.concatenate([np.arange(1, n) for n in steps])
-    times = np.repeat(df.index[is_extended], later) + pd.to_timedelta(
+    times = np.repeat(first_step, later) + pd.to_timedelta(
         step_number * freq_mins, unit="min"
     )
     added = pd.DataFrame(
@@ -174,7 +183,7 @@ def spread_extended_boluses(patient_df: pd.DataFrame, freq_mins: int) -> pd.Data
         },
         index=pd.DatetimeIndex(times, name=df.index.name),
     )
-    added = added[added.index <= df.index.max()]
+    added = added[added.index <= df.index.max().round(freq)]
     return pd.concat([df, added]).sort_index(kind="stable")
 
 

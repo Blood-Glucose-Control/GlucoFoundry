@@ -26,7 +26,7 @@ cache/data/aleppo_2017/raw/
         ...            (other pipe-separated tables)
 ```
 
-The loader imports every `*.txt` table in `Data Tables/` into `cache/data/aleppo_2017/aleppo.db` (SQLite), writes one CSV per patient to `cache/data/aleppo_2017/interim/`, then processes those into `cache/data/aleppo_2017/processed/<policy>/ale_<id>_full.csv`. Only the bolus, wizard, CGM and basal tables feed the output, with the upload table read for each bolus's data source.
+The loader imports every `*.txt` table in `Data Tables/` into `cache/data/aleppo_2017/aleppo.db` (SQLite), writes one CSV per patient to `cache/data/aleppo_2017/interim/`, then processes those into a snapshot under `cache/data/aleppo_2017/processed/<policy>/snapshots/` (see `docs/cache-system.md`). Only the bolus, wizard, CGM and basal tables feed the output, with the upload table read for each bolus's data source.
 
 ## Usage
 
@@ -71,9 +71,11 @@ A pump can deliver part of a bolus slowly: the extended part of a `dual/square` 
 
 - The recorded (delivered) `Extended` amount is used, not `ExpectedExtended`: a cancelled bolus records what was actually delivered.
 - `HDeviceBolus.Duration` is the time the delivery took. The dataset's `ReadMe.rtf` gives its unit by upload source (`HDeviceUploads.DataSource`): milliseconds for Tidepool uploads (`dual/square` and `square`) and minutes for Diasend uploads (`Combination`). The loader converts both to minutes. Every extended bolus in the release has a duration, from 6 seconds to 480 minutes (mean 66 minutes). An extended bolus with no duration, or from a source whose unit is not stated, stops processing with an error.
-- The amount is split into equal shares over the whole 5-minute steps the duration covers (`floor(duration / 5)`, the count basal rollover uses, and at least one). The first share is added at the bolus time, with any immediate part, and each later share one step after the last. A duration shorter than 10 minutes therefore delivers in the bolus's own step. Example: patient 229, 2020-01-13 18:20:27, a `dual/square` bolus of 2.50 U immediately and 0.70 U over 60 minutes gives 2.50 + 0.058 U at 18:20 and 0.058 U in each of the next eleven steps.
-- Shares that fall after the patient's last kept record are left out, as a basal rate stops at the end of the data. An extended bolus that starts before the kept period is left out with the other records before it.
+- The amount is split into equal shares over the whole 5-minute steps the duration covers (`floor(duration / 5)`, the count basal rollover uses, and at least one). The first share is added at the bolus time, with any immediate part, and each later share one grid step after the last, counted from the step the bolus itself falls in. A duration shorter than 10 minutes therefore delivers in the bolus's own step. Example: patient 229, 2020-01-13 18:20:27, a `dual/square` bolus of 2.50 U immediately and 0.70 U over 60 minutes gives 2.50 + 0.058 U at 18:20 and 0.058 U in each of the next eleven steps.
+- Shares that fall after the step of the patient's last kept record are left out, as a basal rate stops at the end of the data. An extended bolus that starts before the kept period is left out with the other records before it.
 - `extendedBolus` still holds the whole recorded amount at the bolus start.
+- **`Combination` boluses are almost all treated as immediate.** Of the 1,060 `Combination` boluses after enrollment (Diasend uploads, 10 patients), only 4 record an `Extended` amount (8.96 U), and those are spread. The other 1,056 (8 patients, 3,913 U) have a `Duration` of 6 to 360 minutes but no `Extended` amount: the whole dose is in `Normal`. The dataset does not say whether `Normal` there includes a part delivered over the duration, so the loader does not split it, and the whole amount enters `dose_units` at the bolus time, as before.
+- **Re-uploaded copies are counted twice.** `HDeviceBolus` holds 3,376 records after enrollment that are exact copies of another record (same patient, time, type, amounts and duration, under a different upload), carrying 7,460 U of immediate and 346 U of extended insulin (the extended copies are in 4 patients). The loader does not remove them, so the totals above and `dose_units` include them. This predates the extended-bolus handling; see #282.
 
 ## Citation
 

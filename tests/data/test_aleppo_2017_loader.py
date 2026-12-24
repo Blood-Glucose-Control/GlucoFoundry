@@ -158,7 +158,10 @@ def test_dual_square_bolus_adds_immediate_part_at_once_and_spreads_the_rest():
     # the extended 0.7 U; the other eleven twelfths follow at 5-minute steps.
     assert spread["dose_units"].loc[BOLUS_TIME] == pytest.approx(2.5 + 0.7 / 12)
     added = _added_dose(spread, before)
-    expected_times = [BOLUS_TIME + pd.Timedelta(minutes=5 * k) for k in range(12)]
+    first_step = BOLUS_TIME.round("5min")
+    expected_times = [BOLUS_TIME] + [
+        first_step + pd.Timedelta(minutes=5 * k) for k in range(1, 12)
+    ]
     assert added.index.tolist() == expected_times
     assert added.to_numpy() == pytest.approx(np.full(12, 0.7 / 12))
     assert spread["dose_units"].sum() == pytest.approx(before["dose_units"].sum() + 0.7)
@@ -170,8 +173,9 @@ def test_square_bolus_adds_only_the_spread_part():
     spread = spread_extended_boluses(before, freq_mins=5)
 
     added = _added_dose(spread, before)
-    assert added.index.tolist() == [
-        BOLUS_TIME + pd.Timedelta(minutes=5 * k) for k in range(6)
+    first_step = BOLUS_TIME.round("5min")
+    assert added.index.tolist() == [BOLUS_TIME] + [
+        first_step + pd.Timedelta(minutes=5 * k) for k in range(1, 6)
     ]
     assert added.to_numpy() == pytest.approx(np.full(6, 0.2))
     assert spread["dose_units"].sum() == pytest.approx(before["dose_units"].sum() + 1.2)
@@ -312,6 +316,47 @@ def test_processed_patient_has_the_extended_part_on_the_grid_and_in_iob():
     assert with_extended["iob"].loc[steps[-1]] > without["iob"].loc[steps[-1]] + 0.5
     assert "bolusDurationMins" not in with_extended.columns
     assert with_extended["extendedBolus"].sum() == pytest.approx(1.2)
+
+
+@pytest.mark.parametrize("offset", ["32min 30s", "37min 30s", "31min 7s"])
+def test_extended_part_lands_once_in_each_grid_step(offset):
+    """A bolus stamped exactly half-way between two grid steps rounds to the
+    even one. Its later shares must follow that step one by one, not be
+    rounded again on their own (which pairs them up in every second step)."""
+    at = START + pd.Timedelta(offset)
+    without = process_one_patient(
+        pd.concat(
+            [_patient_frame(140), _bolus_row(140, "square", np.nan, 0.0, 60.0, at=at)],
+            ignore_index=True,
+        )
+    )
+    with_extended = process_one_patient(
+        pd.concat(
+            [_patient_frame(140), _bolus_row(140, "square", np.nan, 1.2, 60.0, at=at)],
+            ignore_index=True,
+        )
+    )
+    assert without is not None and with_extended is not None
+
+    added = with_extended["dose_units"] - without["dose_units"]
+    steps = pd.date_range(at.round("5min"), periods=12, freq="5min")
+    assert added.loc[steps].to_numpy() == pytest.approx(np.full(12, 0.1))
+    assert added.drop(steps).abs().max() == pytest.approx(0.0)
+
+
+def test_later_shares_sit_on_the_grid_steps_after_the_bolus():
+    at = START + pd.Timedelta("32min 30s")
+    before = _translated(_bolus_row(140, "square", np.nan, 0.6, 30.0, at=at))
+
+    spread = spread_extended_boluses(before, freq_mins=5)
+
+    added = _added_dose(spread, before)
+    first_step = at.round("5min")
+    expected_times = [at] + [
+        first_step + pd.Timedelta(minutes=5 * k) for k in range(1, 6)
+    ]
+    assert added.index.tolist() == expected_times
+    assert added.to_numpy() == pytest.approx(np.full(6, 0.1))
 
 
 def _bolus_duration_db(tmp_path: Path) -> Path:
