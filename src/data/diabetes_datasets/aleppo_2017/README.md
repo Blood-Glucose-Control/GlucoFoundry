@@ -26,7 +26,7 @@ cache/data/aleppo_2017/raw/
         ...            (other pipe-separated tables)
 ```
 
-The loader imports every `*.txt` table in `Data Tables/` into `cache/data/aleppo_2017/aleppo.db` (SQLite), writes one CSV per patient to `cache/data/aleppo_2017/interim/`, then processes those into `cache/data/aleppo_2017/processed/<policy>/ale_<id>_full.csv`. Only the bolus, wizard, CGM and basal tables feed the output.
+The loader imports every `*.txt` table in `Data Tables/` into `cache/data/aleppo_2017/aleppo.db` (SQLite), writes one CSV per patient to `cache/data/aleppo_2017/interim/`, then processes those into `cache/data/aleppo_2017/processed/<policy>/ale_<id>_full.csv`. Only the bolus, wizard, CGM and basal tables feed the output, with the upload table read for each bolus's data source.
 
 ## Usage
 
@@ -46,8 +46,8 @@ data = loader.processed_data  # dict[patient_id, DataFrame]
 | patient_id | `ale_<PtID>` (e.g. `ale_140`) |
 | msg_type | Source table of the first record in the bin: `cgm`, `bolus`, `basal` or `wizard` |
 | bg_mM | CGM glucose (mmol/L), converted from mg/dL; CGM records only (calibrations excluded) |
-| dose_units | Insulin (U): normal bolus plus basal delivery rolled over each basal duration |
-| bolusType, extendedBolus | Raw pump bolus type and extended bolus units (extended units are not added to `dose_units`) |
+| dose_units | Insulin (U): the immediate part of each bolus, the extended part spread over its delivery time (see Notes), and basal delivery rolled over each basal duration |
+| bolusType, extendedBolus | Raw pump bolus type, and the recorded extended bolus units at the bolus start. These units are already in `dose_units`: do not add the two columns |
 | carbohydrate_g | Bolus-wizard carb input (g) |
 | bgInput, cr, isf | Raw bolus-wizard BG input, carb ratio and insulin sensitivity |
 | rate, basal_duration_mins | Basal rate (U/hr; 0 during pump suspends) and basal duration (min) |
@@ -63,7 +63,17 @@ Records are binned to the grid: glucose is averaged, carbohydrates and insulin d
 - Raw tables store days from enrollment plus device time of day; the loader adds the day offset to a 2020-01-01 base date, so dates are not real calendar dates.
 - Records before enrollment (the run-in period) are excluded.
 - For each patient only the period where all of their record types overlap is kept, and days with more than 6 hours of consecutive missing glucose are dropped.
-- Existing files in `interim/` and `processed/` are reused; delete them to rebuild from the raw tables.
+- Existing files in `interim/` and `processed/` are reused; delete them to rebuild from the raw tables. Interim files written before the loader selected bolus durations have no `bolusDurationMins` column and are rejected with an error that says to delete `interim/`.
+
+### Extended boluses
+
+A pump can deliver part of a bolus slowly: the extended part of a `dual/square` or `Combination` bolus, and all of a `square` bolus. After enrollment the raw `HDeviceBolus` table holds 1,075,785 U of immediate (`Normal`) and 50,111 U of extended (`Extended`) insulin; 16,374 boluses from 144 patients have an extended part, and 3,774 of them have no immediate part at all.
+
+- The recorded (delivered) `Extended` amount is used, not `ExpectedExtended`: a cancelled bolus records what was actually delivered.
+- `HDeviceBolus.Duration` is the time the delivery took. The dataset's `ReadMe.rtf` gives its unit by upload source (`HDeviceUploads.DataSource`): milliseconds for Tidepool uploads (`dual/square` and `square`) and minutes for Diasend uploads (`Combination`). The loader converts both to minutes. Every extended bolus in the release has a duration, from 6 seconds to 480 minutes (mean 66 minutes). An extended bolus with no duration, or from a source whose unit is not stated, stops processing with an error.
+- The amount is split into equal shares over the whole 5-minute steps the duration covers (`floor(duration / 5)`, the count basal rollover uses, and at least one). The first share is added at the bolus time, with any immediate part, and each later share one step after the last. A duration shorter than 10 minutes therefore delivers in the bolus's own step. Example: patient 229, 2020-01-13 18:20:27, a `dual/square` bolus of 2.50 U immediately and 0.70 U over 60 minutes gives 2.50 + 0.058 U at 18:20 and 0.058 U in each of the next eleven steps.
+- Shares that fall after the patient's last kept record are left out, as a basal rate stops at the end of the data. An extended bolus that starts before the kept period is left out with the other records before it.
+- `extendedBolus` still holds the whole recorded amount at the bolus start.
 
 ## Citation
 

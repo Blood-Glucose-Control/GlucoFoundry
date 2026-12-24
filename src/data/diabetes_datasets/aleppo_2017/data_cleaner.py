@@ -7,6 +7,7 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from datetime import timedelta
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 from pydantic import BaseModel
 
@@ -31,8 +32,12 @@ class PreprocessConfig(BaseModel):
 
 default_config = PreprocessConfig()
 
+# Interim column: minutes over which a bolus was delivered (see preprocess.py).
+# spread_extended_boluses() uses it and removes it, so it is not an output column.
+BOLUS_DURATION_MINS = "bolusDurationMins"
 
-# 	pid	date	tableType	bolusType	normalBolus	expectedNormalBolus	extendedBolus	expectedExtendedBolus	bgInput	foodG	iob	cr	isf	bgMgdl	rate	suprBasalType	suprRate
+
+# 	pid	date	tableType	bolusType	normalBolus	expectedNormalBolus	extendedBolus	expectedExtendedBolus	bolusDurationMins	bgInput	foodG	iob	cr	isf	bgMgdl	rate	suprBasalType	suprRate
 def data_translation(df_raw: pd.DataFrame) -> pd.DataFrame:
     """
     'pid' -> patient_id
@@ -43,6 +48,7 @@ def data_translation(df_raw: pd.DataFrame) -> pd.DataFrame:
     'expectedNormal'
     'extended': Number of units for extended delivery
     'expectedExtended'
+    'bolusDurationMins': Minutes over which the bolus was delivered (kept as is)
     'bgInput' -> Blood glucose as inputted into wizard in mg
     'carbInput' -> Carbohydrates as inputted into wizard in mg
     'iob': Units of insulin on board
@@ -51,6 +57,12 @@ def data_translation(df_raw: pd.DataFrame) -> pd.DataFrame:
     'recordType': CGM | CALIBRATION
     'glucoseValue' -> bg_mM
     """
+    if BOLUS_DURATION_MINS not in df_raw.columns:
+        raise ValueError(
+            f"Aleppo interim data has no {BOLUS_DURATION_MINS} column. The interim "
+            "files were written before extended boluses were added to dose_units: "
+            "delete cache/data/aleppo_2017/interim and rebuild from the raw tables."
+        )
     df = df_raw.copy()
     # TODO: Rename to the correct column names
     df = df.rename(
@@ -85,6 +97,85 @@ def data_translation(df_raw: pd.DataFrame) -> pd.DataFrame:
     df[ColumnNames.BG.value] = mg_dl_to_mmol_l(df[ColumnNames.BG.value])
 
     return df
+
+
+def spread_extended_boluses(patient_df: pd.DataFrame, freq_mins: int) -> pd.DataFrame:
+    """Add each extended bolus to ``dose_units``, spread over its delivery time.
+
+    A pump delivers the extended part of a ``dual/square`` bolus, and all of a
+    ``square`` bolus, evenly over a set time. The recorded (delivered) amount is
+    split into equal shares over the whole ``freq_mins`` steps its duration
+    covers, as basal rollover counts them: the first share goes on the bolus's
+    own row, each later share on a new row one step after the last. A duration
+    shorter than two steps delivers in the bolus's own step.
+
+    The new rows carry only ``patient_id`` and ``dose_units``. Shares that fall
+    after the patient's last record are left out, as a basal rate stops at the
+    end of the data.
+
+    Args:
+        patient_df: One patient's frame from :func:`data_translation` (datetime
+            index), with ``dose_units`` holding the immediate bolus amounts.
+        freq_mins: Step of the grid the frame will be resampled to, in minutes.
+
+    Returns:
+        A copy in time order, without the ``bolusDurationMins`` column;
+        ``extendedBolus`` keeps the recorded amounts.
+
+    Raises:
+        ValueError: If ``freq_mins`` is not positive, or an extended bolus has
+            no delivery time.
+    """
+    if freq_mins <= 0:
+        raise ValueError(f"freq_mins must be a positive number of minutes: {freq_mins}")
+
+    dose_col = ColumnNames.DOSE_UNITS.value
+    df = patient_df.drop(columns=[BOLUS_DURATION_MINS])
+    extended = pd.to_numeric(patient_df[ColumnNames.EXTENDED_BOLUS.value]).to_numpy(
+        dtype=float
+    )
+    is_extended = extended > 0
+    if not is_extended.any():
+        return df
+
+    amounts = extended[is_extended]
+    durations = pd.to_numeric(patient_df[BOLUS_DURATION_MINS]).to_numpy(dtype=float)[
+        is_extended
+    ]
+    missing = np.isnan(durations) | (durations < 0)
+    if missing.any():
+        pid = patient_df[ColumnNames.P_NUM.value].iloc[0]
+        raise ValueError(
+            f"Aleppo patient {pid}: {int(missing.sum())} extended bolus(es) with "
+            "no delivery time (a missing or negative duration, or an upload "
+            "source whose duration unit the dataset does not state)."
+        )
+
+    steps = np.maximum(1, np.floor(durations / freq_mins)).astype(int)
+    shares = amounts / steps
+
+    # First share: on the bolus's own row, with any immediate part.
+    dose = pd.to_numeric(df[dose_col]).to_numpy(dtype=float, copy=True)
+    dose[is_extended] = np.nan_to_num(dose[is_extended]) + shares
+    df[dose_col] = dose
+
+    # Later shares: one new row per step.
+    later = steps - 1
+    if not later.any():
+        return df
+    step_number = np.concatenate([np.arange(1, n) for n in steps])
+    times = np.repeat(df.index[is_extended], later) + pd.to_timedelta(
+        step_number * freq_mins, unit="min"
+    )
+    added = pd.DataFrame(
+        {
+            ColumnNames.P_NUM.value: patient_df[ColumnNames.P_NUM.value].iloc[0],
+            dose_col: np.repeat(shares, later),
+        },
+        index=pd.DatetimeIndex(times, name=df.index.name),
+    )
+    added = added[added.index <= df.index.max()]
+    return pd.concat([df, added]).sort_index(kind="stable")
 
 
 def keep_overlapping_data(patient_df: pd.DataFrame) -> pd.DataFrame | None:
@@ -142,8 +233,9 @@ def process_one_patient(
     Process the raw data for one patient:
         1. Translate the data (columns and units)
         2. Keep overlapping data (for bolus, wizard, cgm and basal)
-        3. Rollover basal rate to the next few rows if the rate is not null
-        4. preprocessing_pipeline (This include resampling and deriving cob and iob)
+        3. Spread each extended bolus over its delivery time into dose_units
+        4. Rollover basal rate to the next few rows if the rate is not null
+        5. preprocessing_pipeline (This include resampling and deriving cob and iob)
     """
     HOURS_OF_CONSECUTIVE_NAN_VALUES = 6
     df = df_raw.copy()
@@ -170,9 +262,19 @@ def process_one_patient(
         logger.info(f"Number of rows with carbohydrate intake: {len(carb_rows)}")
         logger.info(f"Number of rows with bolus: {len(bolus)}")
 
+    # Extended boluses enter dose_units over their delivery time. The step is
+    # taken from the recorded rows, before any are added, and handed on so the
+    # resampling grid is the one those rows give.
+    freq_mins = get_most_common_time_interval(df)
+    df = spread_extended_boluses(df, freq_mins)
+
     # Resampling to constant interval, rollover basal rate and derive cob and iob
     df = preprocessing_pipeline(
-        pid, df, use_aggregation=True, basal_delivery_type="temp"
+        pid,
+        df,
+        use_aggregation=True,
+        basal_delivery_type="temp",
+        freq_mins=freq_mins,
     )
 
     # Drop days with more than 6 hours of consecutive NaN values
