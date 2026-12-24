@@ -156,3 +156,41 @@ def test_moment_predict_batch_with_covariates(monkeypatch, patched_moment_import
     assert len(preds) == 3
     # contexts shape: [batch, time, channels] with target+covariate => 2 channels
     assert all(len(s) == 3 and s[2] == 2 for s in seen_shapes)
+
+
+def _rolling_window_starts(patched_moment_import, **settings) -> list[int]:
+    """Where each training window starts in a 200-step series.
+
+    The series counts up from 0, so a window's first value is its start. It
+    ends before midnight, so there is no night to split on and the windows
+    are rolled.
+    """
+    model = MomentForecaster(
+        MomentConfig(
+            model_path="AutonLab/MOMENT-1-small",
+            context_length=16,
+            forecast_length=4,
+            use_cpu=True,
+            **settings,
+        )
+    )
+    series = pd.DataFrame(
+        {"bg_mM": np.arange(200, dtype=float)},
+        index=pd.date_range("2024-01-01 06:00", periods=200, freq="5min"),
+    )
+    pairs = model._get_context_target_pairs({"p1": series})
+    return [int(context[0, 0]) for context, _ in pairs]
+
+
+def test_moment_windows_step_by_the_forecast_length_by_default(patched_moment_import):
+    assert _rolling_window_starts(patched_moment_import) == list(range(0, 181, 4))
+
+
+def test_moment_window_stride_sets_the_step(patched_moment_import):
+    starts = _rolling_window_starts(patched_moment_import, window_stride=8)
+    assert starts == list(range(0, 181, 8))
+
+
+def test_moment_max_train_windows_caps_the_windows(patched_moment_import):
+    starts = _rolling_window_starts(patched_moment_import, max_train_windows=5)
+    assert starts == [0, 4, 8, 12, 16]

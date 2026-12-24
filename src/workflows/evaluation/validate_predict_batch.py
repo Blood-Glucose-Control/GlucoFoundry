@@ -67,6 +67,7 @@ from typing import Dict, List, Optional
 import numpy as np
 import pandas as pd
 
+from ...config.schemas import MODEL_REGISTRY
 from ...data.utils import get_patient_column
 from ...data.versioning.dataset_registry import DatasetRegistry
 from ...experiments.registry import get_episode_builder
@@ -350,16 +351,7 @@ def parse_arguments() -> argparse.Namespace:
         "--model",
         type=str,
         default="ttm",
-        choices=[
-            "sundial",
-            "ttm",
-            "chronos2",
-            "moirai",
-            "timegrad",
-            "timesfm",
-            "tide",
-            "toto",
-        ],
+        choices=sorted(MODEL_REGISTRY),
     )
     parser.add_argument(
         "--model-config", type=str, default=None, help="Path to model config YAML file"

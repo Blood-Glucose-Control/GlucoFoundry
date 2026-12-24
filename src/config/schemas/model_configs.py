@@ -872,7 +872,8 @@ def _entry(
 
 
 #: Every model type the workflows can build. Adding a model means adding its
-#: entry here; nothing else lists the model types.
+#: entry here: the command-line choices and the generated schema files are
+#: read from this registry.
 MODEL_REGISTRY: dict[str, ModelEntry] = {
     "baselines": _entry(
         BaselinesModelConfigSchema,

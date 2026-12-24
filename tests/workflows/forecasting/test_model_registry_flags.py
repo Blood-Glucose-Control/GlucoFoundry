@@ -45,18 +45,16 @@ def _model_class(forecaster: str) -> tuple[ast.Module, ast.ClassDef]:
     )
 
 
-def _supports_zero_shot(forecaster: str) -> ast.expr:
-    """What the model class's ``supports_zero_shot`` property returns.
+def _supports_zero_shot(forecaster: str) -> ast.FunctionDef:
+    """The model class's ``supports_zero_shot``.
 
-    A class without the property takes it from its base class, which is
-    another registered model (Moirai 2 from Moirai).
+    A class without one takes it from its base class, which is another
+    registered model (Moirai 2 from Moirai).
     """
     _, model_class = _model_class(forecaster)
     for node in model_class.body:
         if isinstance(node, ast.FunctionDef) and node.name == "supports_zero_shot":
-            (returned,) = [n for n in ast.walk(node) if isinstance(n, ast.Return)]
-            assert returned.value is not None
-            return returned.value
+            return node
     (base,) = [
         entry.forecaster
         for entry in MODEL_REGISTRY.values()
@@ -67,18 +65,45 @@ def _supports_zero_shot(forecaster: str) -> ast.expr:
 
 
 @pytest.mark.parametrize("model_type", sorted(MODEL_REGISTRY))
+def test_supports_zero_shot_is_a_property(model_type: str) -> None:
+    """The workflows read it as an attribute, so a plain method is always true."""
+    function = _supports_zero_shot(MODEL_REGISTRY[model_type].forecaster)
+    assert "property" in {ast.unparse(d) for d in function.decorator_list}
+
+
+@pytest.mark.parametrize("model_type", sorted(MODEL_REGISTRY))
 def test_zero_shot_is_the_model_classs_supports_zero_shot(model_type: str) -> None:
     entry = MODEL_REGISTRY[model_type]
-    returned = _supports_zero_shot(entry.forecaster)
+    function = _supports_zero_shot(entry.forecaster)
+    (returned,) = [n.value for n in ast.walk(function) if isinstance(n, ast.Return)]
 
     if model_type in DECIDED_PER_CONFIG:
         assert not isinstance(returned, ast.Constant)
         assert entry.zero_shot is False
     else:
-        assert isinstance(returned, ast.Constant), ast.unparse(returned)
+        assert isinstance(returned, ast.Constant), ast.dump(returned)
         assert entry.zero_shot is returned.value
 
 
 def test_load_with_config_is_set_for_the_models_that_load_with_one() -> None:
     flagged = {name for name, entry in MODEL_REGISTRY.items() if entry.load_with_config}
     assert flagged == LOADED_WITH_A_CONFIG
+
+
+@pytest.mark.parametrize("model_type", sorted(MODEL_REGISTRY))
+def test_every_command_line_takes_every_model_type(
+    model_type: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A model added to the registry needs no other list changed."""
+    from experiments.nocturnal import run_evaluation
+    from src.workflows.evaluation import validate_predict_batch
+    from src.workflows.forecasting import pipeline
+
+    args = pipeline.build_cli_parser().parse_args(
+        ["--model-type", model_type, "--datasets", "a_dataset"]
+    )
+    assert args.model_type == model_type
+
+    monkeypatch.setattr("sys.argv", ["prog", "--model", model_type])
+    assert run_evaluation.parse_arguments().model == model_type
+    assert validate_predict_batch.parse_arguments().model == model_type

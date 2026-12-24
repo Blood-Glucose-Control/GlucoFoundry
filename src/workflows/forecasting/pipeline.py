@@ -23,6 +23,7 @@ from typing import Any, Dict, Optional, Tuple
 
 import pandas as pd
 
+from ...config.schemas import MODEL_REGISTRY
 from ...config.schemas.workflow_configs import validate_forecasting_workflow_request
 from ...data.preprocessing.dataset_combiner import (
     combine_datasets_for_training,
@@ -418,8 +419,9 @@ def step4_zero_shot_evaluation(
         training_columns: Column names from training data
         config_dir: Holdout config directory
         output_dir: Output directory
-        batch_size: Batch size override (None defers to YAML, then to the
-            inference default)
+        batch_size: Batch size override. None defers to the YAML when one is
+            given: a YAML that sets no batch size carries the model's own
+            default. Without a YAML, None gives the inference default.
         model_config_overrides: Optional dict of model-specific config from YAML
 
     Returns:
@@ -894,16 +896,7 @@ Workflow Steps:
   6. Load model from checkpoint (verify save/load works)
   7. Resume training on loaded model
 
-Supported Model Types:
-  - ttm: IBM Granite TTM (TinyTimeMixer)
-  - chronos2: AutoGluon Chronos-2
-  - moment: AutonLab MOMENT
-  - timesfm: Google TimesFM 2.0 (500M)
-  - timegrad: TimeGrad (GRU + diffusion, trains from scratch)
-  - tide: TiDE (Time-series Dense Encoder, trains from scratch via AutoGluon)
-  - tsmixer: TSMixer (all-MLP forecaster via Darts, trains from scratch)
-
-Step 4 is auto-skipped for from-scratch models like timegrad, tide, tsmixer.
+Step 4 is skipped for a model that trains from scratch.
 
 Each evaluation phase (4, 5, 6, 7) generates predictions and plots
 stored in separate subdirectories for comparison.
@@ -913,23 +906,7 @@ stored in separate subdirectories for comparison.
         "--model-type",
         type=str,
         default="ttm",
-        choices=[
-            "ttm",
-            "chronos2",
-            "moment",
-            "timesfm",
-            "timegrad",
-            "tide",
-            "toto",
-            "moirai",
-            "moirai2",
-            "naive_baseline",
-            "statistical",
-            "deepar",
-            "patchtst",
-            "tft",
-            "tsmixer",
-        ],
+        choices=sorted(MODEL_REGISTRY),
         help="Type of model to use (default: ttm)",
     )
     parser.add_argument(
@@ -970,7 +947,11 @@ stored in separate subdirectories for comparison.
         "--batch-size",
         type=int,
         default=None,
-        help="Batch size for training and inference (default: from the YAML config, else the model's own default for training and 2048 for inference)",
+        help=(
+            "Batch size for training and inference. Default: the YAML config's, "
+            "or the model's own default if the YAML sets none. Without a YAML: "
+            "the model's own default for training and 2048 for inference."
+        ),
     )
     parser.add_argument(
         "--model-config",

@@ -34,6 +34,12 @@ fills in the rest, and the config class is built from the result. A setting
 the schema does not declare is an error. A setting given as `None` counts as
 not given.
 
+One case differs: `create_model_and_config` with a checkpoint of a model whose
+`load_with_config` is false. That model keeps the config saved with it. The
+given settings are set on that config without being validated, a setting the
+config does not have is dropped, and the saved batch size stays unless one is
+given.
+
 A caller that has settings from several places merges them itself, with later
 ones winning: for example the YAML's settings, then the command-line
 overrides. Model YAML files are read with `load_model_config_from_yaml`, which

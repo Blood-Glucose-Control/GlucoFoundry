@@ -172,8 +172,15 @@ def create_model_and_config(
 
     With a *checkpoint* the saved model is loaded. Without one, a pretrained
     model is built for zero-shot prediction and any other model is built to be
-    trained. A loaded or zero-shot model only predicts, so it gets
-    ``INFERENCE_BATCH_SIZE`` unless a batch size is given.
+    trained.
+
+    A zero-shot model only predicts, so it gets ``INFERENCE_BATCH_SIZE`` unless
+    a batch size is given. So does a loaded model whose ``load()`` takes a
+    config (``ModelEntry.load_with_config``), except the Moirai models, which
+    restore their saved config all the same. Any other loaded model keeps the
+    config saved with it: the given settings are set on that config without
+    being validated, one it does not have is dropped, and its batch size stays
+    as saved unless one is given.
     """
     given = {name: value for name, value in settings.items() if value is not None}
     for_inference = {

@@ -64,6 +64,7 @@ from experiments.nocturnal.storage import (
     write_episode_demographics,
     write_nocturnal_results,
 )
+from src.config.schemas import MODEL_REGISTRY
 from src.data.utils import get_patient_column
 from src.data.versioning.dataset_registry import DatasetRegistry
 from src.experiments.registry import get_experiment_paths
@@ -179,26 +180,7 @@ def parse_arguments() -> argparse.Namespace:
         "--model",
         type=str,
         default="ttm",
-        choices=[
-            "sundial",
-            "ttm",
-            "chronos2",
-            "moirai",
-            "moment",
-            "timegrad",
-            "timesfm",
-            "tide",
-            "toto",
-            "naive_baseline",
-            "statistical",
-            "deepar",
-            "patchtst",
-            "tft",
-            "tsmixer",
-            "gbm",
-            "moirai2",
-            "timesfm3",
-        ],
+        choices=sorted(MODEL_REGISTRY),
         help="Model type to use for evaluation",
     )
     parser.add_argument(

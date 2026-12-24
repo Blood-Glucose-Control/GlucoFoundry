@@ -19,9 +19,7 @@ the ``_convert`` signatures are identical across the three wrappers) and swappin
       well-formed training signal for LoRA adaptation. Full multi-token
       alignment is a documented refinement (see the scoping run-book).
 
-The extra config attributes (``variant`` + LoRA knobs) are read via ``getattr``
-with defaults, so a plain ``MoiraiConfig`` works (its ``__init__`` silently drops
-unknown keys); the sweep objective sets them on the config instance.
+The variant and the LoRA settings are fields of ``Moirai2Config``.
 """
 
 from __future__ import annotations
@@ -33,23 +31,21 @@ import torch
 from src.models.moirai.model import MoiraiForecaster, _MoiraiPatchedDataset
 from src.utils.logging_helper import info_print  # type: ignore
 
-from .config import DEFAULT_LORA_TARGETS, Moirai2Config
+from .config import Moirai2Config
 
 
 class Moirai2LoraForecaster(MoiraiForecaster):
     """LoRA fine-tune forecaster for Moirai-2.0 and Moirai-MoE.
 
-    Reads the following attributes from ``config`` (set by the sweep objective):
-
-    * ``variant``: ``"moirai2"`` or ``"moirai_moe"`` (default ``"moirai2"``).
-    * ``lora_r`` / ``lora_alpha`` / ``lora_dropout`` / ``lora_target_modules``.
+    ``config.variant`` is ``"moirai2"`` or ``"moirai_moe"``.
     """
 
     config_class = Moirai2Config
+    config: Moirai2Config
 
     @property
     def variant(self) -> str:
-        return str(getattr(self.config, "variant", "moirai2"))
+        return self.config.variant
 
     def _initialize_model(self) -> Any:
         if not self.config.model_path:
@@ -107,9 +103,6 @@ class Moirai2LoraForecaster(MoiraiForecaster):
             get_peft_model,
         )
 
-        targets = list(
-            getattr(self.config, "lora_target_modules", DEFAULT_LORA_TARGETS)
-        )
         # PEFT suffix-matches target names; the top-level ``in_proj`` / ``out_proj``
         # ResidualBlocks collide with the attention ``self_attn.out_proj`` Linear,
         # so exclude the container blocks by exact name.
@@ -117,10 +110,10 @@ class Moirai2LoraForecaster(MoiraiForecaster):
             n for n, m in module.named_modules() if type(m).__name__ == "ResidualBlock"
         ]
         cfg = LoraConfig(
-            r=int(getattr(self.config, "lora_r", 16)),
-            lora_alpha=int(getattr(self.config, "lora_alpha", 32)),
-            lora_dropout=float(getattr(self.config, "lora_dropout", 0.05)),
-            target_modules=targets,
+            r=self.config.lora_r,
+            lora_alpha=self.config.lora_alpha,
+            lora_dropout=self.config.lora_dropout,
+            target_modules=self.config.lora_target_modules,
             exclude_modules=exclude or None,
             bias="none",
         )
