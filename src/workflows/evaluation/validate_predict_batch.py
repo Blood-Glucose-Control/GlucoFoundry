@@ -418,7 +418,6 @@ def main():
         "context_length": args.context_length,
         "forecast_length": args.forecast_length,
     }
-    model_kwargs.pop("model_type", None)
     model, config = create_model_and_config(
         args.model, checkpoint=args.checkpoint, **model_kwargs
     )

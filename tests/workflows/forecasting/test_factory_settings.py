@@ -33,6 +33,7 @@ from src.workflows.forecasting.modeling import (
     load_model,
     load_model_config_from_yaml,
 )
+from tests.stand_in_models import StandInForecaster, use_stand_in_forecasters
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 MODEL_TYPES = sorted(MODEL_REGISTRY)
@@ -77,28 +78,9 @@ SETTINGS = [
 ]
 
 
-class StandInForecaster:
-    """Takes the place of a model class, which needs the model's packages."""
-
-    def __init__(self, config: Any) -> None:
-        self.config = config
-        self.checkpoint: str | None = None
-
-    @classmethod
-    def load(cls, checkpoint: str, config: Any = None) -> "StandInForecaster":
-        loaded = cls(config)
-        loaded.checkpoint = checkpoint
-        return loaded
-
-
 @pytest.fixture(autouse=True)
 def _stand_in_forecasters(monkeypatch: pytest.MonkeyPatch) -> None:
-    for model_type, entry in MODEL_REGISTRY.items():
-        monkeypatch.setitem(
-            MODEL_REGISTRY,
-            model_type,
-            entry._replace(forecaster=f"{__name__}:StandInForecaster"),
-        )
+    use_stand_in_forecasters(monkeypatch)
 
 
 def _schema_fields(model_type: str) -> dict[str, Any]:

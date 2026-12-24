@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import importlib
-import sys
 from typing import Any, Literal, NamedTuple, Optional
 
 from pydantic import (
@@ -51,7 +50,9 @@ class TSMixerModelConfigSchema(BaseConfigSchema):
     learning_rate: float = Field(default=1e-3, gt=0.0)
     batch_size: int = Field(default=32, gt=0)
     num_epochs: int = Field(default=10, gt=0)
-    quantile_levels: Optional[list[float]] = Field(default=None)
+    quantile_levels: list[float] = Field(
+        default_factory=lambda: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]
+    )
 
     covariate_cols: list[str] = Field(default_factory=list)
     target_col: str = Field(default="bg_mM")
@@ -215,7 +216,7 @@ class MomentModelConfigSchema(BaseConfigSchema):
     target_col: Optional[str] = Field(default="bg_mM")
     interval_mins: Optional[int] = Field(default=5, gt=0)
     window_stride: Optional[int] = Field(default=None, gt=0)
-    max_train_windows: Optional[int] = Field(default=None, gt=0)
+    max_train_windows: int = Field(default=2048, gt=0)
     training_config: Optional[dict[str, Any]] = Field(default=None)
     data_config: Optional[dict[str, Any]] = Field(default=None)
 
@@ -239,7 +240,9 @@ class TotoModelConfigSchema(BaseConfigSchema):
 
     learning_rate: float = Field(default=1e-4, gt=0.0)
     batch_size: int = Field(default=64, gt=0)
-    num_epochs: Optional[int] = Field(default=None, ge=0)
+    # Toto trains for num_epochs if that is above 0, and otherwise for
+    # max_steps (3000 when neither is given).
+    num_epochs: int = Field(default=0, ge=0)
     max_steps: Optional[int] = Field(default=None, gt=0)
     min_lr: float = Field(default=1e-5, ge=0.0)
     warmup_steps: int = Field(default=200, ge=0)
@@ -508,6 +511,8 @@ class StatisticalModelConfigSchema(AutoGluonModelConfigSchema):
 
     model_type: Literal["statistical"] = Field(default="statistical")
     model_name: Literal["AutoARIMA", "Theta", "NPTS"] = Field(default="AutoARIMA")
+    # Seconds per job; AutoGluon forecasts Naive for series left unfit.
+    time_limit: int = Field(default=7200, gt=0)
     autoarima_max_p: int = Field(default=3, gt=0)
     autoarima_max_q: int = Field(default=3, gt=0)
     autoarima_d: Optional[int] = Field(default=None, ge=0)
@@ -826,23 +831,18 @@ class CgmJepaModelConfigSchema(BaseConfigSchema):
 class ModelEntry(NamedTuple):
     """What the factory needs to know about one model type.
 
-    The classes are named as ``"module:Class"`` and imported on use, so the
-    registry itself needs none of the models' packages.
+    The model class is named as ``"module:Class"`` and imported on use, so the
+    registry itself needs none of the models' packages. The model class names
+    its own config class (``config_class``).
     """
 
     schema_type: type[BaseConfigSchema]
-    config: str
     forecaster: str
     #: A pretrained model: it predicts without fitting unless asked to fine-tune.
     zero_shot: bool = False
     #: ``load()`` takes a config built from the caller's settings. Otherwise
     #: the checkpoint's saved config is used.
     load_with_config: bool = False
-
-    def config_class(self) -> type:
-        """The model's config class. Importable without the model's packages."""
-        module_name, _, class_name = self.config.partition(":")
-        return getattr(_import_config_module(module_name), class_name)
 
     def forecaster_class(self) -> type:
         """The model class. Needs the model's packages."""
@@ -858,36 +858,14 @@ class ModelEntry(NamedTuple):
         return getattr(module, class_name)
 
 
-def _import_config_module(module_name: str) -> Any:
-    """Import a model's config module, even without the model's packages.
-
-    A model package's ``__init__`` imports its config module first and its
-    model second, and only the model needs the model's packages. When that
-    second import fails, the config module has still been imported and is
-    usable. A config module that builds on another model's (Moirai 2 on
-    Moirai) gets there in two attempts.
-    """
-    while True:
-        imported_before = len(sys.modules)
-        try:
-            return importlib.import_module(module_name)
-        except ImportError:
-            if module_name in sys.modules:
-                return sys.modules[module_name]
-            if len(sys.modules) == imported_before:
-                raise
-
-
 def _entry(
     schema_type: type[BaseConfigSchema],
     package: str,
-    config: str,
     forecaster: str,
     **flags: bool,
 ) -> ModelEntry:
     return ModelEntry(
         schema_type=schema_type,
-        config=f"src.models.{package}.config:{config}",
         forecaster=f"src.models.{package}.model:{forecaster}",
         **flags,
     )
@@ -899,27 +877,20 @@ MODEL_REGISTRY: dict[str, ModelEntry] = {
     "baselines": _entry(
         BaselinesModelConfigSchema,
         "baselines",
-        "BaselinesConfig",
         "BaselinesForecaster",
     ),
-    "cgm_jepa": _entry(
-        CgmJepaModelConfigSchema, "cgm_jepa", "CgmJepaConfig", "CgmJepaForecaster"
-    ),
+    "cgm_jepa": _entry(CgmJepaModelConfigSchema, "cgm_jepa", "CgmJepaForecaster"),
     "chronos2": _entry(
         Chronos2ModelConfigSchema,
         "chronos2",
-        "Chronos2Config",
         "Chronos2Forecaster",
         zero_shot=True,
     ),
-    "deepar": _entry(
-        DeepARModelConfigSchema, "deepar", "DeepARConfig", "DeepARForecaster"
-    ),
-    "gbm": _entry(GBMModelConfigSchema, "gbm", "GBMConfig", "GBMForecaster"),
+    "deepar": _entry(DeepARModelConfigSchema, "deepar", "DeepARForecaster"),
+    "gbm": _entry(GBMModelConfigSchema, "gbm", "GBMForecaster"),
     "moirai": _entry(
         MoiraiModelConfigSchema,
         "moirai",
-        "MoiraiConfig",
         "MoiraiForecaster",
         zero_shot=True,
         load_with_config=True,
@@ -927,7 +898,6 @@ MODEL_REGISTRY: dict[str, ModelEntry] = {
     "moirai2": _entry(
         Moirai2ModelConfigSchema,
         "moirai2",
-        "Moirai2Config",
         "Moirai2LoraForecaster",
         zero_shot=True,
         load_with_config=True,
@@ -935,7 +905,6 @@ MODEL_REGISTRY: dict[str, ModelEntry] = {
     "moment": _entry(
         MomentModelConfigSchema,
         "moment",
-        "MomentConfig",
         "MomentForecaster",
         zero_shot=True,
         load_with_config=True,
@@ -943,39 +912,32 @@ MODEL_REGISTRY: dict[str, ModelEntry] = {
     "naive_baseline": _entry(
         NaiveBaselineModelConfigSchema,
         "naive_baseline",
-        "NaiveBaselineConfig",
         "NaiveBaselineForecaster",
     ),
-    "patchtst": _entry(
-        PatchTSTModelConfigSchema, "patchtst", "PatchTSTConfig", "PatchTSTForecaster"
-    ),
+    "patchtst": _entry(PatchTSTModelConfigSchema, "patchtst", "PatchTSTForecaster"),
     "statistical": _entry(
         StatisticalModelConfigSchema,
         "statistical",
-        "StatisticalConfig",
         "StatisticalForecaster",
     ),
     "sundial": _entry(
         SundialModelConfigSchema,
         "sundial",
-        "SundialConfig",
         "SundialForecaster",
         zero_shot=True,
         load_with_config=True,
     ),
-    "tft": _entry(TFTModelConfigSchema, "tft", "TFTConfig", "TFTForecaster"),
-    "tide": _entry(TiDEModelConfigSchema, "tide", "TiDEConfig", "TiDEForecaster"),
+    "tft": _entry(TFTModelConfigSchema, "tft", "TFTForecaster"),
+    "tide": _entry(TiDEModelConfigSchema, "tide", "TiDEForecaster"),
     "timegrad": _entry(
         TimeGradModelConfigSchema,
         "timegrad",
-        "TimeGradConfig",
         "TimeGradForecaster",
         load_with_config=True,
     ),
     "timesfm": _entry(
         TimesFMModelConfigSchema,
         "timesfm",
-        "TimesFMConfig",
         "TimesFMForecaster",
         zero_shot=True,
         load_with_config=True,
@@ -983,21 +945,15 @@ MODEL_REGISTRY: dict[str, ModelEntry] = {
     "timesfm3": _entry(
         TimesFM3ModelConfigSchema,
         "timesfm3",
-        "TimesFM3Config",
         "TimesFM3Forecaster",
         zero_shot=True,
         load_with_config=True,
     ),
-    "toto": _entry(
-        TotoModelConfigSchema, "toto", "TotoConfig", "TotoForecaster", zero_shot=True
-    ),
-    "tsmixer": _entry(
-        TSMixerModelConfigSchema, "tsmixer", "TSMixerConfig", "TSMixerForecaster"
-    ),
+    "toto": _entry(TotoModelConfigSchema, "toto", "TotoForecaster", zero_shot=True),
+    "tsmixer": _entry(TSMixerModelConfigSchema, "tsmixer", "TSMixerForecaster"),
     "ttm": _entry(
         TTMModelConfigSchema,
         "ttm",
-        "TTMConfig",
         "TTMForecaster",
         zero_shot=True,
         load_with_config=True,

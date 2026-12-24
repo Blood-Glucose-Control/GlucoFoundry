@@ -34,9 +34,10 @@ from experiments.nocturnal.hpo._shared.study_base import (
     default_output_root,
 )
 from src.workflows.forecasting.modeling import (
-    build_model_config,
+    create_model,
     load_model_config_from_yaml,
 )
+from tests.stand_in_models import use_stand_in_forecasters
 
 FAMILIES = (
     "chronos2",
@@ -448,7 +449,7 @@ class TestBuildTrialModel:
 
 
 def test_moirai2_fine_tune_point_keeps_its_settings(monkeypatch):
-    monkeypatch.setattr(objective_mod, "create_model", build_model_config)
+    use_stand_in_forecasters(monkeypatch)
     point = {
         "training_mode": "fine_tune",
         "context_length": 256,
@@ -457,7 +458,7 @@ def test_moirai2_fine_tune_point_keeps_its_settings(monkeypatch):
         "learning_rate": 3e-4,
         "lora_r": 8,
     }
-    config = objective_mod.build_trial_model("moirai2", point, fine_tune=True)
+    config = objective_mod.build_trial_model("moirai2", point, fine_tune=True).config
     assert (config.training_mode, config.num_epochs) == ("fine_tune", 5)
     assert config.learning_rate == 3e-4
     assert config.lora_r == 8
@@ -665,7 +666,8 @@ def _exportable_study() -> optuna.Study:
 
 
 class TestExport:
-    def test_best_trial_export(self, tmp_path: Path):
+    def test_best_trial_export(self, tmp_path: Path, monkeypatch):
+        use_stand_in_forecasters(monkeypatch)
         study = _exportable_study()
         trial = export_best.select_trial(study)
         assert trial.number == 1
@@ -686,9 +688,9 @@ class TestExport:
         assert "--checkpoint <trained model>" in text  # fitted trial
         assert yaml.safe_load(text) == export["model_config"]
         # Retraining reads the window from the YAML, not the schema's defaults.
-        retrain = build_model_config(
+        retrain = create_model(
             "tft", load_model_config_from_yaml(str(output), model_type="tft")
-        )
+        ).config
         assert (retrain.context_length, retrain.forecast_length) == (256, 96)
 
         provenance = json.loads(sidecar.read_text())

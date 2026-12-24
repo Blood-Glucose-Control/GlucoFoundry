@@ -126,11 +126,27 @@ def _registered(path: str) -> tuple[Path, str]:
     return REPO_ROOT / (module_name.replace(".", "/") + ".py"), class_name
 
 
+def _registered_files(model_type: str) -> tuple[tuple[Path, str], tuple[Path, str]]:
+    """The file and class name of the config class and of the model class.
+
+    The model class names its config class, which is in the ``config.py``
+    beside it.
+    """
+    model_path, model_class_name = _registered(MODEL_REGISTRY[model_type].forecaster)
+    model_class = _class_by_name(_parse_python(model_path), model_class_name)
+    config_class_name = _config_class_binding(model_class)
+    assert config_class_name, f"{model_type}: {model_class_name} sets no config_class"
+    return (
+        (model_path.with_name("config.py"), config_class_name),
+        (model_path, model_class_name),
+    )
+
+
 def _registered_classes(model_type: str) -> tuple[ast.ClassDef, ast.ClassDef]:
     """The parsed config class and model class of *model_type*."""
-    entry = MODEL_REGISTRY[model_type]
-    config_path, config_class_name = _registered(entry.config)
-    model_path, model_class_name = _registered(entry.forecaster)
+    (config_path, config_class_name), (model_path, model_class_name) = (
+        _registered_files(model_type)
+    )
     return (
         _class_by_name(_parse_python(config_path), config_class_name),
         _class_by_name(_parse_python(model_path), model_class_name),
@@ -138,9 +154,8 @@ def _registered_classes(model_type: str) -> tuple[ast.ClassDef, ast.ClassDef]:
 
 
 def test_registered_modules_define_their_classes_with_docstrings() -> None:
-    for model_type, entry in MODEL_REGISTRY.items():
-        for path in (entry.config, entry.forecaster):
-            file_path, class_name = _registered(path)
+    for model_type in MODEL_REGISTRY:
+        for file_path, class_name in _registered_files(model_type):
             assert file_path.exists(), f"{model_type}: missing {file_path}"
             module = _parse_python(file_path)
             assert ast.get_docstring(module), f"{file_path} missing module docstring"
@@ -167,13 +182,9 @@ def test_registered_modules_define_their_classes_with_docstrings() -> None:
         )
 
 
-def test_models_bind_their_config_class_and_keep_core_method_order() -> None:
+def test_models_keep_core_method_order() -> None:
     for model_type in sorted(MODEL_REGISTRY):
-        config_class, model_class = _registered_classes(model_type)
-
-        assert _config_class_binding(model_class) == config_class.name, (
-            f"{model_type}: config_class should bind to {config_class.name}"
-        )
+        _, model_class = _registered_classes(model_type)
 
         if model_type in METHOD_ORDER_EXEMPT_FAMILIES:
             continue

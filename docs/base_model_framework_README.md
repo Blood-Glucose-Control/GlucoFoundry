@@ -9,7 +9,8 @@ contributors must implement when adding a new model family.
 model types. Each entry names, for one model type:
 
 - its YAML schema, which holds every default;
-- its config class and its model class, imported on use;
+- its model class, imported on use. The model class names its config class
+  (`config_class`);
 - `zero_shot`: whether it is a pretrained model, which predicts without
   fitting unless it is asked to fine-tune;
 - `load_with_config`: whether its `load()` takes a config built from the
@@ -38,6 +39,10 @@ ones winning: for example the YAML's settings, then the command-line
 overrides. Model YAML files are read with `load_model_config_from_yaml`, which
 validates them against the same schema.
 
+The forecasting pipeline sets `use_cpu` and `fp16` from the machine it runs
+on. A YAML can only restrict them: `use_cpu: true` and `fp16: false` are kept,
+but a YAML never turns on the GPU or fp16 on a machine without a GPU.
+
 ## Required checklist for adding a model family
 
 1. Add family code under [`src/models/`](/src/models): the config class in
@@ -52,7 +57,11 @@ validates them against the same schema.
      every schema field given to the factory reaches the config, and every
      model YAML in the repo builds;
    - [`test_model_config_field_names.py`](/tests/workflows/forecasting/test_model_config_field_names.py):
-     the schema and the config class have the same defaults;
+     the schema and the config class have the same defaults, and no default
+     is written in the config class alone;
+   - [`test_model_registry_flags.py`](/tests/workflows/forecasting/test_model_registry_flags.py):
+     `zero_shot` matches the model class's `supports_zero_shot`, and
+     `load_with_config` is set for the listed models only;
    - [`test_model_family_contract_suite.py`](/tests/models/test_model_family_contract_suite.py)
      and [`test_model_registry.py`](/tests/models/test_model_registry.py).
 

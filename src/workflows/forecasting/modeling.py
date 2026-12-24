@@ -2,8 +2,8 @@
 
 A model is built from the settings the caller gives and, for the rest, the
 defaults in the model's schema. The factory holds no defaults of its own and
-no per-model code: the registry says which schema, config class and model
-class a model type uses.
+no per-model code: the registry says which schema and model class a model type
+uses, and the model class names its config class.
 """
 
 from __future__ import annotations
@@ -78,8 +78,8 @@ def zero_shot_settings(model_type: str) -> Dict[str, Any]:
     )
 
 
-def build_model_config(
-    model_type: str, settings: Optional[Mapping[str, Any]] = None
+def _model_config(
+    forecaster: Any, model_type: str, settings: Optional[Mapping[str, Any]]
 ) -> Any:
     """The model's config: *settings* over the schema's defaults.
 
@@ -89,14 +89,13 @@ def build_model_config(
     given = {
         name: value for name, value in (settings or {}).items() if value is not None
     }
-    runtime_config = build_model_runtime_config(model_type, given)
-    return get_model_entry(model_type).config_class()(**runtime_config)
+    return forecaster.config_class(**build_model_runtime_config(model_type, given))
 
 
 def create_model(model_type: str, settings: Optional[Mapping[str, Any]] = None) -> Any:
     """Build a new model of *model_type* from *settings*."""
     forecaster = get_model_entry(model_type).forecaster_class()
-    return forecaster(build_model_config(model_type, settings))
+    return forecaster(_model_config(forecaster, model_type, settings))
 
 
 def load_model(
@@ -112,7 +111,9 @@ def load_model(
     entry = get_model_entry(model_type)
     forecaster = entry.forecaster_class()
     if entry.load_with_config:
-        return forecaster.load(checkpoint, build_model_config(model_type, settings))
+        return forecaster.load(
+            checkpoint, _model_config(forecaster, model_type, settings)
+        )
     return forecaster.load(checkpoint)
 
 
@@ -163,6 +164,7 @@ def _apply_checkpoint_overrides(config: Any, overrides: Dict[str, Any]) -> None:
 
 def create_model_and_config(
     model_type: str,
+    /,
     checkpoint: Optional[str] = None,
     **settings: Any,
 ) -> Tuple[Any, Any]:

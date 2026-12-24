@@ -90,17 +90,10 @@
       "type": "number"
     },
     "max_train_windows": {
-      "anyOf": [
-        {
-          "exclusiveMinimum": 0,
-          "type": "integer"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "title": "Max Train Windows"
+      "default": 2048,
+      "exclusiveMinimum": 0,
+      "title": "Max Train Windows",
+      "type": "integer"
     },
     "model_path": {
       "default": "AutonLab/MOMENT-1-small",

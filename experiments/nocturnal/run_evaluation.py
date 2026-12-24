@@ -511,14 +511,11 @@ def main() -> int:
         )
 
     try:
-        # Prepare model kwargs — pop model_type to avoid collision with the
-        # positional argument in create_model_and_config()
         model_kwargs = {
             **config_dict,
             "context_length": args.context_length,
             "forecast_length": args.forecast_length,
         }
-        model_kwargs.pop("model_type", None)
 
         requested_covariates = resolve_requested_covariates(
             args.covariate_cols,
