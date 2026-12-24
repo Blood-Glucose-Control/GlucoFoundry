@@ -45,13 +45,11 @@ from ..base.checkpoint_helpers import (
     write_checkpoint_reference,
     write_snapshot_model_pt_bundle,
 )
-from ..base.registry import ModelRegistry
 from .config import Chronos2Config
 
 logger = logging.getLogger(__name__)
 
 
-@ModelRegistry.register("chronos2")
 class Chronos2Forecaster(BaseTimeSeriesFoundationModel):
     """Chronos-2 time series forecaster using AutoGluon backend.
 

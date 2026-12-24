@@ -47,7 +47,6 @@ import torch  # noqa: E402
 
 from ...utils.logging_helper import error_print, info_print  # noqa: E402
 from ..base import BaseTimeSeriesFoundationModel, TrainingBackend  # noqa: E402
-from ..base.registry import ModelRegistry  # noqa: E402
 from .config import TimesFM3Config  # noqa: E402
 
 logger = logging.getLogger(__name__)
@@ -98,7 +97,6 @@ def _optional_peft_import():
         ) from exc
 
 
-@ModelRegistry.register("timesfm3")
 class TimesFM3Forecaster(BaseTimeSeriesFoundationModel):
     """TimesFM 3.0 forecaster with zero-shot covariates and LoRA fine-tuning.
 

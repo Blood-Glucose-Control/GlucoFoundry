@@ -17,16 +17,6 @@
 training_mode: "from_scratch"
 num_epochs: 10
 
-# --- Data Preprocessing ---
-scaler_type: "standard"
-resolution_min: 5                # 5-minute CGM resolution
-
-# --- Data Splitting ---
-split_config:
-  train: 0.9
-  val: 0.05
-  test: 0.05
-
 # --- TimeGrad-Specific ---
 diff_steps: 10
 beta_end: 0.1

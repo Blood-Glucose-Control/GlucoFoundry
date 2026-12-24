@@ -34,7 +34,7 @@ from experiments.nocturnal.hpo._shared.study_base import (
     default_output_root,
 )
 from src.workflows.forecasting.modeling import (
-    ModelFactory,
+    build_model_config,
     load_model_config_from_yaml,
 )
 
@@ -218,7 +218,7 @@ class TestInputSets:
     @pytest.mark.parametrize("family", FAMILIES)
     def test_search_spaces_use_the_model_config_names(self, family):
         """Every tuned setting is one the model's config schema knows (#244)."""
-        from src.config.schemas.model_configs import MODEL_CONFIG_ROUTES
+        from src.config.schemas.model_configs import MODEL_REGISTRY
 
         module = importlib.import_module(
             f"experiments.nocturnal.hpo.{family}.search_space"
@@ -226,7 +226,7 @@ class TestInputSets:
         bounds_cls = next(
             getattr(module, name) for name in dir(module) if name.endswith("Bounds")
         )
-        schema = MODEL_CONFIG_ROUTES[family][0]
+        schema = MODEL_REGISTRY[family].schema_type
         study = optuna.create_study(sampler=optuna.samplers.RandomSampler(seed=0))
         point = bounds_cls().suggest(study.ask())
         assert set(point) - set(schema.model_fields) == set()
@@ -420,65 +420,35 @@ def test_glucose_timesfm_gets_no_covariate_key(tmp_path, fake_pipeline):
 
 
 class TestBuildTrialModel:
-    @pytest.fixture
+    @pytest.fixture(autouse=True)
     def routes(self, monkeypatch):
-        seen: Dict[str, Any] = {}
-
-        def finetune_config(**kwargs):
-            seen["finetune_config"] = kwargs
-            return "cfg"
-
         monkeypatch.setattr(
-            objective_mod.ModelFactory,
-            "create_finetune_config",
-            staticmethod(finetune_config),
-        )
-        monkeypatch.setattr(
-            objective_mod.ModelFactory,
+            objective_mod,
             "create_model",
-            staticmethod(lambda config: ("finetune-model", config)),
+            lambda model_type, settings: ("as-given", model_type, settings),
         )
         monkeypatch.setattr(
             objective_mod,
             "create_model_and_config",
-            lambda model_type, **kw: (("default-model", model_type, kw), None),
+            lambda model_type, **settings: (("default", model_type, settings), None),
         )
-        return seen
 
-    def test_zero_shot_type_fine_tunes_through_finetune_config(self, routes):
-        kwargs = {
-            "context_length": 256,
-            "forecast_length": 96,
-            "training_mode": "fine_tune",
-            "fine_tune_steps": 100,
-            "covariate_cols": [],
-        }
-        model = objective_mod.build_trial_model("chronos2", kwargs, fine_tune=True)
-        assert model == ("finetune-model", "cfg")
-        cfg = routes["finetune_config"]
-        assert cfg["context_length"] == 256 and cfg["forecast_length"] == 96
-        assert cfg["extra_config"]["training_mode"] == "fine_tune"
-        assert cfg["extra_config"]["covariate_cols"] == []
-        assert kwargs["context_length"] == 256  # caller's dict untouched
+    @pytest.mark.parametrize("model_type", ["chronos2", "tft"])
+    def test_a_fine_tune_point_is_built_from_its_settings_as_given(self, model_type):
+        kwargs = {"context_length": 256, "training_mode": "fine_tune"}
+        model = objective_mod.build_trial_model(model_type, kwargs, fine_tune=True)
+        assert model == ("as-given", model_type, kwargs)
 
-    @pytest.mark.parametrize(
-        ("model_type", "fine_tune"),
-        [("chronos2", False), ("moirai2", False), ("tft", True), ("tft", False)],
-    )
-    def test_other_cases_use_create_model_and_config(
-        self, routes, model_type, fine_tune
-    ):
+    @pytest.mark.parametrize("model_type", ["chronos2", "moirai2", "tft"])
+    def test_other_points_use_create_model_and_config(self, model_type):
         model = objective_mod.build_trial_model(
-            model_type, {"context_length": 64}, fine_tune=fine_tune
+            model_type, {"context_length": 64}, fine_tune=False
         )
-        assert model[0] == "default-model"
-        assert "finetune_config" not in routes
+        assert model == ("default", model_type, {"context_length": 64})
 
 
 def test_moirai2_fine_tune_point_keeps_its_settings(monkeypatch):
-    monkeypatch.setattr(
-        objective_mod.ModelFactory, "create_model", staticmethod(lambda config: config)
-    )
+    monkeypatch.setattr(objective_mod, "create_model", build_model_config)
     point = {
         "training_mode": "fine_tune",
         "context_length": 256,
@@ -490,7 +460,7 @@ def test_moirai2_fine_tune_point_keeps_its_settings(monkeypatch):
     config = objective_mod.build_trial_model("moirai2", point, fine_tune=True)
     assert (config.training_mode, config.num_epochs) == ("fine_tune", 5)
     assert config.learning_rate == 3e-4
-    assert config.extra_config["lora_r"] == 8
+    assert config.lora_r == 8
 
 
 def _family(name: str):
@@ -716,9 +686,8 @@ class TestExport:
         assert "--checkpoint <trained model>" in text  # fitted trial
         assert yaml.safe_load(text) == export["model_config"]
         # Retraining reads the window from the YAML, not the schema's defaults.
-        retrain = ModelFactory.create_finetune_config(
-            "tft",
-            extra_config=load_model_config_from_yaml(str(output), model_type="tft"),
+        retrain = build_model_config(
+            "tft", load_model_config_from_yaml(str(output), model_type="tft")
         )
         assert (retrain.context_length, retrain.forecast_length) == (256, 96)
 

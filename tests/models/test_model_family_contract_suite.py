@@ -1,130 +1,31 @@
-"""Cross-family static contract checks for model/config implementations."""
+"""Cross-family static contract checks for model/config implementations.
+
+The model files are parsed, not imported, so every model in the registry is
+checked in any venv.
+"""
 
 from __future__ import annotations
 
 import ast
 from pathlib import Path
 
-from src.config.schemas import get_registered_model_config_types
+from src.config.schemas.model_configs import MODEL_REGISTRY
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-MODELS_ROOT = REPO_ROOT / "src" / "models"
-FACTORY_PATH = MODELS_ROOT / "factory.py"
-REGISTRY_PATH = MODELS_ROOT / "base" / "registry.py"
 
-MODEL_FAMILY_CLASS_CONTRACT: dict[str, dict[str, object]] = {
-    "sundial": {
-        "config_class": "SundialConfig",
-        "model_class": "SundialForecaster",
-        "allowed_model_bases": {"BaseTimeSeriesFoundationModel"},
-    },
-    "ttm": {
-        "config_class": "TTMConfig",
-        "model_class": "TTMForecaster",
-        "allowed_model_bases": {"BaseTimeSeriesFoundationModel"},
-    },
-    "chronos2": {
-        "config_class": "Chronos2Config",
-        "model_class": "Chronos2Forecaster",
-        "allowed_model_bases": {"BaseTimeSeriesFoundationModel"},
-    },
-    "moment": {
-        "config_class": "MomentConfig",
-        "model_class": "MomentForecaster",
-        "allowed_model_bases": {"BaseTimeSeriesFoundationModel"},
-    },
-    "toto": {
-        "config_class": "TotoConfig",
-        "model_class": "TotoForecaster",
-        "allowed_model_bases": {"BaseTimeSeriesFoundationModel"},
-    },
-    "moirai": {
-        "config_class": "MoiraiConfig",
-        "model_class": "MoiraiForecaster",
-        "allowed_model_bases": {"BaseTimeSeriesFoundationModel"},
-    },
-    "timegrad": {
-        "config_class": "TimeGradConfig",
-        "model_class": "TimeGradForecaster",
-        "allowed_model_bases": {"BaseTimeSeriesFoundationModel"},
-    },
-    "timesfm": {
-        "config_class": "TimesFMConfig",
-        "model_class": "TimesFMForecaster",
-        "allowed_model_bases": {"BaseTimeSeriesFoundationModel"},
-    },
-    "timesfm3": {
-        "config_class": "TimesFM3Config",
-        "model_class": "TimesFM3Forecaster",
-        "allowed_model_bases": {"BaseTimeSeriesFoundationModel"},
-    },
-    "tide": {
-        "config_class": "TiDEConfig",
-        "model_class": "TiDEForecaster",
-        "allowed_model_bases": {"BaseTimeSeriesFoundationModel"},
-    },
-    "naive_baseline": {
-        "config_class": "NaiveBaselineConfig",
-        "model_class": "NaiveBaselineForecaster",
-        "allowed_model_bases": {"AutoGluonBaseModel"},
-    },
-    "statistical": {
-        "config_class": "StatisticalConfig",
-        "model_class": "StatisticalForecaster",
-        "allowed_model_bases": {"AutoGluonBaseModel"},
-    },
-    "deepar": {
-        "config_class": "DeepARConfig",
-        "model_class": "DeepARForecaster",
-        "allowed_model_bases": {"AutoGluonBaseModel"},
-    },
-    "gbm": {
-        "config_class": "GBMConfig",
-        "model_class": "GBMForecaster",
-        "allowed_model_bases": {"AutoGluonBaseModel"},
-    },
-    "baselines": {
-        "config_class": "BaselinesConfig",
-        "model_class": "BaselinesForecaster",
-        "allowed_model_bases": {"BaseTimeSeriesFoundationModel"},
-    },
-    "patchtst": {
-        "config_class": "PatchTSTConfig",
-        "model_class": "PatchTSTForecaster",
-        "allowed_model_bases": {"AutoGluonBaseModel"},
-    },
-    "tft": {
-        "config_class": "TFTConfig",
-        "model_class": "TFTForecaster",
-        "allowed_model_bases": {"AutoGluonBaseModel"},
-    },
-    "tsmixer": {
-        "config_class": "TSMixerConfig",
-        "model_class": "TSMixerForecaster",
-        "allowed_model_bases": {"DartsGlobalModelBase"},
-    },
-    "cgm_jepa": {
-        "config_class": "CgmJepaConfig",
-        "model_class": "CgmJepaForecaster",
-        "allowed_model_bases": {"BaseTimeSeriesFoundationModel"},
-    },
+#: What a registered config class and model class may inherit from.
+CONFIG_BASES = {"ModelConfig", "MoiraiConfig"}
+MODEL_BASES = {
+    "AutoGluonBaseModel",
+    "BaseTimeSeriesFoundationModel",
+    "DartsGlobalModelBase",
+    "MoiraiForecaster",
 }
-
-SCHEMA_ROUTED_FAMILIES = set(get_registered_model_config_types())
-# moirai2 is a LoRA variant of moirai: it is factory- and config-schema-routed
-# (users can select it), but it ships its own module (`src/models/moirai2/model.py`)
-# that subclasses moirai's base config/model (``Moirai2Config(MoiraiConfig)`` /
-# ``Moirai2LoraForecaster(MoiraiForecaster)``) rather than being a standalone
-# ``_MODEL_MODULES`` auto-discovered family, so it has no separate
-# MODEL_FAMILY_CLASS_CONTRACT entry and is exempt from the model-module contract
-# checks below.
-VARIANT_SCHEMA_ROUTED_FAMILIES = {"moirai2"}
-# Forecaster class each variant family's module must still define (the factory
-# imports it), so the suite keeps verifying the variant ships a usable module.
-VARIANT_FAMILY_MODEL_CLASS = {"moirai2": "Moirai2LoraForecaster"}
+#: Moirai 2 subclasses Moirai's model, so it inherits the core methods.
+SUBCLASS_FAMILIES = {"moirai2"}
 # These families predate the canonical method ordering convention; keep them
 # exempt until their implementation-order cleanup pass lands.
-SCHEMA_ROUTED_METHOD_ORDER_EXEMPT_FAMILIES = {"moment", "timegrad", "timesfm", "toto"}
+METHOD_ORDER_EXEMPT_FAMILIES = {"moment", "timegrad", "timesfm", "toto"}
 AUTOGLUON_THIN_WRAPPER_FAMILIES = {
     "deepar",
     "gbm",
@@ -133,7 +34,6 @@ AUTOGLUON_THIN_WRAPPER_FAMILIES = {
     "statistical",
     "tft",
 }
-FACTORY_NOT_IMPLEMENTED_FAMILIES: set[str] = set()
 ORDERED_CORE_METHODS = [
     "__init__",
     "training_backend",
@@ -220,141 +120,62 @@ def _config_class_binding(class_node: ast.ClassDef) -> str | None:
     return None
 
 
-def _factory_supported_model_types() -> set[str]:
-    tree = _parse_python(FACTORY_PATH)
-    for node in tree.body:
-        if isinstance(node, ast.Assign):
-            for target in node.targets:
-                if (
-                    isinstance(target, ast.Name)
-                    and target.id == "SUPPORTED_MODEL_TYPES"
-                ):
-                    if isinstance(node.value, ast.Tuple):
-                        values = []
-                        for elt in node.value.elts:
-                            if isinstance(elt, ast.Constant) and isinstance(
-                                elt.value, str
-                            ):
-                                values.append(elt.value)
-                        return set(values)
-    raise AssertionError("SUPPORTED_MODEL_TYPES tuple not found in factory.py")
+def _registered(path: str) -> tuple[Path, str]:
+    """The file and class name of a registry ``"module:Class"`` path."""
+    module_name, _, class_name = path.partition(":")
+    return REPO_ROOT / (module_name.replace(".", "/") + ".py"), class_name
 
 
-def _registry_model_types() -> set[str]:
-    tree = _parse_python(REGISTRY_PATH)
-    for node in tree.body:
-        if isinstance(node, ast.Assign):
-            for target in node.targets:
-                if isinstance(target, ast.Name) and target.id == "_MODEL_MODULES":
-                    if isinstance(node.value, ast.Dict):
-                        keys: set[str] = set()
-                        for key in node.value.keys:
-                            if isinstance(key, ast.Constant) and isinstance(
-                                key.value, str
-                            ):
-                                keys.add(key.value)
-                        return keys
-        if isinstance(node, ast.AnnAssign):
-            if (
-                isinstance(node.target, ast.Name)
-                and node.target.id == "_MODEL_MODULES"
-                and isinstance(node.value, ast.Dict)
-            ):
-                keys: set[str] = set()
-                for key in node.value.keys:
-                    if isinstance(key, ast.Constant) and isinstance(key.value, str):
-                        keys.add(key.value)
-                return keys
-    raise AssertionError("_MODEL_MODULES dict not found in registry.py")
-
-
-def test_contract_map_matches_registry_models() -> None:
-    assert set(MODEL_FAMILY_CLASS_CONTRACT) == _registry_model_types()
-
-
-def test_factory_supported_models_only_add_explicit_unimplemented_families() -> None:
-    factory_supported = _factory_supported_model_types()
-    expected_supported = (
-        set(MODEL_FAMILY_CLASS_CONTRACT)
-        | FACTORY_NOT_IMPLEMENTED_FAMILIES
-        | VARIANT_SCHEMA_ROUTED_FAMILIES
+def _registered_classes(model_type: str) -> tuple[ast.ClassDef, ast.ClassDef]:
+    """The parsed config class and model class of *model_type*."""
+    entry = MODEL_REGISTRY[model_type]
+    config_path, config_class_name = _registered(entry.config)
+    model_path, model_class_name = _registered(entry.forecaster)
+    return (
+        _class_by_name(_parse_python(config_path), config_class_name),
+        _class_by_name(_parse_python(model_path), model_class_name),
     )
-    assert factory_supported == expected_supported
 
 
-def test_model_family_modules_define_expected_classes_and_docstrings() -> None:
-    for model_type, contract in MODEL_FAMILY_CLASS_CONTRACT.items():
-        config_path = MODELS_ROOT / model_type / "config.py"
-        model_path = MODELS_ROOT / model_type / "model.py"
+def test_registered_modules_define_their_classes_with_docstrings() -> None:
+    for model_type, entry in MODEL_REGISTRY.items():
+        for path in (entry.config, entry.forecaster):
+            file_path, class_name = _registered(path)
+            assert file_path.exists(), f"{model_type}: missing {file_path}"
+            module = _parse_python(file_path)
+            assert ast.get_docstring(module), f"{file_path} missing module docstring"
+            assert ast.get_docstring(_class_by_name(module, class_name)), (
+                f"{file_path}:{class_name} missing class docstring"
+            )
 
-        assert config_path.exists(), f"{model_type}: missing config.py"
-        assert model_path.exists(), f"{model_type}: missing model.py"
-
-        config_module = _parse_python(config_path)
-        model_module = _parse_python(model_path)
-        assert ast.get_docstring(config_module), (
-            f"{config_path} missing module docstring"
-        )
-        assert ast.get_docstring(model_module), f"{model_path} missing module docstring"
-
-        config_class_name = str(contract["config_class"])
-        model_class_name = str(contract["model_class"])
-        config_class = _class_by_name(config_module, config_class_name)
-        model_class = _class_by_name(model_module, model_class_name)
-
-        assert ast.get_docstring(config_class), (
-            f"{config_path}:{config_class_name} missing class docstring"
-        )
-        assert ast.get_docstring(model_class), (
-            f"{model_path}:{model_class_name} missing class docstring"
-        )
-
+        config_class, model_class = _registered_classes(model_type)
         config_bases = {_base_name(base) for base in config_class.bases}
-        assert "ModelConfig" in config_bases, (
-            f"{model_type}: {config_class_name} must inherit from ModelConfig"
+        assert config_bases & CONFIG_BASES, (
+            f"{model_type}: {config_class.name} must inherit from one of "
+            f"{sorted(CONFIG_BASES)}; found {sorted(config_bases)}"
         )
-
-        allowed_bases = set(contract["allowed_model_bases"])  # type: ignore[arg-type]
         model_bases = {_base_name(base) for base in model_class.bases}
-        assert model_bases & allowed_bases, (
-            f"{model_type}: {model_class_name} must inherit from one of {sorted(allowed_bases)}; "
-            f"found {sorted(model_bases)}"
+        assert model_bases & MODEL_BASES, (
+            f"{model_type}: {model_class.name} must inherit from one of "
+            f"{sorted(MODEL_BASES)}; found {sorted(model_bases)}"
         )
 
-        supports_zero_shot = _property_method(model_class, "supports_zero_shot")
-        assert supports_zero_shot is not None, (
-            f"{model_type}: {model_class_name}.supports_zero_shot must be a @property"
-        )
-
-
-def test_schema_routed_models_bind_config_class_and_keep_core_method_order() -> None:
-    for model_type in sorted(SCHEMA_ROUTED_FAMILIES):
-        if model_type in VARIANT_SCHEMA_ROUTED_FAMILIES:
-            # Variant subclass family: no standalone contract entry, but it must
-            # still ship a parseable module defining its forecaster (the factory
-            # imports it). Verify that, then skip the standard config-binding /
-            # method-order checks that assume the base-family structure.
-            variant_model_path = MODELS_ROOT / model_type / "model.py"
-            assert variant_model_path.exists(), (
-                f"{model_type}: missing {variant_model_path}"
-            )
-            _class_by_name(
-                _parse_python(variant_model_path),
-                VARIANT_FAMILY_MODEL_CLASS[model_type],
-            )
+        if model_type in SUBCLASS_FAMILIES:
             continue
-        contract = MODEL_FAMILY_CLASS_CONTRACT[model_type]
-        model_class_name = str(contract["model_class"])
-        config_class_name = str(contract["config_class"])
-        model_path = MODELS_ROOT / model_type / "model.py"
-        model_module = _parse_python(model_path)
-        model_class = _class_by_name(model_module, model_class_name)
-
-        assert _config_class_binding(model_class) == config_class_name, (
-            f"{model_type}: config_class should bind to {config_class_name}"
+        assert _property_method(model_class, "supports_zero_shot") is not None, (
+            f"{model_type}: {model_class.name}.supports_zero_shot must be a @property"
         )
 
-        if model_type in SCHEMA_ROUTED_METHOD_ORDER_EXEMPT_FAMILIES:
+
+def test_models_bind_their_config_class_and_keep_core_method_order() -> None:
+    for model_type in sorted(MODEL_REGISTRY):
+        config_class, model_class = _registered_classes(model_type)
+
+        assert _config_class_binding(model_class) == config_class.name, (
+            f"{model_type}: config_class should bind to {config_class.name}"
+        )
+
+        if model_type in METHOD_ORDER_EXEMPT_FAMILIES:
             continue
 
         method_names = _method_names(model_class)
@@ -379,11 +200,8 @@ def test_autogluon_thin_wrappers_keep_shared_base_responsibilities() -> None:
         "_load_checkpoint",
     }
     for model_type in sorted(AUTOGLUON_THIN_WRAPPER_FAMILIES):
-        contract = MODEL_FAMILY_CLASS_CONTRACT[model_type]
-        model_class_name = str(contract["model_class"])
-        model_path = MODELS_ROOT / model_type / "model.py"
-        model_module = _parse_python(model_path)
-        model_class = _class_by_name(model_module, model_class_name)
+        _, model_class = _registered_classes(model_type)
+        model_class_name = model_class.name
         method_names = _method_names(model_class)
 
         predictor_binding = None

@@ -3,54 +3,63 @@
 This document defines how model construction works in the repository and what
 contributors must implement when adding a new model family.
 
-## Current constructor paths
+## The model registry
 
-There are currently two constructor utilities in active runtime use:
+[`MODEL_REGISTRY`](/src/config/schemas/model_configs.py) is the one list of
+model types. Each entry names, for one model type:
 
-1. [`create_model_and_config`](/src/workflows/forecasting/modeling.py)
-   - used by evaluation entrypoints such as:
-     - [`validate_predict_batch.py`](/src/workflows/evaluation/validate_predict_batch.py)
-     - the nocturnal recipe's [`run_evaluation.py`](/experiments/nocturnal/run_evaluation.py)
-2. [`ModelFactory.create_model`](/src/workflows/forecasting/modeling.py) and [`ModelFactory.load_model`](/src/workflows/forecasting/modeling.py)
-   - used by forecasting pipeline workflows:
-     - [`pipeline.py`](/src/workflows/forecasting/pipeline.py)
+- its YAML schema, which holds every default;
+- its config class and its model class, imported on use;
+- `zero_shot`: whether it is a pretrained model, which predicts without
+  fitting unless it is asked to fine-tune;
+- `load_with_config`: whether its `load()` takes a config built from the
+  caller's settings. Otherwise the config saved with the checkpoint is used.
 
-In plain terms: constructor behavior is not fully unified yet; both utilities are
-live, and both end up instantiating the same concrete model families.
+## How a model is built
 
-## Config validation boundary
+All workflows build models through
+[`src/workflows/forecasting/modeling.py`](/src/workflows/forecasting/modeling.py):
 
-Model YAML overrides should be validated via:
+- `create_model(model_type, settings)` builds a new model;
+- `load_model(model_type, checkpoint, settings)` loads a saved one;
+- `create_model_and_config(model_type, checkpoint=None, **settings)` returns a
+  model ready to predict. It loads the checkpoint if there is one, builds a
+  pretrained model for zero-shot prediction, and builds any other model to be
+  trained.
 
-- [`load_model_config_from_yaml`](/src/workflows/forecasting/modeling.py)
-- schema routes in [`MODEL_CONFIG_ROUTES`](/src/config/schemas/model_configs.py)
+The factory has no code for individual models and no defaults of its own. The
+settings the caller gives are validated against the model's schema, the schema
+fills in the rest, and the config class is built from the result. A setting
+the schema does not declare is an error. A setting given as `None` counts as
+not given.
 
-## ModelRegistry role
-
-[`ModelRegistry`](/src/models/base/registry.py) is intentionally kept for:
-
-- model-class registration via decorators,
-- dependency-aware lazy lookup/discovery,
-- registry contract tests.
-
-It is not the runtime constructor used by evaluation/pipeline entrypoints.
+A caller that has settings from several places merges them itself, with later
+ones winning: for example the YAML's settings, then the command-line
+overrides. Model YAML files are read with `load_model_config_from_yaml`, which
+validates them against the same schema.
 
 ## Required checklist for adding a model family
 
-1. Add family code under [`src/models/`](/src/models).
-2. Set `config_class = <FamilyConfig>` on the forecaster class.
-3. Register the model class with [`ModelRegistry.register`](/src/models/base/registry.py).
-4. Add schema + runtime adapter in [`src/config/schemas/model_configs.py`](/src/config/schemas/model_configs.py).
-5. Wire constructor handling in currently active constructor paths.
-6. Add/update tests:
-   - [`test_model_config_schema_loader.py`](/tests/workflows/forecasting/test_model_config_schema_loader.py)
+1. Add family code under [`src/models/`](/src/models): the config class in
+   `config.py` and the model class in `model.py`.
+2. Set `config_class = <FamilyConfig>` on the model class.
+3. Add the schema and the registry entry in
+   [`src/config/schemas/model_configs.py`](/src/config/schemas/model_configs.py).
+   Every schema field must be kept by the config class.
+4. Add family-specific tests in [`tests/models/`](/tests/models). These tests
+   already run for every model in the registry:
+   - [`test_factory_settings.py`](/tests/workflows/forecasting/test_factory_settings.py):
+     every schema field given to the factory reaches the config, and every
+     model YAML in the repo builds;
+   - [`test_model_config_field_names.py`](/tests/workflows/forecasting/test_model_config_field_names.py):
+     the schema and the config class have the same defaults;
    - [`test_model_family_contract_suite.py`](/tests/models/test_model_family_contract_suite.py)
-   - family-specific tests in [`tests/models/`](/tests/models)
+     and [`test_model_registry.py`](/tests/models/test_model_registry.py).
 
 ## Validation commands
 
 ```bash
 ruff check src/config/schemas src/workflows/forecasting src/workflows/evaluation src/models/<family>
-pytest -q tests/workflows/forecasting/test_model_config_schema_loader.py
+pytest -q tests/workflows/forecasting tests/models/test_model_registry.py
 pytest -q tests/models/test_model_family_contract_suite.py
 ```

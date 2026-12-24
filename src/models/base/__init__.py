@@ -11,7 +11,6 @@ from .base_model import (
     TrainingBackend,
     create_model_from_config,
 )
-from .registry import ModelRegistry
 
 __all__ = [
     # Base model classes
@@ -20,6 +19,4 @@ __all__ = [
     "TrainingBackend",
     # Factory functions
     "create_model_from_config",
-    # Registry
-    "ModelRegistry",
 ]

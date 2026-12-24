@@ -7,8 +7,6 @@ context_length: 288
 forecast_length: 96
 num_epochs: 1
 
-scaler_type: "standard"
-resolution_min: 5
 freq: "5T"
 
 diff_steps: 10

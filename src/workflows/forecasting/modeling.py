@@ -1,61 +1,27 @@
-"""Modeling helpers for forecasting workflows."""
+"""Build and load models from the model registry.
+
+A model is built from the settings the caller gives and, for the rest, the
+defaults in the model's schema. The factory holds no defaults of its own and
+no per-model code: the registry says which schema, config class and model
+class a model type uses.
+"""
 
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Mapping, Optional, Tuple
 
 from ...config.schemas import (
     build_model_runtime_config,
-    get_model_config_schema,
-    get_registered_model_config_types,
+    get_model_entry,
     load_yaml_as_schema,
 )
 
 logger = logging.getLogger(__name__)
 
-ZERO_SHOT_INFERENCE_MODEL_TYPES = {
-    "sundial",
-    "ttm",
-    "chronos2",
-    "moment",
-    "timesfm",
-    "timesfm3",
-    "toto",
-    "moirai",
-    "moirai2",
-}
-
-
-@dataclass
-class GenericModelConfig:
-    """Model-agnostic workflow config wrapper."""
-
-    model_type: str
-    model_path: str
-    context_length: int = 512
-    forecast_length: int = 96
-    # None leaves the model's own default in place.
-    batch_size: Optional[int] = None
-    num_epochs: Optional[int] = None
-    learning_rate: Optional[float] = None
-    training_mode: str = "fine_tune"
-    freeze_backbone: bool = False
-    use_cpu: bool = False
-    fp16: bool = True
-    extra_config: Dict[str, Any] = field(default_factory=dict)
-
-
 #: Batch size for prediction when none is given. Never a training default.
 INFERENCE_BATCH_SIZE = 2048
-
-
-def _given(config: GenericModelConfig, *names: str) -> Dict[str, Any]:
-    """The named settings that were given; the rest keep the model's default."""
-    values = {name: getattr(config, name) for name in names}
-    return {name: value for name, value in values.items() if value is not None}
 
 
 def load_model_config_from_yaml(
@@ -72,18 +38,7 @@ def load_model_config_from_yaml(
     if not config_file.exists():
         raise FileNotFoundError(f"Model config file not found: {config_path}")
 
-    if not model_type or not model_type.strip():
-        raise ValueError(
-            "model_type is required for schema-validated model config loading"
-        )
-    schema_type = get_model_config_schema(model_type)
-    if schema_type is None:
-        registered_types = ", ".join(get_registered_model_config_types()) or "(none)"
-        raise ValueError(
-            f"No model config schema registered for model_type={model_type}. "
-            f"Registered schema types: {registered_types}"
-        )
-
+    schema_type = get_model_entry(model_type).schema_type
     validated = load_yaml_as_schema(config_file, schema_type)
     config = validated.model_dump(exclude_none=True, exclude_unset=explicit_only)
     logger.info(
@@ -97,6 +52,68 @@ def load_model_config_from_yaml(
     for key, value in config.items():
         logger.info(f"    {key}: {value}")
     return config
+
+
+def declared_settings(model_type: str, settings: Mapping[str, Any]) -> Dict[str, Any]:
+    """The *settings* that the model's schema declares.
+
+    For values a workflow sets for every model, such as the device flags,
+    which only some models take. Never use it on settings the user gave: one
+    the schema does not declare must fail, not be dropped.
+    """
+    fields = get_model_entry(model_type).schema_type.model_fields
+    return {name: value for name, value in settings.items() if name in fields}
+
+
+def zero_shot_settings(model_type: str) -> Dict[str, Any]:
+    """Settings that make a pretrained model predict without fitting.
+
+    Empty for a model that is not pretrained.
+    """
+    if not get_model_entry(model_type).zero_shot:
+        return {}
+    return declared_settings(
+        model_type,
+        {"training_mode": "zero_shot", "freeze_backbone": True, "num_epochs": 0},
+    )
+
+
+def build_model_config(
+    model_type: str, settings: Optional[Mapping[str, Any]] = None
+) -> Any:
+    """The model's config: *settings* over the schema's defaults.
+
+    A setting given as ``None`` counts as not given. A setting the schema does
+    not declare is an error.
+    """
+    given = {
+        name: value for name, value in (settings or {}).items() if value is not None
+    }
+    runtime_config = build_model_runtime_config(model_type, given)
+    return get_model_entry(model_type).config_class()(**runtime_config)
+
+
+def create_model(model_type: str, settings: Optional[Mapping[str, Any]] = None) -> Any:
+    """Build a new model of *model_type* from *settings*."""
+    forecaster = get_model_entry(model_type).forecaster_class()
+    return forecaster(build_model_config(model_type, settings))
+
+
+def load_model(
+    model_type: str,
+    checkpoint: str,
+    settings: Optional[Mapping[str, Any]] = None,
+) -> Any:
+    """Load a saved model of *model_type* from *checkpoint*.
+
+    Whether *settings* are used depends on the model: see
+    ``ModelEntry.load_with_config``.
+    """
+    entry = get_model_entry(model_type)
+    forecaster = entry.forecaster_class()
+    if entry.load_with_config:
+        return forecaster.load(checkpoint, build_model_config(model_type, settings))
+    return forecaster.load(checkpoint)
 
 
 def _set_config_attr_if_present(config: Any, field: str, value: Any) -> None:
@@ -147,926 +164,28 @@ def _apply_checkpoint_overrides(config: Any, overrides: Dict[str, Any]) -> None:
 def create_model_and_config(
     model_type: str,
     checkpoint: Optional[str] = None,
-    **kwargs: Any,
+    **settings: Any,
 ) -> Tuple[Any, Any]:
-    """Schema-routed model/config constructor for workflow entrypoints."""
-    model_type_lower = model_type.lower()
-    config_data = dict(kwargs)
-    config_data.pop("model_type", None)
+    """A model ready to predict, and its config.
 
-    context_length = int(config_data.pop("context_length", 512))
-    forecast_length = int(config_data.pop("forecast_length", 96))
-    # None leaves the model's own default in place.
-    batch_size = config_data.pop("batch_size", None)
-    if batch_size is not None:
-        batch_size = int(batch_size)
-    num_epochs = config_data.pop("num_epochs", None)
-    if num_epochs is not None:
-        num_epochs = int(num_epochs)
-    learning_rate = config_data.pop("learning_rate", None)
-    if learning_rate is not None:
-        learning_rate = float(learning_rate)
-    # A loaded or zero-shot model only predicts.
-    inference_batch_size = (
-        batch_size if batch_size is not None else INFERENCE_BATCH_SIZE
-    )
-    model_path = config_data.pop("model_path", None)
-    use_cpu = bool(config_data.pop("use_cpu", False))
-    fp16 = bool(config_data.pop("fp16", True))
+    With a *checkpoint* the saved model is loaded. Without one, a pretrained
+    model is built for zero-shot prediction and any other model is built to be
+    trained. A loaded or zero-shot model only predicts, so it gets
+    ``INFERENCE_BATCH_SIZE`` unless a batch size is given.
+    """
+    given = {name: value for name, value in settings.items() if value is not None}
+    for_inference = {
+        **declared_settings(model_type, {"batch_size": INFERENCE_BATCH_SIZE}),
+        **given,
+    }
 
     if checkpoint:
-        generic_config = ModelFactory.create_finetune_config(
-            model_type=model_type_lower,
-            model_path=model_path,
-            context_length=context_length,
-            forecast_length=forecast_length,
-            batch_size=inference_batch_size,
-            num_epochs=num_epochs,
-            learning_rate=learning_rate,
-            use_cpu=use_cpu,
-            fp16=fp16,
-            extra_config=config_data,
-        )
-        model = ModelFactory.load_model(model_type_lower, checkpoint, generic_config)
-        config = model.config
-        _apply_checkpoint_overrides(config, kwargs)
-        return model, config
-
-    if model_type_lower in ZERO_SHOT_INFERENCE_MODEL_TYPES:
-        generic_config = ModelFactory.create_zero_shot_config(
-            model_type=model_type_lower,
-            model_path=model_path,
-            context_length=context_length,
-            forecast_length=forecast_length,
-            batch_size=inference_batch_size,
-            use_cpu=use_cpu,
-            fp16=fp16,
-            extra_config=config_data,
+        model = load_model(model_type, checkpoint, for_inference)
+        _apply_checkpoint_overrides(model.config, given)
+    elif get_model_entry(model_type).zero_shot:
+        model = create_model(
+            model_type, {**for_inference, **zero_shot_settings(model_type)}
         )
     else:
-        generic_config = ModelFactory.create_finetune_config(
-            model_type=model_type_lower,
-            model_path=model_path,
-            context_length=context_length,
-            forecast_length=forecast_length,
-            batch_size=batch_size,
-            num_epochs=num_epochs,
-            learning_rate=learning_rate,
-            use_cpu=use_cpu,
-            fp16=fp16,
-            extra_config=config_data,
-        )
-
-    model = ModelFactory.create_model(generic_config)
+        model = create_model(model_type, given)
     return model, model.config
-
-
-class ModelFactory:
-    """Factory for creating workflow model instances by model type."""
-
-    @staticmethod
-    def get_default_model_path(model_type: str) -> str:
-        defaults = {
-            "sundial": "thuml/sundial-base-128m",
-            "ttm": "ibm-granite/granite-timeseries-ttm-r2",
-            "chronos2": "autogluon/chronos-2",
-            "moment": "AutonLab/MOMENT-1-small",
-            "timesfm": "google/timesfm-2.0-500m-pytorch",
-            "timesfm3": "google/timesfm-3.0-pytorch",
-            "timegrad": "",
-            "tide": "",
-            "toto": "Datadog/Toto-Open-Base-1.0",
-            "moirai": "Salesforce/moirai-1.0-R-small",
-            "moirai2": "Salesforce/moirai-2.0-R-small",
-            "naive_baseline": "",
-            "statistical": "",
-            "baselines": "",
-            "deepar": "",
-            "patchtst": "",
-            "tft": "",
-            "tsmixer": "",
-            "cgm_jepa": "CRUISEResearchGroup/CGM-JEPA",
-        }
-        return defaults.get(model_type, "")
-
-    @staticmethod
-    def create_model(config: GenericModelConfig):
-        model_type = config.model_type.lower()
-        if model_type == "sundial":
-            from ...models.sundial import SundialConfig, SundialForecaster
-
-            extra = dict(config.extra_config) if config.extra_config else {}
-            runtime_config = build_model_runtime_config(
-                model_type=model_type,
-                config_data={
-                    "model_type": "sundial",
-                    "model_path": config.model_path,
-                    "context_length": config.context_length,
-                    "forecast_length": config.forecast_length,
-                    "training_mode": config.training_mode,
-                    "freeze_backbone": config.freeze_backbone,
-                    "use_cpu": config.use_cpu,
-                    "fp16": config.fp16,
-                    **extra,
-                },
-            )
-            return SundialForecaster(SundialConfig(**runtime_config))
-        if model_type == "ttm":
-            from ...models.ttm import TTMConfig, TTMForecaster
-
-            extra = dict(config.extra_config) if config.extra_config else {}
-            runtime_config = build_model_runtime_config(
-                model_type=model_type,
-                config_data={
-                    "model_type": "ttm",
-                    "model_path": config.model_path,
-                    "context_length": config.context_length,
-                    "forecast_length": config.forecast_length,
-                    **_given(config, "batch_size", "num_epochs"),
-                    "training_mode": config.training_mode,
-                    "freeze_backbone": config.freeze_backbone,
-                    "use_cpu": config.use_cpu,
-                    "fp16": config.fp16,
-                    **_given(config, "learning_rate"),
-                    **extra,
-                },
-            )
-            return TTMForecaster(TTMConfig(**runtime_config))
-        if model_type == "chronos2":
-            try:
-                from ...models.chronos2 import Chronos2Config, Chronos2Forecaster
-            except ImportError as e:
-                raise ImportError(
-                    "Chronos-2 model not available. Install with: "
-                    f"pip install 'glucofoundry[chronos2]': {e}"
-                ) from e
-            extra = dict(config.extra_config) if config.extra_config else {}
-            runtime_config = build_model_runtime_config(
-                model_type=model_type,
-                config_data={
-                    "model_type": "chronos2",
-                    "model_path": config.model_path,
-                    "context_length": config.context_length,
-                    "forecast_length": config.forecast_length,
-                    **_given(config, "batch_size"),
-                    "training_mode": config.training_mode,
-                    "freeze_backbone": config.freeze_backbone,
-                    "use_cpu": config.use_cpu,
-                    "fp16": config.fp16,
-                    **_given(config, "learning_rate"),
-                    **extra,
-                },
-            )
-            return Chronos2Forecaster(Chronos2Config(**runtime_config))
-        if model_type == "moment":
-            try:
-                from ...models.moment import MomentConfig, MomentForecaster
-            except ImportError as e:
-                raise ImportError(
-                    f"MOMENT model not available. Install moment dependencies: {e}"
-                ) from e
-            extra = dict(config.extra_config) if config.extra_config else {}
-            runtime_config = build_model_runtime_config(
-                model_type=model_type,
-                config_data={
-                    "model_type": "moment",
-                    "model_path": config.model_path,
-                    "context_length": config.context_length,
-                    "forecast_length": config.forecast_length,
-                    **_given(config, "batch_size", "num_epochs"),
-                    "training_mode": config.training_mode,
-                    "freeze_backbone": config.freeze_backbone,
-                    "use_cpu": config.use_cpu,
-                    "fp16": config.fp16,
-                    **_given(config, "learning_rate"),
-                    **extra,
-                },
-            )
-            return MomentForecaster(MomentConfig(**runtime_config))
-        if model_type == "timesfm":
-            try:
-                from ...models.timesfm import TimesFMConfig, TimesFMForecaster
-            except ImportError as e:
-                raise ImportError(
-                    f"TimesFM model not available. Install with: pip install transformers>=5.2.0: {e}"
-                ) from e
-            extra = dict(config.extra_config) if config.extra_config else {}
-            runtime_config = build_model_runtime_config(
-                model_type=model_type,
-                config_data={
-                    "model_type": "timesfm",
-                    "model_path": config.model_path,
-                    "context_length": config.context_length,
-                    "forecast_length": config.forecast_length,
-                    **_given(config, "batch_size", "num_epochs"),
-                    "training_mode": config.training_mode,
-                    "freeze_backbone": config.freeze_backbone,
-                    "use_cpu": config.use_cpu,
-                    "fp16": config.fp16,
-                    **_given(config, "learning_rate"),
-                    **extra,
-                },
-            )
-            return TimesFMForecaster(TimesFMConfig(**runtime_config))
-        if model_type == "timesfm3":
-            try:
-                from ...models.timesfm3 import TimesFM3Config, TimesFM3Forecaster
-            except ImportError as e:
-                raise ImportError(
-                    "TimesFM 3.0 model not available. Install the timesfm3 "
-                    f"environment (.venvs/timesfm3 with timesfm3 + peft): {e}"
-                ) from e
-            extra = dict(config.extra_config) if config.extra_config else {}
-            runtime_config = build_model_runtime_config(
-                model_type=model_type,
-                config_data={
-                    "model_type": "timesfm3",
-                    "model_path": config.model_path,
-                    "context_length": config.context_length,
-                    "forecast_length": config.forecast_length,
-                    **_given(config, "batch_size", "num_epochs"),
-                    "training_mode": config.training_mode,
-                    "freeze_backbone": config.freeze_backbone,
-                    "use_cpu": config.use_cpu,
-                    "fp16": config.fp16,
-                    **_given(config, "learning_rate"),
-                    **extra,
-                },
-            )
-            return TimesFM3Forecaster(TimesFM3Config(**runtime_config))
-        if model_type == "timegrad":
-            try:
-                from ...models.timegrad import TimeGradConfig, TimeGradForecaster
-            except ImportError as e:
-                raise ImportError(
-                    "TimeGrad model not available. Install with: "
-                    f"source scripts/setup_model_env.sh timegrad\n{e}"
-                ) from e
-            extra = dict(config.extra_config) if config.extra_config else {}
-            runtime_config = build_model_runtime_config(
-                model_type=model_type,
-                config_data={
-                    "model_type": "timegrad",
-                    "model_path": config.model_path,
-                    "context_length": config.context_length,
-                    "forecast_length": config.forecast_length,
-                    **_given(config, "batch_size", "num_epochs"),
-                    "training_mode": config.training_mode,
-                    "freeze_backbone": config.freeze_backbone,
-                    "use_cpu": config.use_cpu,
-                    "fp16": config.fp16,
-                    **_given(config, "learning_rate"),
-                    **extra,
-                },
-            )
-            return TimeGradForecaster(TimeGradConfig(**runtime_config))
-        if model_type == "tide":
-            try:
-                from ...models.tide import TiDEConfig, TiDEForecaster
-            except ImportError as e:
-                raise ImportError(
-                    "TiDE model not available. Install with: "
-                    f"pip install 'glucofoundry[tide]': {e}"
-                ) from e
-            extra = dict(config.extra_config) if config.extra_config else {}
-            has_training_mode_override = "training_mode" in extra
-            resolved_training_mode = extra.pop("training_mode", config.training_mode)
-            if not has_training_mode_override and resolved_training_mode == "fine_tune":
-                # GenericModelConfig defaults to fine_tune, but TiDE only supports
-                # from-scratch training.
-                resolved_training_mode = "from_scratch"
-            runtime_config = build_model_runtime_config(
-                model_type=model_type,
-                config_data={
-                    "model_type": "tide",
-                    "context_length": config.context_length,
-                    "forecast_length": config.forecast_length,
-                    **_given(config, "batch_size"),
-                    "training_mode": resolved_training_mode,
-                    **_given(config, "learning_rate"),
-                    **extra,
-                },
-            )
-            return TiDEForecaster(TiDEConfig(**runtime_config))
-        if model_type == "toto":
-            try:
-                from ...models.toto import TotoConfig, TotoForecaster
-            except ImportError as e:
-                raise ImportError(
-                    f"Toto model not available. Install with: source scripts/setup_model_env.sh toto\n{e}"
-                ) from e
-            extra = dict(config.extra_config) if config.extra_config else {}
-            runtime_config = build_model_runtime_config(
-                model_type=model_type,
-                config_data={
-                    "model_type": "toto",
-                    "model_path": config.model_path,
-                    "context_length": config.context_length,
-                    "forecast_length": config.forecast_length,
-                    **_given(config, "batch_size", "num_epochs"),
-                    "training_mode": config.training_mode,
-                    "freeze_backbone": config.freeze_backbone,
-                    "use_cpu": config.use_cpu,
-                    "fp16": config.fp16,
-                    **_given(config, "learning_rate"),
-                    **extra,
-                },
-            )
-            return TotoForecaster(TotoConfig(**runtime_config))
-        if model_type == "moirai":
-            try:
-                from ...models.moirai import MoiraiConfig, MoiraiForecaster
-            except ImportError as e:
-                raise ImportError(
-                    "Moirai model not available. Install with: "
-                    f"pip install 'glucofoundry[moirai]'\n{e}"
-                ) from e
-            moirai_kwargs = dict(config.extra_config) if config.extra_config else {}
-            runtime_config = build_model_runtime_config(
-                model_type=model_type,
-                config_data={
-                    "model_type": "moirai",
-                    "model_path": config.model_path,
-                    "context_length": config.context_length,
-                    "forecast_length": config.forecast_length,
-                    **_given(config, "batch_size", "num_epochs"),
-                    "training_mode": config.training_mode,
-                    "freeze_backbone": config.freeze_backbone,
-                    "use_cpu": config.use_cpu,
-                    "fp16": config.fp16,
-                    **_given(config, "learning_rate"),
-                    **moirai_kwargs,
-                },
-            )
-            return MoiraiForecaster(MoiraiConfig(**runtime_config))
-        if model_type == "moirai2":
-            try:
-                from ...models.moirai2 import Moirai2Config, Moirai2LoraForecaster
-            except ImportError as e:
-                raise ImportError(
-                    "Moirai2 model not available. Install with: "
-                    f"pip install 'glucofoundry[moirai]'\n{e}"
-                ) from e
-            moirai2_kwargs = dict(config.extra_config) if config.extra_config else {}
-            runtime_config = build_model_runtime_config(
-                model_type=model_type,
-                config_data={
-                    "model_type": "moirai2",
-                    "model_path": config.model_path,
-                    "context_length": config.context_length,
-                    "forecast_length": config.forecast_length,
-                    **_given(config, "batch_size", "num_epochs"),
-                    "training_mode": config.training_mode,
-                    "freeze_backbone": config.freeze_backbone,
-                    "use_cpu": config.use_cpu,
-                    "fp16": config.fp16,
-                    **_given(config, "learning_rate"),
-                    **moirai2_kwargs,
-                },
-            )
-            return Moirai2LoraForecaster(Moirai2Config(**runtime_config))
-        if model_type == "naive_baseline":
-            from ...models.naive_baseline import (
-                NaiveBaselineConfig,
-                NaiveBaselineForecaster,
-            )
-
-            extra = dict(config.extra_config) if config.extra_config else {}
-            runtime_config = build_model_runtime_config(
-                model_type=model_type,
-                config_data={
-                    "model_type": "naive_baseline",
-                    "context_length": config.context_length,
-                    "forecast_length": config.forecast_length,
-                    "model_name": extra.pop("model_name", "Naive"),
-                    "covariate_cols": extra.pop("covariate_cols", []),
-                    **extra,
-                },
-            )
-            return NaiveBaselineForecaster(NaiveBaselineConfig(**runtime_config))
-        if model_type == "baselines":
-            from ...models.baselines import BaselinesConfig, BaselinesForecaster
-
-            extra = dict(config.extra_config) if config.extra_config else {}
-            runtime_config = build_model_runtime_config(
-                model_type=model_type,
-                config_data={
-                    "model_type": "baselines",
-                    "context_length": config.context_length,
-                    "forecast_length": config.forecast_length,
-                    "model_name": extra.pop("model_name", "naive_last"),
-                    "covariate_cols": extra.pop("covariate_cols", []),
-                    **extra,
-                },
-            )
-            return BaselinesForecaster(BaselinesConfig(**runtime_config))
-        if model_type == "statistical":
-            from ...models.statistical import StatisticalConfig, StatisticalForecaster
-
-            extra = dict(config.extra_config) if config.extra_config else {}
-            runtime_config = build_model_runtime_config(
-                model_type=model_type,
-                config_data={
-                    "model_type": "statistical",
-                    "context_length": config.context_length,
-                    "forecast_length": config.forecast_length,
-                    "model_name": extra.pop("model_name", "AutoARIMA"),
-                    "covariate_cols": extra.pop("covariate_cols", []),
-                    **extra,
-                },
-            )
-            return StatisticalForecaster(StatisticalConfig(**runtime_config))
-        if model_type == "deepar":
-            from ...models.deepar import DeepARConfig, DeepARForecaster
-
-            extra = dict(config.extra_config) if config.extra_config else {}
-            runtime_config = build_model_runtime_config(
-                model_type=model_type,
-                config_data={
-                    "model_type": "deepar",
-                    "context_length": config.context_length,
-                    "forecast_length": config.forecast_length,
-                    "covariate_cols": extra.pop("covariate_cols", []),
-                    **_given(config, "batch_size", "learning_rate"),
-                    **extra,
-                },
-            )
-            return DeepARForecaster(DeepARConfig(**runtime_config))
-        if model_type == "patchtst":
-            from ...models.patchtst import PatchTSTConfig, PatchTSTForecaster
-
-            extra = dict(config.extra_config) if config.extra_config else {}
-            runtime_config = build_model_runtime_config(
-                model_type=model_type,
-                config_data={
-                    "model_type": "patchtst",
-                    "context_length": config.context_length,
-                    "forecast_length": config.forecast_length,
-                    "covariate_cols": extra.pop("covariate_cols", []),
-                    **_given(config, "batch_size", "learning_rate"),
-                    **extra,
-                },
-            )
-            return PatchTSTForecaster(PatchTSTConfig(**runtime_config))
-        if model_type == "tft":
-            from ...models.tft import TFTConfig, TFTForecaster
-
-            extra = dict(config.extra_config) if config.extra_config else {}
-            runtime_config = build_model_runtime_config(
-                model_type=model_type,
-                config_data={
-                    "model_type": "tft",
-                    "context_length": config.context_length,
-                    "forecast_length": config.forecast_length,
-                    "covariate_cols": extra.pop("covariate_cols", []),
-                    **_given(config, "batch_size", "learning_rate"),
-                    **extra,
-                },
-            )
-            return TFTForecaster(TFTConfig(**runtime_config))
-        if model_type == "gbm":
-            from ...models.gbm import GBMConfig, GBMForecaster
-
-            extra = dict(config.extra_config) if config.extra_config else {}
-            runtime_config = build_model_runtime_config(
-                model_type=model_type,
-                config_data={
-                    "model_type": "gbm",
-                    "context_length": config.context_length,
-                    "forecast_length": config.forecast_length,
-                    "covariate_cols": extra.pop("covariate_cols", []),
-                    **extra,
-                },
-            )
-            return GBMForecaster(GBMConfig(**runtime_config))
-        if model_type == "tsmixer":
-            try:
-                from ...models.tsmixer import TSMixerConfig, TSMixerForecaster
-            except ImportError as e:
-                raise ImportError(
-                    "TSMixer model not available. Install with: "
-                    "source scripts/setup_model_env.sh tsmixer\n"
-                    f"{e}"
-                ) from e
-
-            extra = dict(config.extra_config) if config.extra_config else {}
-            runtime_config = build_model_runtime_config(
-                model_type=model_type,
-                config_data={
-                    "model_type": "tsmixer",
-                    "model_path": config.model_path,
-                    "training_mode": config.training_mode,
-                    "freeze_backbone": config.freeze_backbone,
-                    "use_cpu": config.use_cpu,
-                    "fp16": config.fp16,
-                    "context_length": config.context_length,
-                    "forecast_length": config.forecast_length,
-                    **_given(config, "batch_size", "num_epochs", "learning_rate"),
-                    **extra,
-                },
-            )
-            return TSMixerForecaster(TSMixerConfig(**runtime_config))
-        if model_type == "cgm_jepa":
-            try:
-                from ...models.cgm_jepa import CgmJepaConfig, CgmJepaForecaster
-            except ImportError as e:
-                raise ImportError(
-                    "CGM-JEPA model not available. Install with: "
-                    "source scripts/setup_model_env.sh cgm_jepa\n"
-                    f"{e}"
-                ) from e
-
-            extra = dict(config.extra_config) if config.extra_config else {}
-            runtime_config = build_model_runtime_config(
-                model_type=model_type,
-                config_data={
-                    "model_type": "cgm_jepa",
-                    "model_path": config.model_path,
-                    "training_mode": config.training_mode,
-                    "use_cpu": config.use_cpu,
-                    "fp16": config.fp16,
-                    "context_length": config.context_length,
-                    "forecast_length": config.forecast_length,
-                    **_given(config, "batch_size", "num_epochs", "learning_rate"),
-                    **extra,
-                },
-            )
-            return CgmJepaForecaster(CgmJepaConfig(**runtime_config))
-        raise ValueError(
-            f"Unsupported model type: {model_type}. "
-            "Supported types: sundial, ttm, chronos2, moment, timesfm, timesfm3, timegrad, tide, toto, moirai, moirai2, "
-            "naive_baseline, statistical, baselines, deepar, patchtst, tft, tsmixer, cgm_jepa"
-        )
-
-    @staticmethod
-    def create_zero_shot_config(
-        model_type: str,
-        model_path: Optional[str] = None,
-        context_length: int = 512,
-        forecast_length: int = 96,
-        batch_size: int = INFERENCE_BATCH_SIZE,
-        use_cpu: bool = False,
-        fp16: bool = True,
-        extra_config: Optional[Dict[str, Any]] = None,
-    ) -> GenericModelConfig:
-        yaml_config = dict(extra_config) if extra_config else {}
-        resolved_model_path = model_path or yaml_config.pop(
-            "model_path", ModelFactory.get_default_model_path(model_type)
-        )
-        resolved_context = yaml_config.pop("context_length", context_length)
-        resolved_forecast = yaml_config.pop("forecast_length", forecast_length)
-        resolved_batch = yaml_config.pop("batch_size", batch_size)
-        for key in [
-            "num_epochs",
-            "training_mode",
-            "freeze_backbone",
-            "use_cpu",
-            "fp16",
-            "learning_rate",
-        ]:
-            yaml_config.pop(key, None)
-
-        return GenericModelConfig(
-            model_type=model_type,
-            model_path=resolved_model_path,
-            context_length=resolved_context,
-            forecast_length=resolved_forecast,
-            batch_size=resolved_batch,
-            num_epochs=0,
-            training_mode="zero_shot",
-            freeze_backbone=True,
-            use_cpu=use_cpu,
-            fp16=fp16,
-            extra_config=yaml_config,
-        )
-
-    @staticmethod
-    def create_finetune_config(
-        model_type: str,
-        model_path: Optional[str] = None,
-        context_length: Optional[int] = None,
-        forecast_length: Optional[int] = None,
-        batch_size: Optional[int] = None,
-        num_epochs: Optional[int] = None,
-        learning_rate: Optional[float] = None,
-        use_cpu: bool = False,
-        fp16: bool = True,
-        extra_config: Optional[Dict[str, Any]] = None,
-    ) -> GenericModelConfig:
-        yaml_config = dict(extra_config) if extra_config else {}
-        yaml_model_path = yaml_config.pop("model_path", None)
-        yaml_context = yaml_config.pop("context_length", None)
-        yaml_forecast = yaml_config.pop("forecast_length", None)
-        yaml_batch = yaml_config.pop("batch_size", None)
-        yaml_epochs = yaml_config.pop("num_epochs", None)
-        yaml_lr = yaml_config.pop("learning_rate", None)
-        yaml_mode = yaml_config.pop("training_mode", None)
-        yaml_freeze = yaml_config.pop("freeze_backbone", False)
-
-        resolved_model_path = (
-            model_path
-            or yaml_model_path
-            or ModelFactory.get_default_model_path(model_type)
-        )
-        resolved_context = (
-            context_length
-            if context_length is not None
-            else (yaml_context if yaml_context is not None else 512)
-        )
-        resolved_forecast = (
-            forecast_length
-            if forecast_length is not None
-            else (yaml_forecast if yaml_forecast is not None else 96)
-        )
-        # Left as None when neither gives one: the model's own default applies.
-        resolved_batch = batch_size if batch_size is not None else yaml_batch
-        resolved_epochs = num_epochs if num_epochs is not None else yaml_epochs
-        resolved_lr = learning_rate if learning_rate is not None else yaml_lr
-
-        yaml_config.pop("use_cpu", None)
-        yaml_config.pop("fp16", None)
-
-        default_training_mode = (
-            "from_scratch" if model_type.lower() == "tide" else "fine_tune"
-        )
-        resolved_training_mode = (
-            yaml_mode if yaml_mode is not None else default_training_mode
-        )
-
-        return GenericModelConfig(
-            model_type=model_type,
-            model_path=resolved_model_path,
-            context_length=resolved_context,
-            forecast_length=resolved_forecast,
-            batch_size=resolved_batch,
-            num_epochs=resolved_epochs,
-            training_mode=resolved_training_mode,
-            freeze_backbone=yaml_freeze,
-            use_cpu=use_cpu,
-            fp16=fp16,
-            learning_rate=resolved_lr,
-            extra_config=yaml_config,
-        )
-
-    @staticmethod
-    def load_model(
-        model_type: str,
-        model_path: str,
-        config: GenericModelConfig,
-    ):
-        model_type_lower = model_type.lower()
-        if model_type_lower == "sundial":
-            from ...models.sundial import SundialConfig, SundialForecaster
-
-            extra = dict(config.extra_config) if config.extra_config else {}
-            runtime_config = build_model_runtime_config(
-                model_type=model_type_lower,
-                config_data={
-                    "model_type": "sundial",
-                    "model_path": config.model_path,
-                    "context_length": config.context_length,
-                    "forecast_length": config.forecast_length,
-                    "training_mode": config.training_mode,
-                    "freeze_backbone": config.freeze_backbone,
-                    "use_cpu": config.use_cpu,
-                    "fp16": config.fp16,
-                    **extra,
-                },
-            )
-            return SundialForecaster.load(
-                model_path,
-                SundialConfig(**runtime_config),
-            )
-        if model_type_lower == "ttm":
-            from ...models.ttm import TTMConfig, TTMForecaster
-
-            extra = dict(config.extra_config) if config.extra_config else {}
-            runtime_config = build_model_runtime_config(
-                model_type=model_type_lower,
-                config_data={
-                    "model_type": "ttm",
-                    "model_path": config.model_path,
-                    "context_length": config.context_length,
-                    "forecast_length": config.forecast_length,
-                    **_given(config, "batch_size", "num_epochs"),
-                    "training_mode": config.training_mode,
-                    "freeze_backbone": config.freeze_backbone,
-                    "use_cpu": config.use_cpu,
-                    "fp16": config.fp16,
-                    **_given(config, "learning_rate"),
-                    **extra,
-                },
-            )
-            return TTMForecaster.load(
-                model_path,
-                TTMConfig(**runtime_config),
-            )
-        if model_type_lower == "chronos2":
-            from ...models.chronos2 import Chronos2Forecaster
-
-            return Chronos2Forecaster.load(model_path)
-        if model_type_lower == "moment":
-            from ...models.moment import MomentConfig, MomentForecaster
-
-            extra = dict(config.extra_config) if config.extra_config else {}
-            runtime_config = build_model_runtime_config(
-                model_type=model_type_lower,
-                config_data={
-                    "model_type": "moment",
-                    "model_path": config.model_path,
-                    "context_length": config.context_length,
-                    "forecast_length": config.forecast_length,
-                    **_given(config, "batch_size", "num_epochs"),
-                    "training_mode": config.training_mode,
-                    "freeze_backbone": config.freeze_backbone,
-                    "use_cpu": config.use_cpu,
-                    "fp16": config.fp16,
-                    **_given(config, "learning_rate"),
-                    **extra,
-                },
-            )
-            return MomentForecaster.load(
-                model_path,
-                MomentConfig(**runtime_config),
-            )
-        if model_type_lower == "timesfm":
-            from ...models.timesfm import TimesFMConfig, TimesFMForecaster
-
-            extra = dict(config.extra_config) if config.extra_config else {}
-            runtime_config = build_model_runtime_config(
-                model_type=model_type_lower,
-                config_data={
-                    "model_type": "timesfm",
-                    "model_path": config.model_path,
-                    "context_length": config.context_length,
-                    "forecast_length": config.forecast_length,
-                    **_given(config, "batch_size", "num_epochs"),
-                    "training_mode": config.training_mode,
-                    "freeze_backbone": config.freeze_backbone,
-                    "use_cpu": config.use_cpu,
-                    "fp16": config.fp16,
-                    **_given(config, "learning_rate"),
-                    **extra,
-                },
-            )
-            return TimesFMForecaster.load(
-                model_path,
-                TimesFMConfig(**runtime_config),
-            )
-        if model_type_lower == "timesfm3":
-            from ...models.timesfm3 import TimesFM3Config, TimesFM3Forecaster
-
-            extra = dict(config.extra_config) if config.extra_config else {}
-            runtime_config = build_model_runtime_config(
-                model_type=model_type_lower,
-                config_data={
-                    "model_type": "timesfm3",
-                    "model_path": config.model_path,
-                    "context_length": config.context_length,
-                    "forecast_length": config.forecast_length,
-                    **_given(config, "batch_size", "num_epochs"),
-                    "training_mode": config.training_mode,
-                    "freeze_backbone": config.freeze_backbone,
-                    "use_cpu": config.use_cpu,
-                    "fp16": config.fp16,
-                    **_given(config, "learning_rate"),
-                    **extra,
-                },
-            )
-            return TimesFM3Forecaster.load(
-                model_path,
-                TimesFM3Config(**runtime_config),
-            )
-        if model_type_lower == "timegrad":
-            from ...models.timegrad import TimeGradConfig, TimeGradForecaster
-
-            extra = dict(config.extra_config) if config.extra_config else {}
-            runtime_config = build_model_runtime_config(
-                model_type=model_type_lower,
-                config_data={
-                    "model_type": "timegrad",
-                    "model_path": config.model_path,
-                    "context_length": config.context_length,
-                    "forecast_length": config.forecast_length,
-                    **_given(config, "batch_size", "num_epochs"),
-                    "training_mode": config.training_mode,
-                    "freeze_backbone": config.freeze_backbone,
-                    "use_cpu": config.use_cpu,
-                    "fp16": config.fp16,
-                    **_given(config, "learning_rate"),
-                    **extra,
-                },
-            )
-            return TimeGradForecaster.load(
-                model_path,
-                TimeGradConfig(**runtime_config),
-            )
-        if model_type_lower == "tide":
-            from ...models.tide import TiDEForecaster
-
-            return TiDEForecaster.load(model_path)
-        if model_type_lower == "toto":
-            from ...models.toto import TotoForecaster
-
-            return TotoForecaster.load(model_path)
-        if model_type_lower == "moirai":
-            try:
-                from ...models.moirai import MoiraiConfig, MoiraiForecaster
-            except ImportError as e:
-                raise ImportError(
-                    "Moirai model not available. Install with: "
-                    f"pip install 'glucofoundry[moirai]'\n{e}"
-                ) from e
-
-            moirai_kwargs = dict(config.extra_config) if config.extra_config else {}
-            runtime_config = build_model_runtime_config(
-                model_type=model_type_lower,
-                config_data={
-                    "model_type": "moirai",
-                    "model_path": config.model_path,
-                    "context_length": config.context_length,
-                    "forecast_length": config.forecast_length,
-                    **_given(config, "batch_size", "num_epochs"),
-                    "training_mode": config.training_mode,
-                    "freeze_backbone": config.freeze_backbone,
-                    "use_cpu": config.use_cpu,
-                    "fp16": config.fp16,
-                    **_given(config, "learning_rate"),
-                    **moirai_kwargs,
-                },
-            )
-            return MoiraiForecaster.load(
-                model_path,
-                MoiraiConfig(**runtime_config),
-            )
-        if model_type_lower == "moirai2":
-            try:
-                from ...models.moirai2 import Moirai2Config, Moirai2LoraForecaster
-            except ImportError as e:
-                raise ImportError(
-                    "Moirai2 model not available. Install with: "
-                    f"pip install 'glucofoundry[moirai]'\n{e}"
-                ) from e
-
-            moirai2_kwargs = dict(config.extra_config) if config.extra_config else {}
-            runtime_config = build_model_runtime_config(
-                model_type=model_type_lower,
-                config_data={
-                    "model_type": "moirai2",
-                    "model_path": config.model_path,
-                    "context_length": config.context_length,
-                    "forecast_length": config.forecast_length,
-                    **_given(config, "batch_size", "num_epochs"),
-                    "training_mode": config.training_mode,
-                    "freeze_backbone": config.freeze_backbone,
-                    "use_cpu": config.use_cpu,
-                    "fp16": config.fp16,
-                    **_given(config, "learning_rate"),
-                    **moirai2_kwargs,
-                },
-            )
-            return Moirai2LoraForecaster.load(
-                model_path,
-                Moirai2Config(**runtime_config),
-            )
-        if model_type_lower == "naive_baseline":
-            from ...models.naive_baseline import NaiveBaselineForecaster
-
-            return NaiveBaselineForecaster.load(model_path)
-        if model_type_lower == "baselines":
-            from ...models.baselines import BaselinesForecaster
-
-            return BaselinesForecaster.load(model_path)
-        if model_type_lower == "statistical":
-            from ...models.statistical import StatisticalForecaster
-
-            return StatisticalForecaster.load(model_path)
-        if model_type_lower == "deepar":
-            from ...models.deepar import DeepARForecaster
-
-            return DeepARForecaster.load(model_path)
-        if model_type_lower == "patchtst":
-            from ...models.patchtst import PatchTSTForecaster
-
-            return PatchTSTForecaster.load(model_path)
-        if model_type_lower == "tft":
-            from ...models.tft import TFTForecaster
-
-            return TFTForecaster.load(model_path)
-        if model_type_lower == "gbm":
-            from ...models.gbm import GBMForecaster
-
-            return GBMForecaster.load(model_path)
-        if model_type_lower == "tsmixer":
-            from ...models.tsmixer import TSMixerForecaster
-
-            return TSMixerForecaster.load(model_path)
-        if model_type_lower == "cgm_jepa":
-            from ...models.cgm_jepa import CgmJepaForecaster
-
-            return CgmJepaForecaster.load(model_path)
-        raise ValueError(
-            f"Unsupported model type for loading: {model_type}. "
-            "Supported types: sundial, ttm, chronos2, moment, timesfm, timesfm3, timegrad, tide, toto, moirai, moirai2, "
-            "naive_baseline, statistical, baselines, deepar, patchtst, tft, gbm, tsmixer, cgm_jepa"
-        )

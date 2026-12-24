@@ -30,11 +30,6 @@ class TimeGradConfig(ModelConfig):
         "residual_channels",
         "num_batches_per_epoch",
         "freq",
-        # Data/feature config keys (handled by the data pipeline, not ModelConfig)
-        "scaler_type",
-        "resolution_min",
-        "split_config",
-        "fewshot_percent",
     }
 
     def __init__(self, **kwargs):

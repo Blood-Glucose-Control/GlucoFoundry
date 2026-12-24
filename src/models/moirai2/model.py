@@ -30,30 +30,10 @@ from typing import Any, Callable, Optional, cast
 
 import torch
 
-from src.models.moirai.config import MoiraiConfig
 from src.models.moirai.model import MoiraiForecaster, _MoiraiPatchedDataset
 from src.utils.logging_helper import info_print  # type: ignore
 
-_DEFAULT_LORA_TARGETS = ("q_proj", "k_proj", "v_proj", "out_proj")
-
-
-class Moirai2Config(MoiraiConfig):
-    """``MoiraiConfig`` that also retains the Moirai-2/MoE LoRA sweep knobs.
-
-    ``MoiraiConfig.__init__`` silently drops unknown kwargs, so the LoRA/variant
-    keys are re-attached here after the base init.
-    """
-
-    def __init__(self, **kwargs: Any) -> None:
-        kwargs.setdefault("model_path", "Salesforce/moirai-2.0-R-small")
-        super().__init__(**kwargs)
-        self.variant: str = kwargs.get("variant", "moirai2")
-        self.lora_r: int = int(kwargs.get("lora_r", 16))
-        self.lora_alpha: int = int(kwargs.get("lora_alpha", 32))
-        self.lora_dropout: float = float(kwargs.get("lora_dropout", 0.05))
-        self.lora_target_modules: list[str] = list(
-            kwargs.get("lora_target_modules", _DEFAULT_LORA_TARGETS)
-        )
+from .config import DEFAULT_LORA_TARGETS, Moirai2Config
 
 
 class Moirai2LoraForecaster(MoiraiForecaster):
@@ -64,6 +44,8 @@ class Moirai2LoraForecaster(MoiraiForecaster):
     * ``variant``: ``"moirai2"`` or ``"moirai_moe"`` (default ``"moirai2"``).
     * ``lora_r`` / ``lora_alpha`` / ``lora_dropout`` / ``lora_target_modules``.
     """
+
+    config_class = Moirai2Config
 
     @property
     def variant(self) -> str:
@@ -126,7 +108,7 @@ class Moirai2LoraForecaster(MoiraiForecaster):
         )
 
         targets = list(
-            getattr(self.config, "lora_target_modules", _DEFAULT_LORA_TARGETS)
+            getattr(self.config, "lora_target_modules", DEFAULT_LORA_TARGETS)
         )
         # PEFT suffix-matches target names; the top-level ``in_proj`` / ``out_proj``
         # ResidualBlocks collide with the attention ``self_attn.out_proj`` Linear,

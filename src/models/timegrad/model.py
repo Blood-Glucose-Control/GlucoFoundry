@@ -17,7 +17,6 @@ from torch.utils.data import DataLoader
 
 from ...utils.logging_helper import info_print
 from ..base import BaseTimeSeriesFoundationModel, TrainingBackend
-from ..base.registry import ModelRegistry
 from . import _gluonts_compat  # noqa: F401
 from .config import TimeGradConfig
 
@@ -89,7 +88,6 @@ def _compute_input_size(freq: str, target_dim: int = 1) -> int:
 _apply_univariate_patch()
 
 
-@ModelRegistry.register("timegrad")
 class TimeGradForecaster(BaseTimeSeriesFoundationModel):
     """TimeGrad forecaster: GRU encoder + denoising diffusion head.
 

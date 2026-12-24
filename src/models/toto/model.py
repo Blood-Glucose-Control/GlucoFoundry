@@ -26,7 +26,6 @@ from ..base.checkpoint_helpers import (
     read_checkpoint_config_payload,
     write_checkpoint_config_payload,
 )
-from ..base.registry import ModelRegistry
 from .config import TotoConfig
 
 logger = logging.getLogger(__name__)
@@ -34,7 +33,6 @@ logger = logging.getLogger(__name__)
 INTERVAL_MINS = 5
 
 
-@ModelRegistry.register("toto")
 class TotoForecaster(BaseTimeSeriesFoundationModel):
     """Toto forecaster implementation."""
 

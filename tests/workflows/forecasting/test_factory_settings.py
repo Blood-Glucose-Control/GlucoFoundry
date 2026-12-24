@@ -1,229 +1,362 @@
-"""Settings given to the workflow factory reach the model (#244).
+"""Settings given to the model factory reach the model (#244, #266).
 
-A learning rate, batch size or epoch count given to the factory reaches the
-model's config. When none is given the model's own default applies, so a model
-built through the factory trains like one built from its YAML. Every setting a
-nocturnal search space tunes reaches the model it is tuned for. Model packages
-are replaced by stand-ins, so these tests run in any venv.
+Every setting a model's schema declares reaches the model's config when it is
+given to the factory, and the schema's default applies when it is not. Every
+setting a nocturnal search space tunes reaches the model it is tuned for.
+
+The real schemas and config classes are used. Only the model class is replaced
+by a stand-in, so these tests run in any venv.
 """
 
 from __future__ import annotations
 
+import dataclasses
+import enum
 import importlib
-import sys
 import types
+import typing
 from pathlib import Path
+from typing import Any, Iterator
 
 import optuna
 import pytest
 
 import experiments.nocturnal.hpo as nocturnal_hpo
-from src.config.schemas.model_configs import MODEL_CONFIG_ROUTES
+from src.config.schemas.model_configs import (
+    MODEL_REGISTRY,
+    build_model_runtime_config,
+)
 from src.workflows.forecasting.modeling import (
-    ZERO_SHOT_INFERENCE_MODEL_TYPES,
-    ModelFactory,
+    INFERENCE_BATCH_SIZE,
+    create_model,
     create_model_and_config,
+    load_model,
+    load_model_config_from_yaml,
 )
 
-#: Model type -> (package, config class, forecaster class) the factory imports.
-FACTORY_IMPORTS: dict[str, tuple[str, str, str]] = {
-    "cgm_jepa": ("cgm_jepa", "CgmJepaConfig", "CgmJepaForecaster"),
-    "chronos2": ("chronos2", "Chronos2Config", "Chronos2Forecaster"),
-    "deepar": ("deepar", "DeepARConfig", "DeepARForecaster"),
-    "gbm": ("gbm", "GBMConfig", "GBMForecaster"),
-    "moirai": ("moirai", "MoiraiConfig", "MoiraiForecaster"),
-    "moirai2": ("moirai2", "Moirai2Config", "Moirai2LoraForecaster"),
-    "moment": ("moment", "MomentConfig", "MomentForecaster"),
-    "patchtst": ("patchtst", "PatchTSTConfig", "PatchTSTForecaster"),
-    "tft": ("tft", "TFTConfig", "TFTForecaster"),
-    "tide": ("tide", "TiDEConfig", "TiDEForecaster"),
-    "timegrad": ("timegrad", "TimeGradConfig", "TimeGradForecaster"),
-    "timesfm": ("timesfm", "TimesFMConfig", "TimesFMForecaster"),
-    "timesfm3": ("timesfm3", "TimesFM3Config", "TimesFM3Forecaster"),
-    "toto": ("toto", "TotoConfig", "TotoForecaster"),
-    "tsmixer": ("tsmixer", "TSMixerConfig", "TSMixerForecaster"),
-    "ttm": ("ttm", "TTMConfig", "TTMForecaster"),
+REPO_ROOT = Path(__file__).resolve().parents[3]
+MODEL_TYPES = sorted(MODEL_REGISTRY)
+
+_MOIRAI_PAST = {"covariate_cols": ["iob"], "past_covariate_dim": 1}
+_MOIRAI_KNOWN = {"known_covariate_cols": ["iob"], "known_covariate_dim": 1}
+_TIDE_HIDDEN = {"encoder_hidden_dim": 128, "decoder_hidden_dim": 128}
+
+#: Settings for the fields whose value cannot be changed on its own.
+EXAMPLES: dict[tuple[str, str], dict[str, Any]] = {
+    ("chronos2", "joint_target_cols"): {"joint_target_cols": ["bg_mM", "iob"]},
+    **{
+        (model_type, field): settings
+        for model_type in ("moirai", "moirai2")
+        for field, settings in (
+            ("covariate_cols", _MOIRAI_PAST),
+            ("past_covariate_dim", _MOIRAI_PAST),
+            ("known_covariate_cols", _MOIRAI_KNOWN),
+            ("known_covariate_dim", _MOIRAI_KNOWN),
+        )
+    },
+    ("moment", "training_config"): {"training_config": {"scaler_type": "minmax"}},
+    ("moment", "data_config"): {"data_config": {"num_input_channels": 3}},
+    ("tide", "encoder_hidden_dim"): _TIDE_HIDDEN,
+    ("tide", "decoder_hidden_dim"): _TIDE_HIDDEN,
+    ("ttm", "split_config"): {"split_config": {"train": 0.8, "val": 0.1, "test": 0.1}},
+    ("ttm", "training_mode"): {"training_mode": "zero_shot", "num_epochs": 0},
 }
 
-#: Models whose schema has a learning rate.
-LEARNING_RATE_MODELS = sorted(
-    name
-    for name, route in MODEL_CONFIG_ROUTES.items()
-    if "learning_rate" in route.schema_type.model_fields
-)
+#: Fields with one allowed value, so there is nothing to change.
+SINGLE_VALUED = {
+    ("sundial", "training_mode"),
+    ("tide", "scaling"),
+    ("tide", "training_mode"),
+}
+
+SETTINGS = [
+    (model_type, field)
+    for model_type in MODEL_TYPES
+    for field in MODEL_REGISTRY[model_type].schema_type.model_fields
+    if field != "model_type" and (model_type, field) not in SINGLE_VALUED
+]
 
 
-#: Lengths every model accepts (CGM-JEPA needs whole hours of context).
-LENGTHS = {"context_length": 288, "forecast_length": 24}
+class StandInForecaster:
+    """Takes the place of a model class, which needs the model's packages."""
+
+    def __init__(self, config: Any) -> None:
+        self.config = config
+        self.checkpoint: str | None = None
+
+    @classmethod
+    def load(cls, checkpoint: str, config: Any = None) -> "StandInForecaster":
+        loaded = cls(config)
+        loaded.checkpoint = checkpoint
+        return loaded
 
 
-def _install_stand_in(monkeypatch: pytest.MonkeyPatch, model_type: str) -> None:
-    package, config_name, forecaster_name = FACTORY_IMPORTS[model_type]
-
-    class StandInConfig:
-        def __init__(self, **kwargs):
-            self.__dict__.update(kwargs)
-
-    class StandInForecaster:
-        supports_zero_shot = False
-
-        def __init__(self, config):
-            self.config = config
-
-    module = types.ModuleType(f"src.models.{package}")
-    setattr(module, config_name, StandInConfig)
-    setattr(module, forecaster_name, StandInForecaster)
-    monkeypatch.setitem(sys.modules, f"src.models.{package}", module)
-
-
-def _schema_default(model_type: str) -> float:
-    field = MODEL_CONFIG_ROUTES[model_type].schema_type.model_fields["learning_rate"]
-    return float(field.default)
-
-
-def test_every_model_with_a_learning_rate_is_covered() -> None:
-    assert set(LEARNING_RATE_MODELS) <= set(FACTORY_IMPORTS)
-
-
-@pytest.mark.parametrize("model_type", LEARNING_RATE_MODELS)
-def test_a_requested_learning_rate_reaches_the_model(
-    monkeypatch: pytest.MonkeyPatch, model_type: str
-) -> None:
-    _install_stand_in(monkeypatch, model_type)
-    config = ModelFactory.create_finetune_config(
-        model_type=model_type, learning_rate=0.0123, **LENGTHS
-    )
-    model = ModelFactory.create_model(config)
-    assert model.config.learning_rate == pytest.approx(0.0123)
-
-
-@pytest.mark.parametrize("model_type", LEARNING_RATE_MODELS)
-def test_a_yaml_learning_rate_reaches_the_model(
-    monkeypatch: pytest.MonkeyPatch, model_type: str
-) -> None:
-    _install_stand_in(monkeypatch, model_type)
-    config = ModelFactory.create_finetune_config(
-        model_type=model_type, extra_config={"learning_rate": 0.0123}, **LENGTHS
-    )
-    model = ModelFactory.create_model(config)
-    assert model.config.learning_rate == pytest.approx(0.0123)
-
-
-@pytest.mark.parametrize("model_type", LEARNING_RATE_MODELS)
-def test_without_a_learning_rate_the_model_default_applies(
-    monkeypatch: pytest.MonkeyPatch, model_type: str
-) -> None:
-    _install_stand_in(monkeypatch, model_type)
-    model = ModelFactory.create_model(
-        ModelFactory.create_finetune_config(model_type=model_type, **LENGTHS)
-    )
-    assert model.config.learning_rate == pytest.approx(_schema_default(model_type))
-
-
-@pytest.mark.parametrize(
-    "model_type",
-    [m for m in LEARNING_RATE_MODELS if m not in ZERO_SHOT_INFERENCE_MODEL_TYPES],
-)
-def test_create_model_and_config_passes_the_learning_rate(
-    monkeypatch: pytest.MonkeyPatch, model_type: str
-) -> None:
-    """The nocturnal HPO builds trial models this way."""
-    _install_stand_in(monkeypatch, model_type)
-    _, config = create_model_and_config(model_type, learning_rate=0.0123, **LENGTHS)
-    assert config.learning_rate == pytest.approx(0.0123)
-
-
-# --- Every training setting, not only the learning rate ----------------------
-
-#: Settings the factory takes as arguments of their own.
-TRAINING_SETTINGS = ("batch_size", "num_epochs", "learning_rate")
-
-#: Models the factory builds for training, each with a schema.
-TRAINABLE_MODELS = sorted(set(FACTORY_IMPORTS) & set(MODEL_CONFIG_ROUTES))
-
-
-def _schema_fields(model_type: str) -> dict:
-    return MODEL_CONFIG_ROUTES[model_type].schema_type.model_fields
-
-
-@pytest.mark.parametrize("model_type", TRAINABLE_MODELS)
-def test_without_training_settings_the_model_defaults_apply(
-    monkeypatch: pytest.MonkeyPatch, model_type: str
-) -> None:
-    """The factory adds no batch size, epoch count or learning rate of its own."""
-    _install_stand_in(monkeypatch, model_type)
-    model = ModelFactory.create_model(
-        ModelFactory.create_finetune_config(model_type=model_type, **LENGTHS)
-    )
-    fields = _schema_fields(model_type)
-    for name in TRAINING_SETTINGS:
-        if name not in fields:
-            assert not hasattr(model.config, name), name
-            continue
-        default = fields[name].get_default(call_default_factory=True)
-        assert getattr(model.config, name, None) == default, name
-
-
-@pytest.mark.parametrize("model_type", TRAINABLE_MODELS)
-def test_given_training_settings_reach_the_model(
-    monkeypatch: pytest.MonkeyPatch, model_type: str
-) -> None:
-    _install_stand_in(monkeypatch, model_type)
-    given = {
-        name: value
-        for name, value in (
-            ("batch_size", 7),
-            ("num_epochs", 3),
-            ("learning_rate", 0.0123),
+@pytest.fixture(autouse=True)
+def _stand_in_forecasters(monkeypatch: pytest.MonkeyPatch) -> None:
+    for model_type, entry in MODEL_REGISTRY.items():
+        monkeypatch.setitem(
+            MODEL_REGISTRY,
+            model_type,
+            entry._replace(forecaster=f"{__name__}:StandInForecaster"),
         )
-        if name in _schema_fields(model_type)
+
+
+def _schema_fields(model_type: str) -> dict[str, Any]:
+    return MODEL_REGISTRY[model_type].schema_type.model_fields
+
+
+def _candidates(annotation: Any, default: Any) -> Iterator[Any]:
+    """Values of the field's type, to try in place of its default."""
+    origin, args = typing.get_origin(annotation), typing.get_args(annotation)
+    if origin in (typing.Union, types.UnionType):
+        for arg in args:
+            if arg is not type(None):
+                yield from _candidates(arg, default)
+    elif origin is typing.Literal:
+        yield from args
+    elif annotation is bool:
+        yield not default
+    elif annotation is int:
+        base = default if isinstance(default, int) else 4
+        yield from (base + 1, base * 2, base - 1, 1)
+    elif annotation is float:
+        base = default if isinstance(default, (int, float)) and default else 0.3
+        yield from (base / 2, base * 2, 0.25)
+    elif annotation is str:
+        yield from ("iob", "from_scratch", "fine_tune")
+    elif origin is list:
+        yield {str: ["iob"], int: [3], float: [0.25, 0.5, 0.75]}[args[0]]
+    elif origin is dict:
+        yield {"x": 1}
+
+
+def _changed_settings(model_type: str, field: str) -> dict[str, Any]:
+    """Valid settings that give *field* a value other than its default."""
+    if (model_type, field) in EXAMPLES:
+        return EXAMPLES[(model_type, field)]
+    default = build_model_runtime_config(model_type, {}).get(field)
+    annotation = _schema_fields(model_type)[field].annotation
+    for value in _candidates(annotation, default):
+        if value == default:
+            continue
+        try:
+            build_model_runtime_config(model_type, {field: value})
+        except ValueError:
+            continue
+        return {field: value}
+    raise AssertionError(
+        f"No valid changed value found for {model_type}.{field}: add one to "
+        "EXAMPLES, or to SINGLE_VALUED if the field has one allowed value."
+    )
+
+
+def _plain(value: Any) -> Any:
+    """A config value as the schema writes it."""
+    if isinstance(value, enum.Enum):
+        return value.value
+    if isinstance(value, tuple):
+        return list(value)
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return dataclasses.asdict(value)
+    return value
+
+
+def _holds(actual: Any, expected: Any) -> bool:
+    """Whether *actual* is *expected*; a nested config may add its defaults."""
+    if isinstance(expected, dict) and isinstance(actual, dict):
+        return all(
+            key in actual and _holds(actual[key], value)
+            for key, value in expected.items()
+        )
+    return actual == expected
+
+
+def _kept(config: Any, field: str) -> Any:
+    return _plain(getattr(config, field, "<not kept>"))
+
+
+@pytest.mark.parametrize(("model_type", "field"), SETTINGS)
+def test_a_given_setting_reaches_the_model(model_type: str, field: str) -> None:
+    """No schema field is accepted and then ignored."""
+    settings = _changed_settings(model_type, field)
+    expected = build_model_runtime_config(model_type, settings)[field]
+
+    config = create_model(model_type, settings).config
+
+    assert _holds(_kept(config, field), expected), _kept(config, field)
+
+
+@pytest.mark.parametrize("model_type", MODEL_TYPES)
+def test_without_settings_the_schema_defaults_apply(model_type: str) -> None:
+    """The factory adds no default of its own."""
+    config = create_model(model_type).config
+
+    defaults = build_model_runtime_config(model_type, {})
+    differing = {
+        field: (_kept(config, field), default)
+        for field, default in defaults.items()
+        if not _holds(_kept(config, field), default)
     }
-    model = ModelFactory.create_model(
-        ModelFactory.create_finetune_config(model_type=model_type, **given, **LENGTHS)
-    )
-    for name, value in given.items():
-        assert getattr(model.config, name) == pytest.approx(value), name
+    assert differing == {}
 
 
-def test_a_loaded_or_zero_shot_model_predicts_in_large_batches() -> None:
-    """Prediction, unlike training, has one batch size for every model."""
-    from src.workflows.forecasting.modeling import INFERENCE_BATCH_SIZE
-
-    config = ModelFactory.create_zero_shot_config(model_type="chronos2")
-    assert config.batch_size == INFERENCE_BATCH_SIZE
-    assert ModelFactory.create_finetune_config(model_type="ttm").batch_size is None
+@pytest.mark.parametrize("model_type", MODEL_TYPES)
+def test_a_setting_given_as_none_counts_as_not_given(model_type: str) -> None:
+    default = build_model_runtime_config(model_type, {})["context_length"]
+    config = create_model(model_type, {"context_length": None}).config
+    assert config.context_length == default
 
 
-def test_chronos2_rejects_a_learning_rate(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("model_type", MODEL_TYPES)
+def test_an_undeclared_setting_is_an_error(model_type: str) -> None:
+    """An unknown setting fails; it is never ignored or translated."""
+    with pytest.raises(ValueError, match="not_a_setting"):
+        create_model(model_type, {"not_a_setting": 1})
+
+
+def test_an_unknown_model_type_names_the_known_ones() -> None:
+    with pytest.raises(ValueError, match="Unknown model type: 'nope'.*chronos2"):
+        create_model("nope")
+
+
+def test_chronos2_rejects_a_learning_rate() -> None:
     """Chronos-2's rate is ``fine_tune_lr``; another name would be ignored."""
-    _install_stand_in(monkeypatch, "chronos2")
-    config = ModelFactory.create_finetune_config(
-        model_type="chronos2", learning_rate=0.0123, **LENGTHS
-    )
     with pytest.raises(ValueError, match="learning_rate"):
-        ModelFactory.create_model(config)
+        create_model("chronos2", {"learning_rate": 0.0123})
 
+
+#: Every model YAML in the repo: <root>/configs/models/<model type>/<name>.yaml
+MODEL_YAMLS = sorted(
+    path.relative_to(REPO_ROOT)
+    for path in REPO_ROOT.glob("*/*/configs/models/*/*.yaml")
+)
+
+
+def test_model_yamls_are_found() -> None:
+    assert len(MODEL_YAMLS) > 20
+
+
+@pytest.mark.parametrize("yaml_path", MODEL_YAMLS, ids=str)
+def test_every_model_yaml_builds_its_model(yaml_path: Path) -> None:
+    """Each setting a YAML makes is valid and reaches the model's config."""
+    model_type = yaml_path.parent.name
+    written = load_model_config_from_yaml(
+        str(REPO_ROOT / yaml_path), model_type, explicit_only=True
+    )
+
+    config = create_model(model_type, written).config
+
+    lost = {
+        name: (value, _kept(config, name))
+        for name, value in written.items()
+        if not _holds(_kept(config, name), value)
+    }
+    assert lost == {}
+
+
+# --- Loading -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("model_type", MODEL_TYPES)
+def test_load_model_passes_a_config_only_where_the_model_takes_one(
+    model_type: str,
+) -> None:
+    model = load_model(model_type, "/a/checkpoint", {"context_length": 144})
+
+    assert model.checkpoint == "/a/checkpoint"
+    if MODEL_REGISTRY[model_type].load_with_config:
+        assert model.config.context_length == 144
+    else:
+        assert model.config is None
+
+
+# --- create_model_and_config --------------------------------------------------
+
+ZERO_SHOT_MODELS = [m for m in MODEL_TYPES if MODEL_REGISTRY[m].zero_shot]
+TRAINED_MODELS = [m for m in MODEL_TYPES if not MODEL_REGISTRY[m].zero_shot]
+
+
+@pytest.mark.parametrize("model_type", ZERO_SHOT_MODELS)
+def test_a_pretrained_model_is_built_zero_shot(model_type: str) -> None:
+    _, config = create_model_and_config(
+        model_type, training_mode="fine_tune", context_length=144
+    )
+
+    assert _kept(config, "training_mode") == "zero_shot"
+    assert config.context_length == 144
+    for field, value in (("freeze_backbone", True), ("num_epochs", 0)):
+        if field in _schema_fields(model_type):
+            assert getattr(config, field) == value, field
+
+
+@pytest.mark.parametrize("model_type", ZERO_SHOT_MODELS)
+def test_a_zero_shot_model_predicts_in_large_batches(model_type: str) -> None:
+    """Prediction, unlike training, has one batch size for every model."""
+    if "batch_size" not in _schema_fields(model_type):
+        pytest.skip(f"{model_type} has no batch size")
+    assert create_model_and_config(model_type)[1].batch_size == INFERENCE_BATCH_SIZE
+    assert create_model_and_config(model_type, batch_size=16)[1].batch_size == 16
+
+
+@pytest.mark.parametrize("model_type", TRAINED_MODELS)
+def test_a_model_to_be_trained_keeps_its_own_settings(model_type: str) -> None:
+    """No inference batch size, and no zero-shot settings."""
+    _, config = create_model_and_config(model_type)
+
+    defaults = build_model_runtime_config(model_type, {})
+    for field in ("batch_size", "training_mode", "num_epochs"):
+        if field in defaults:
+            assert _kept(config, field) == defaults[field], field
+
+
+def test_a_checkpoint_keeps_its_trained_lengths(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A shorter forecast is allowed; a longer one or another context is not."""
+    trained = types.SimpleNamespace(
+        forecast_length=96, context_length=512, batch_size=8, covariate_cols=[]
+    )
+    monkeypatch.setattr(
+        StandInForecaster,
+        "load",
+        classmethod(lambda cls, checkpoint, config=None: cls(trained)),
+    )
+
+    _, config = create_model_and_config(
+        "chronos2",
+        checkpoint="/a/checkpoint",
+        forecast_length=72,
+        context_length=700,
+        batch_size=64,
+        covariate_cols=["iob"],
+    )
+
+    assert config is trained
+    assert (config.forecast_length, config.context_length) == (72, 512)
+    assert (config.batch_size, config.covariate_cols) == (64, ["iob"])
+
+    _, config = create_model_and_config(
+        "chronos2", checkpoint="/a/checkpoint", forecast_length=120
+    )
+    assert config.forecast_length == 72
+
+
+# --- Nocturnal HPO -----------------------------------------------------------
 
 #: Nocturnal HPO families whose trial models the factory builds.
 SEARCH_SPACE_FAMILIES = sorted(
     path.parent.name
     for path in Path(nocturnal_hpo.__file__).parent.glob("*/search_space.py")
+    if path.parent.name in MODEL_REGISTRY
 )
 
 
-def test_every_search_space_family_has_a_stand_in() -> None:
-    families = {f for f in SEARCH_SPACE_FAMILIES if f in MODEL_CONFIG_ROUTES}
-    assert families and families - {"naive_baseline", "statistical"} <= set(
-        FACTORY_IMPORTS
-    )
+def test_search_space_families_are_found() -> None:
+    assert SEARCH_SPACE_FAMILIES
 
 
-@pytest.mark.parametrize(
-    "family", [f for f in SEARCH_SPACE_FAMILIES if f in FACTORY_IMPORTS]
-)
-def test_every_tuned_setting_reaches_the_model(
-    monkeypatch: pytest.MonkeyPatch, family: str
-) -> None:
+@pytest.mark.parametrize("family", SEARCH_SPACE_FAMILIES)
+def test_every_tuned_setting_reaches_the_model(family: str) -> None:
     """A sweep must not tune a value its model then ignores.
 
     Sampled several times, because fine-tune and zero-shot points take
@@ -231,7 +364,6 @@ def test_every_tuned_setting_reaches_the_model(
     """
     from experiments.nocturnal.hpo._shared.objective import build_trial_model
 
-    _install_stand_in(monkeypatch, family)
     module = importlib.import_module(f"experiments.nocturnal.hpo.{family}.search_space")
     bounds_cls = next(
         getattr(module, name) for name in dir(module) if name.endswith("Bounds")

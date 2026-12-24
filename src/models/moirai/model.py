@@ -26,7 +26,6 @@ from ...utils.logging_helper import info_print
 
 # Local imports
 from ..base import BaseTimeSeriesFoundationModel, TrainingBackend
-from ..base.registry import ModelRegistry
 from .config import MoiraiConfig
 
 
@@ -66,7 +65,6 @@ class _MoiraiPatchedDataset(Dataset):
         }
 
 
-@ModelRegistry.register("moirai")
 class MoiraiForecaster(BaseTimeSeriesFoundationModel):
     """Moirai forecaster implementation using the base TSFM framework.
 

@@ -47,8 +47,11 @@ from .evaluation import (
     evaluate_and_plot as phase_evaluate_and_plot,
 )
 from .modeling import (
-    GenericModelConfig,
-    ModelFactory,
+    INFERENCE_BATCH_SIZE,
+    create_model,
+    declared_settings,
+    load_model,
+    zero_shot_settings,
 )
 from .modeling import (
     load_model_config_from_yaml as load_workflow_model_config_from_yaml,
@@ -352,13 +355,46 @@ def step3_load_training_data(
     return combined_data
 
 
+def _model_settings(
+    model_type: str,
+    model_config_overrides: Optional[Dict[str, Any]],
+    *,
+    gpu_available: bool,
+    **overrides: Any,
+) -> Dict[str, Any]:
+    """The run's model settings, later ones winning: the YAML's, the device
+    flags for this machine, then the *overrides* that were given."""
+    return {
+        **(model_config_overrides or {}),
+        **declared_settings(
+            model_type, {"use_cpu": not gpu_available, "fp16": gpu_available}
+        ),
+        **{name: value for name, value in overrides.items() if value is not None},
+    }
+
+
+def _log_model_config(title: str, model_type: str, config: Any) -> None:
+    logger.info(title)
+    logger.info(f"  Model type: {model_type}")
+    for label, name in (
+        ("Context length", "context_length"),
+        ("Forecast length", "forecast_length"),
+        ("Model path", "model_path"),
+        ("Training mode", "training_mode"),
+        ("Freeze backbone", "freeze_backbone"),
+        ("Num epochs", "num_epochs"),
+    ):
+        if hasattr(config, name):
+            logger.info(f"  {label}: {getattr(config, name)}")
+
+
 def step4_zero_shot_evaluation(
     model_type: str,
     dataset_names: list,
     training_columns: list,
     config_dir: str,
     output_dir: str,
-    batch_size: int = 2048,
+    batch_size: Optional[int] = None,
     model_config_overrides: Optional[Dict[str, Any]] = None,
     experiment: str = "nocturnal",
 ) -> Any:
@@ -374,7 +410,8 @@ def step4_zero_shot_evaluation(
         training_columns: Column names from training data
         config_dir: Holdout config directory
         output_dir: Output directory
-        batch_size: Batch size for inference
+        batch_size: Batch size override (None defers to YAML, then to the
+            inference default)
         model_config_overrides: Optional dict of model-specific config from YAML
 
     Returns:
@@ -393,28 +430,22 @@ def step4_zero_shot_evaluation(
     logger.info(f"GPU available: {gpu_info['gpu_available']}")
     logger.info(f"GPU count: {gpu_info['gpu_count']}")
 
-    use_cpu = not gpu_info["gpu_available"]
-
-    # Create zero-shot configuration using the factory
-    config = ModelFactory.create_zero_shot_config(
-        model_type=model_type,
-        batch_size=batch_size,
-        use_cpu=use_cpu,
-        fp16=gpu_info["gpu_available"] and not use_cpu,
-        extra_config=model_config_overrides,
+    # A pretrained model is set to predict without fitting. Any other model is
+    # built from its settings as given, and skipped below if it cannot.
+    model = create_model(
+        model_type,
+        {
+            **declared_settings(model_type, {"batch_size": INFERENCE_BATCH_SIZE}),
+            **_model_settings(
+                model_type,
+                model_config_overrides,
+                gpu_available=gpu_info["gpu_available"],
+                batch_size=batch_size,
+            ),
+            **zero_shot_settings(model_type),
+        },
     )
-
-    logger.info("Zero-shot model config:")
-    logger.info(f"  Model type: {config.model_type}")
-    logger.info(f"  Context length: {config.context_length}")
-    logger.info(f"  Forecast length: {config.forecast_length}")
-    logger.info(f"  Model path: {config.model_path}")
-    logger.info(f"  Training mode: {config.training_mode}")
-    logger.info(f"  Freeze backbone: {config.freeze_backbone}")
-    logger.info(f"  Num epochs: {config.num_epochs}")
-
-    # Create model using the factory
-    model = ModelFactory.create_model(config)
+    _log_model_config("Zero-shot model config:", model_type, model.config)
 
     # Check if model actually supports zero-shot prediction
     if not model.supports_zero_shot:
@@ -455,7 +486,7 @@ def step5_train_model(
     batch_size: Optional[int] = None,
     model_config_overrides: Optional[Dict[str, Any]] = None,
     experiment: str = "nocturnal",
-) -> Tuple[Any, GenericModelConfig, Dict, Path]:
+) -> Tuple[Any, Dict[str, Any], Dict, Path]:
     """Step 5: Fine-tune model on combined dataset.
 
     Creates a fresh model configured for fine-tuning (not zero-shot).
@@ -472,7 +503,8 @@ def step5_train_model(
         model_config_overrides: Optional dict of model-specific config from YAML
 
     Returns:
-        tuple: (model, config, results, model_path) - Trained model, config, training results, and save path
+        tuple: (model, settings, results, model_path) - Trained model, the
+            settings it was built from, training results, and save path
     """
     logger.info(" ")
     logger.info("=" * 80)
@@ -487,32 +519,20 @@ def step5_train_model(
 
     # GPU setup
     gpu_info = runtime_get_gpu_info(logger)
-    use_cpu = not gpu_info["gpu_available"]
-
-    # Create fine-tuning configuration using the factory
-    config = ModelFactory.create_finetune_config(
-        model_type=model_type,
+    settings = _model_settings(
+        model_type,
+        model_config_overrides,
+        gpu_available=gpu_info["gpu_available"],
         batch_size=batch_size,
         num_epochs=num_epochs,
-        use_cpu=use_cpu,
-        fp16=gpu_info["gpu_available"] and not use_cpu,
-        extra_config=model_config_overrides,
     )
-
-    logger.info("Fine-tuning config:")
-    logger.info(f"  Model type: {config.model_type}")
-    logger.info(f"  Context length: {config.context_length}")
-    logger.info(f"  Forecast length: {config.forecast_length}")
-    logger.info(f"  Model path: {config.model_path}")
-    logger.info(f"  Training mode: {config.training_mode}")
-    logger.info(f"  Freeze backbone: {config.freeze_backbone}")
-    epochs_label = (
-        config.num_epochs if config.num_epochs is not None else "the model's default"
-    )
-    logger.info(f"  Num epochs: {epochs_label}")
 
     # Create fresh model for fine-tuning using the factory
-    model = ModelFactory.create_model(config)
+    model = create_model(model_type, settings)
+    _log_model_config("Fine-tuning config:", model_type, model.config)
+    epochs_label = getattr(model.config, "num_epochs", None)
+    if epochs_label is None:
+        epochs_label = "the model's default"
     logger.info(f"✓ Fresh {model_type.upper()} model created for fine-tuning")
 
     print(f"\n>>> Starting training on combined datasets: {', '.join(dataset_names)}")
@@ -546,7 +566,7 @@ def step5_train_model(
             experiment=experiment,
         )
 
-        return model, config, results, model_path
+        return model, settings, results, model_path
 
     except Exception as e:
         print(f"\n>>> ERROR: Training failed: {e}\n")
@@ -557,7 +577,7 @@ def step5_train_model(
 def step6_load_checkpoint(
     model_type: str,
     model_path: Path,
-    config: GenericModelConfig,
+    settings: Dict[str, Any],
     training_columns: list,
     dataset_names: list,
     config_dir: str,
@@ -571,7 +591,7 @@ def step6_load_checkpoint(
     Args:
         model_type: Type of model (ttm, chronos2, moment)
         model_path: Path to the saved model checkpoint
-        config: GenericModelConfig for loading the model
+        settings: Model settings, for models whose load() takes a config
         training_columns: Column names from training data
         dataset_names: List of dataset names
         config_dir: Holdout config directory
@@ -595,13 +615,7 @@ def step6_load_checkpoint(
         logger.info(f"  Size: {model_path.stat().st_size / (1024 * 1024):.2f} MB")
 
     try:
-        # Load using the class method
-        # Create a temporary model via factory to access the correct class's load()
-        model = ModelFactory.load_model(
-            model_type=model_type,
-            model_path=str(model_path),
-            config=config,
-        )
+        model = load_model(model_type, str(model_path), settings)
         logger.info(f"✓ Model loaded from: {model_path}")
 
         # Evaluate and plot after loading (to verify it works)
@@ -1066,8 +1080,6 @@ def run_with_args(args: argparse.Namespace) -> int:
         shutil.copy2(args.model_config, output_path / "model_config.yaml")
         logger.info(f"Copied model config to: {output_path / 'model_config.yaml'}")
 
-    effective_batch_size = args.batch_size if args.batch_size is not None else 2048
-
     try:
         # =====================================================================
         # STEP 1: Check/generate holdout configs
@@ -1118,7 +1130,7 @@ def run_with_args(args: argparse.Namespace) -> int:
                 training_columns=training_columns,
                 config_dir=args.config_dir,
                 output_dir=args.output_dir,
-                batch_size=effective_batch_size,
+                batch_size=args.batch_size,
                 model_config_overrides=model_config_overrides,
                 experiment=args.experiment,
             )
@@ -1130,7 +1142,7 @@ def run_with_args(args: argparse.Namespace) -> int:
         # STEP 5: Train model
         # =====================================================================
         model = None
-        config = None
+        settings = None
         model_path = None
 
         if 5 not in skip_steps:
@@ -1145,7 +1157,7 @@ def run_with_args(args: argparse.Namespace) -> int:
                 exit_code = 1
                 return exit_code
             fit_start = time.perf_counter()
-            model, config, train_results, model_path = step5_train_model(
+            model, settings, train_results, model_path = step5_train_model(
                 model_type=args.model_type,
                 combined_data=combined_train_data,
                 dataset_names=args.datasets,
@@ -1169,11 +1181,8 @@ def run_with_args(args: argparse.Namespace) -> int:
             # If step 5 was skipped, try loading from default path
             if model_path is None:
                 model_path = Path(args.output_dir) / "model.pt"
-            if config is None:
-                config = ModelFactory.create_finetune_config(
-                    model_type=args.model_type,
-                    extra_config=model_config_overrides,
-                )
+            if settings is None:
+                settings = dict(model_config_overrides or {})
 
             if not Path(model_path).exists():
                 logger.warning(
@@ -1183,7 +1192,7 @@ def run_with_args(args: argparse.Namespace) -> int:
                 model = step6_load_checkpoint(
                     model_type=args.model_type,
                     model_path=model_path,
-                    config=config,
+                    settings=settings,
                     training_columns=training_columns,
                     dataset_names=args.datasets,
                     config_dir=args.config_dir,
