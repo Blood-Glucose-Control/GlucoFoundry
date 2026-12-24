@@ -122,7 +122,7 @@ def _resolve_output_dir_collision(output_path: Path) -> Path:
     deterministic ``_rerunNN`` suffix and return the first available path.
     """
     marker_files = (
-        "nocturnal_results.json",
+        "results_summary.json",
         "experiment_config.json",
         "nocturnal_evaluation.log",
     )

@@ -171,15 +171,6 @@ def load_arm_runs(
         regime = _regime(summary)
         input_set = summary.get("input_set")
         keys = {"model": model, "regime": regime, "dataset": run.dataset}
-        if not input_set:
-            _skip(
-                skipped,
-                "no_input_set",
-                run_id=run.run_id,
-                detail="run predates covariate accounting",
-                **keys,
-            )
-            continue
         if input_set == MISMATCH:
             _skip(
                 skipped,

@@ -7,8 +7,8 @@ Summarizer for nocturnal hypoglycemia forecasting experiments.
 Scans all run directories under ``results/nocturnal_forecasting/`` and
 builds a tidy CSV with one row per run.  Extends
 :class:`~src.experiments.base.experiment.ExperimentSummarizer` with logic to
-parse ``nocturnal_results.json`` files as produced by
-``experiments/nocturnal/scripts/evaluation/nocturnal_hypo_eval.py``.
+parse ``results_summary.json`` files as produced by
+``experiments/nocturnal/run_evaluation.py``.
 
 Note: nocturnal evaluation only computes RMSE at the overall level; MAE, MAPE,
 and MSE are ``NaN`` in the summary (they are available per-patient only).
@@ -31,15 +31,11 @@ from typing import Any
 from src.experiments.base.experiment import ExperimentSummarizer
 from src.experiments.registry import get_experiment_paths
 
-from .covariates import (
-    bucket_from_covariates,
-    read_covariate_cols,
-)
-
 log = logging.getLogger(__name__)
 
-_RESULTS_FILENAME_NEW = "results_summary.json"
-_RESULTS_FILENAME_OLD = "nocturnal_results.json"
+_RESULTS_FILENAME = "results_summary.json"
+#: The single-file results that runs wrote before the 3-tier storage. Not read.
+_SINGLE_FILE_RESULTS_FILENAME = "nocturnal_results.json"
 _CONFIG_FILENAME = "experiment_config.json"  # singular — nocturnal convention
 _CONFIG_FILENAME_ALT = "experiment_configs.json"
 _EXPERIMENT_TYPE = "nocturnal_forecasting"
@@ -54,9 +50,9 @@ _MULTI_VARIANT_MODELS = frozenset(
 class NocturnalSummarizer(ExperimentSummarizer):
     """Summarise runs under ``results/nocturnal_forecasting/``.
 
-    Each completed run is expected to contain a ``nocturnal_results.json``
+    Each completed run is expected to contain a ``results_summary.json``
     file with the structure written by
-    ``experiments/nocturnal/scripts/evaluation/nocturnal_hypo_eval.py``::
+    ``experiments/nocturnal/run_evaluation.py``::
 
         {
           "evaluation_type": "nocturnal_hypoglycemia",
@@ -65,10 +61,16 @@ class NocturnalSummarizer(ExperimentSummarizer):
           "dataset": "brown_2019",
           "timestamp": "2026-02-21T22:43:03.959874",
           "config": {"context_length": 512, "forecast_length": 72},
+          "cov_bucket": "zero_shot",
+          "input_set": "glucose",
           "overall_rmse": 3.53,
           "total_episodes": 1830,
           "per_patient": [{"patient_id": "bro_75", "episodes": 6, ...}, ...]
         }
+
+    A run from before this format is refused with an error that names it: one
+    that holds only the single-file ``nocturnal_results.json``, or whose summary
+    has no ``cov_bucket`` or ``input_set``.
 
     Parameters
     ----------
@@ -95,14 +97,22 @@ class NocturnalSummarizer(ExperimentSummarizer):
     ) -> dict[str, Any] | None:
         """Extract a flat summary row from a single nocturnal run directory.
 
-        Returns ``None`` when ``nocturnal_results.json`` is absent, empty, or
+        Returns ``None`` when ``results_summary.json`` is absent, empty, or
         malformed.
+
+        Raises:
+            ValueError: For a run in a format that is no longer read (see the
+                class docstring).
         """
-        # Try new 3-tier format first, fall back to legacy monolithic JSON
-        results_path = run_dir / _RESULTS_FILENAME_NEW
+        results_path = run_dir / _RESULTS_FILENAME
         if not results_path.exists():
-            results_path = run_dir / _RESULTS_FILENAME_OLD
-        if not results_path.exists():
+            if (run_dir / _SINGLE_FILE_RESULTS_FILENAME).exists():
+                raise ValueError(
+                    f"{run_dir} holds {_SINGLE_FILE_RESULTS_FILENAME}, the "
+                    "single-file results format, which is no longer read "
+                    f"(expected {_RESULTS_FILENAME}). Re-run the evaluation, or "
+                    "move the run out of the results directory."
+                )
             log.debug("No results file in %s — skipping", run_dir)
             return None
 
@@ -138,13 +148,12 @@ class NocturnalSummarizer(ExperimentSummarizer):
         git_commit = _read_git_commit(run_dir)
         checkpoint = data.get("checkpoint") or _read_checkpoint(run_dir)
 
-        # Covariate bucket: prefer value baked into results_summary.json (new
-        # runs); fall back to deriving it from experiment_config.json for old
-        # runs that pre-date the tier_metadata change.
         cov_bucket = data.get("cov_bucket")
         if cov_bucket is None:
-            cov_cols = read_covariate_cols(run_dir)
-            cov_bucket = bucket_from_covariates(mode, cov_cols)
+            raise _old_run_error(run_dir, "cov_bucket")
+        input_set = data.get("input_set")
+        if input_set is None:
+            raise _old_run_error(run_dir, "input_set")
 
         model_str = data.get("model", model)
         if model_str in _MULTI_VARIANT_MODELS:
@@ -152,10 +161,8 @@ class NocturnalSummarizer(ExperimentSummarizer):
             if variant:
                 model_str = f"{model_str}/{variant}"
         # Covariate arms are separate models for ranking (#179): a run that
-        # consumed covariates is labelled e.g. ``tft+iob_cob``. Older runs have
-        # no input_set and keep the bare name.
-        input_set = data.get("input_set")
-        if input_set not in (None, "glucose"):
+        # consumed covariates is labelled e.g. ``tft+iob_cob``.
+        if input_set != "glucose":
             model_str = f"{model_str}+{input_set}"
 
         return {
@@ -210,6 +217,19 @@ class NocturnalSummarizer(ExperimentSummarizer):
 # ------------------------------------------------------------------
 # Private helpers
 # ------------------------------------------------------------------
+
+
+def _old_run_error(run_dir: Path, field: str) -> ValueError:
+    """Error for a run whose ``results_summary.json`` lacks a required *field*.
+
+    Such a run was written before the evaluation recorded the field. It is
+    refused: the field is not derived from the run's other files.
+    """
+    return ValueError(
+        f"{run_dir}: results_summary.json has no {field!r}. The run was written "
+        "by an older version of the nocturnal evaluation and is not read. "
+        "Re-run the evaluation, or move the run out of the results directory."
+    )
 
 
 def _as_float(value: Any) -> float:

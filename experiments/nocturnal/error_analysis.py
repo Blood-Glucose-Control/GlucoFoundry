@@ -1340,7 +1340,7 @@ def analyze_errors(
     run_counts = Counter(
         (str(run_model_label(s)), str(s.get("dataset")))
         for s in labels
-        if s is not None
+        if run_model_label(s) is not None
     )
     for (model, dataset), count in sorted(run_counts.items()):
         if count < 2:

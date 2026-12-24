@@ -49,7 +49,8 @@ def _write_run(
     run_dir = tmp_path / name
     run_dir.mkdir()
     (run_dir / "results_summary.json").write_text(
-        json.dumps({"model": model, "dataset": dataset}), encoding="utf-8"
+        json.dumps({"model": model, "dataset": dataset, "input_set": "glucose"}),
+        encoding="utf-8",
     )
     if policy is not None:
         (run_dir / "run_manifest.json").write_text(
@@ -223,8 +224,13 @@ def test_runs_are_gated_on_conversion_policy_and_artifacts(tmp_path) -> None:
     corrupt = _write_run(tmp_path, "corrupt", actual + 1, actual, ids)
     (corrupt / "forecasts.npz").write_bytes(b"not a zip")
     empty = _write_run(tmp_path, "empty", np.full((1, 3), np.nan), actual, ids)
+    # A run from before input_set: its arm is unknown, so it is not loaded.
+    no_arm = _write_run(tmp_path, "no_arm", actual + 1, actual, ids)
+    (no_arm / "results_summary.json").write_text(
+        json.dumps({"model": "model_a", "dataset": "cohort_a"}), encoding="utf-8"
+    )
 
-    data = load_regime_stats([good, unknown, other, missing, corrupt, empty])
+    data = load_regime_stats([good, unknown, other, missing, corrupt, empty, no_arm])
     reasons = dict(
         zip(
             [p.rsplit("/", 1)[-1] for p in data.skipped_runs["run_id"]],
@@ -237,6 +243,7 @@ def test_runs_are_gated_on_conversion_policy_and_artifacts(tmp_path) -> None:
         "missing": "missing_artifacts",
         "corrupt": "unreadable",
         "empty": "no_finite_steps",
+        "no_arm": "no_input_set",
     }
     assert set(data.stats["run_id"]) == {str(good.resolve())}
 

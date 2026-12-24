@@ -214,7 +214,8 @@ def _load_episode_metrics_with_skips(
         model, dataset = run_model_label(summary), summary.get("dataset")
         if model is None or dataset is None:
             log.warning(
-                "skipping %s: results_summary.json lacks model/dataset", run_dir
+                "skipping %s: results_summary.json lacks model/dataset/input_set",
+                run_dir,
             )
             skip(run_dir, "missing_labels")
             continue

@@ -32,21 +32,23 @@ def test_load_prediction_actual_arrays_from_npz(tmp_path):
     np.testing.assert_allclose(loaded_actuals, actuals)
 
 
-def test_load_prediction_actual_arrays_from_legacy_json(tmp_path):
+def test_load_prediction_actual_arrays_rejects_single_file_results(tmp_path):
+    """The old ``nocturnal_results.json`` is refused, as a folder or a file."""
     run_dir = tmp_path / "run"
     run_dir.mkdir()
     payload = {
         "per_episode": [
             {"pred": [2.0, 3.0], "target_bg": [1.0, 1.0]},
             {"pred": [2.0, 3.0], "target_bg": [1.0, 1.0]},
-            {"pred": [1.0], "target_bg": [1.0, 1.0]},  # filtered (length mismatch)
         ]
     }
-    (run_dir / "nocturnal_results.json").write_text(json.dumps(payload))
+    json_path = run_dir / "nocturnal_results.json"
+    json_path.write_text(json.dumps(payload))
 
-    loaded_predictions, loaded_actuals = load_prediction_actual_arrays(run_dir)
-    assert loaded_predictions.shape == (2, 2)
-    assert loaded_actuals.shape == (2, 2)
+    for path in (run_dir, json_path):
+        with pytest.raises(ValueError, match="forecasts.npz") as excinfo:
+            load_prediction_actual_arrays(path)
+        assert "nocturnal_results.json" in str(excinfo.value)
 
 
 def test_load_prediction_actual_arrays_missing_outputs(tmp_path):

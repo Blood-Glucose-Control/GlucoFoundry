@@ -4,9 +4,9 @@
 """
 Tests for NocturnalSummarizer.
 
-Uses a temporary directory tree with synthetic ``nocturnal_results.json``
+Uses a temporary directory tree with synthetic ``results_summary.json``
 and ``experiment_config.json`` files matching the structure produced by
-``experiments/nocturnal/scripts/evaluation/nocturnal_hypo_eval.py``.
+``experiments/nocturnal/run_evaluation.py``.
 """
 
 import json
@@ -28,8 +28,11 @@ _RESULTS_TEMPLATE = {
     "mode": "zero-shot",
     "checkpoint": None,
     "dataset": "brown_2019",
+    "anchor": "0000",
     "timestamp": "2026-02-21T22:43:03.959874",
     "config": {"context_length": 512, "forecast_length": 72},
+    "cov_bucket": "zero_shot",
+    "input_set": "glucose",
     "overall_rmse": 3.53,
     "total_episodes": 1830,
     "per_patient": [
@@ -69,7 +72,7 @@ def _make_run(
 ) -> Path:
     run_dir = root / "nocturnal_forecasting" / ctx_fh / model / run_name
     run_dir.mkdir(parents=True, exist_ok=True)
-    (run_dir / "nocturnal_results.json").write_text(json.dumps(results))
+    (run_dir / "results_summary.json").write_text(json.dumps(results))
     if config:
         (run_dir / config_filename).write_text(json.dumps(config))
     return run_dir
@@ -138,7 +141,7 @@ class TestNocturnalParseRunDir:
             / "2026-02-21_2000_d_m"
         )
         run_dir.mkdir(parents=True)
-        (run_dir / "nocturnal_results.json").write_text("INVALID")
+        (run_dir / "results_summary.json").write_text("INVALID")
         s = NocturnalSummarizer(tmp_path)
         assert s._parse_run_dir("512ctx_72fh", "ttm", run_dir) is None
 
@@ -147,6 +150,42 @@ class TestNocturnalParseRunDir:
         run_dir = _make_run(tmp_path, "512ctx_72fh", "ttm", "2026-02-21_2000_d_m", bad)
         s = NocturnalSummarizer(tmp_path)
         assert s._parse_run_dir("512ctx_72fh", "ttm", run_dir) is None
+
+    def test_single_file_results_are_rejected(self, tmp_path):
+        """A run holding only the old ``nocturnal_results.json`` is not read."""
+        run_dir = (
+            tmp_path
+            / "nocturnal_forecasting"
+            / "512ctx_72fh"
+            / "ttm"
+            / "2026-02-21_2000_d_m"
+        )
+        run_dir.mkdir(parents=True)
+        (run_dir / "nocturnal_results.json").write_text(json.dumps(_RESULTS_TEMPLATE))
+        s = NocturnalSummarizer(tmp_path)
+        with pytest.raises(ValueError, match="nocturnal_results.json") as excinfo:
+            s._parse_run_dir("512ctx_72fh", "ttm", run_dir)
+        assert str(run_dir) in str(excinfo.value)
+        with pytest.raises(ValueError, match="nocturnal_results.json"):
+            s.summarize()
+
+    @pytest.mark.parametrize("field", ["cov_bucket", "input_set"])
+    def test_run_without_covariate_labels_is_rejected(self, tmp_path, field):
+        """A run written before ``cov_bucket``/``input_set`` is not relabelled."""
+        results = {k: v for k, v in _RESULTS_TEMPLATE.items() if k != field}
+        run_dir = _make_run(
+            tmp_path,
+            "512ctx_72fh",
+            "ttm",
+            "2026-02-21_2000_d_m",
+            results,
+            # The old reader derived cov_bucket from these.
+            {**_CONFIG_TEMPLATE, "cli_args": {"covariate_cols": ["iob"]}},
+        )
+        s = NocturnalSummarizer(tmp_path)
+        with pytest.raises(ValueError, match=f"no '{field}'") as excinfo:
+            s._parse_run_dir("512ctx_72fh", "ttm", run_dir)
+        assert str(run_dir) in str(excinfo.value)
 
     def test_fallback_episode_count_from_per_patient(self, tmp_path):
         """If total_episodes is absent, sum from per_patient list."""
@@ -256,11 +295,11 @@ class TestNocturnalBestRuns:
     def test_covariate_arms_are_ranked_separately(self, tmp_path):
         # A glucose-only run and a covariate run of one model must not compete
         # for the same best-run slot (#179).
-        arms = [("glucose", 3.4), ("iob_cob", 3.1), (None, 3.6)]
+        arms = [("glucose", 3.4), ("iob_cob", 3.1), ("glucose", 3.6)]
         for i, (input_set, rmse) in enumerate(arms):
-            results = dict(_RESULTS_TEMPLATE, model="tft", overall_rmse=rmse)
-            if input_set is not None:
-                results["input_set"] = input_set
+            results = dict(
+                _RESULTS_TEMPLATE, model="tft", overall_rmse=rmse, input_set=input_set
+            )
             _make_run(tmp_path, "512ctx_72fh", "tft", f"2026-02-21_210{i}_d_m", results)
 
         df = NocturnalSummarizer(tmp_path).summarize()

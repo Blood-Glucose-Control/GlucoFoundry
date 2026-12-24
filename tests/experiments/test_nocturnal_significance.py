@@ -245,7 +245,9 @@ def test_load_episode_metrics_reads_and_skips(tmp_path) -> None:
     r1 = tmp_path / "run1"
     r1.mkdir()
     (r1 / "results_summary.json").write_text(
-        json.dumps({"model": "A", "dataset": "d1", "overall_rmse": 1.0})
+        json.dumps(
+            {"model": "A", "dataset": "d1", "input_set": "glucose", "overall_rmse": 1.0}
+        )
     )
     pd.DataFrame(
         {
@@ -259,7 +261,7 @@ def test_load_episode_metrics_reads_and_skips(tmp_path) -> None:
     r2 = tmp_path / "run2"
     r2.mkdir()
     (r2 / "results_summary.json").write_text(
-        json.dumps({"model": "B", "dataset": "d1"})
+        json.dumps({"model": "B", "dataset": "d1", "input_set": "glucose"})
     )
     pd.DataFrame(
         {"patient_id": ["p1", "p2"], "anchor": ["e0", "e0"], "rmse": [2.0, 2.2]}
@@ -269,7 +271,7 @@ def test_load_episode_metrics_reads_and_skips(tmp_path) -> None:
     r3 = tmp_path / "run3"
     r3.mkdir()
     (r3 / "results_summary.json").write_text(
-        json.dumps({"model": "C", "dataset": "d1"})
+        json.dumps({"model": "C", "dataset": "d1", "input_set": "glucose"})
     )
 
     out = load_episode_metrics([r1, r2, r3], metric="rmse")
@@ -278,11 +280,33 @@ def test_load_episode_metrics_reads_and_skips(tmp_path) -> None:
     assert len(out) == 4
 
 
+def test_load_episode_metrics_skips_run_without_input_set(tmp_path, caplog) -> None:
+    """A run from before ``input_set`` is not pooled with the glucose arm."""
+    runs = []
+    for name, summary in (
+        ("new", {"model": "A", "dataset": "d1", "input_set": "glucose"}),
+        ("old", {"model": "A", "dataset": "d1"}),
+    ):
+        run = tmp_path / name
+        run.mkdir()
+        (run / "results_summary.json").write_text(json.dumps(summary))
+        pd.DataFrame(
+            {"patient_id": ["p1"], "anchor": ["e0"], "rmse": [1.0]}
+        ).to_parquet(run / "episodes.parquet")
+        runs.append(run)
+
+    with caplog.at_level("WARNING"):
+        out = load_episode_metrics(runs, metric="rmse")
+
+    assert len(out) == 1
+    assert str(runs[1]) in caplog.text and "input_set" in caplog.text
+
+
 def test_load_episode_metrics_skips_malformed_run(tmp_path) -> None:
     good = tmp_path / "good"
     good.mkdir()
     (good / "results_summary.json").write_text(
-        json.dumps({"model": "A", "dataset": "d1"})
+        json.dumps({"model": "A", "dataset": "d1", "input_set": "glucose"})
     )
     pd.DataFrame({"patient_id": ["p1"], "anchor": ["e0"], "rmse": [1.0]}).to_parquet(
         good / "episodes.parquet"
@@ -306,7 +330,8 @@ def _write_episode_run(
 ) -> None:
     run.mkdir()
     (run / "results_summary.json").write_text(
-        json.dumps({"model": model, "dataset": "d1"}), encoding="utf-8"
+        json.dumps({"model": model, "dataset": "d1", "input_set": "glucose"}),
+        encoding="utf-8",
     )
     pd.DataFrame(rows).to_parquet(run / "episodes.parquet")
 
