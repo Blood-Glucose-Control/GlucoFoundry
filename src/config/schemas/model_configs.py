@@ -213,7 +213,6 @@ class MomentModelConfigSchema(BaseConfigSchema):
     covariate_cols: list[str] = Field(default_factory=list)
     use_wrapper_normalization: bool = Field(default=False)
     target_col: Optional[str] = Field(default="bg_mM")
-    interval_mins: Optional[int] = Field(default=5, gt=0)
     window_stride: Optional[int] = Field(default=None, gt=0)
     max_train_windows: Optional[int] = Field(default=None, gt=0)
     training_config: Optional[dict[str, Any]] = Field(default=None)
@@ -756,7 +755,7 @@ class TTMModelConfigSchema(BaseConfigSchema):
     logging_dir: Optional[str] = Field(default=None)
     covariate_cols: list[str] = Field(default_factory=list)
     target_col: str = Field(default="bg_mM", min_length=1)
-    resolution_min: int = Field(default=5, gt=0)
+    interval_mins: int = Field(default=5, gt=0)
     split_config: TTMSplitConfigSchema = Field(default_factory=TTMSplitConfigSchema)
 
     @field_validator("learning_rate", mode="before")

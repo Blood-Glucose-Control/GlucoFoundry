@@ -7,7 +7,7 @@ from ...utils.time_series_helper import get_interval_minutes
 from .imputation import impute_missing_values
 
 
-def reduce_features_multi_patient(patients_dict, resolution_min, x_features, y_feature):
+def reduce_features_multi_patient(patients_dict, interval_mins, x_features, y_feature):
     """
     1. Select patients with the correct resolution
     2. Remove all unnecessary columns
@@ -23,7 +23,7 @@ def reduce_features_multi_patient(patients_dict, resolution_min, x_features, y_f
         debug_print(
             f"Checking patient {patient_id} with interval {interval_minutes} minutes..."
         )
-        if interval_minutes == resolution_min:
+        if interval_minutes == interval_mins:
             info_print(f"Processing patient {patient_id}...")
             # Process each patient individually
             p_df = df.iloc[:]
@@ -35,6 +35,6 @@ def reduce_features_multi_patient(patients_dict, resolution_min, x_features, y_f
             processed_patients.append(p_df)
         else:
             info_print(
-                f"Skipping patient {patient_id} due to incorrect interval: {interval_minutes} minutes\n Needed: {resolution_min} minutes"
+                f"Skipping patient {patient_id} due to incorrect interval: {interval_minutes} minutes\n Needed: {interval_mins} minutes"
             )
     return pd.concat(processed_patients)

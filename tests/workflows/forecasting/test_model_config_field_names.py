@@ -140,3 +140,36 @@ def test_yaml_and_code_defaults_match(model_type: str) -> None:
         for name in _schema_fields(model_type)
     }
     assert {k: v for k, v in differ.items() if v[0] != v[1]} == {}
+
+
+# --- One name for the sampling interval (#267) ------------------------------
+
+
+@pytest.mark.parametrize("model_type", sorted(MODEL_REGISTRY))
+def test_no_model_names_the_sampling_interval_resolution_min(model_type: str) -> None:
+    """The sampling interval is ``interval_mins``; the older name is rejected."""
+    assert "resolution_min" not in _schema_fields(model_type)
+    assert not hasattr(config_class(model_type)(), "resolution_min")
+    with pytest.raises(ValueError, match="resolution_min"):
+        build_model_runtime_config(model_type, {"resolution_min": 5})
+
+
+def test_ttm_names_its_sampling_interval_interval_mins() -> None:
+    assert _schema_fields("ttm")["interval_mins"].default == 5
+    assert config_class("ttm")().interval_mins == 5
+    settings = build_model_runtime_config("ttm", {"interval_mins": 15})
+    assert config_class("ttm")(**settings).interval_mins == 15
+
+
+def test_ttm_rejects_a_sampling_interval_that_is_not_positive() -> None:
+    with pytest.raises(ValueError, match="interval_mins must be positive"):
+        config_class("ttm")(interval_mins=0)
+
+
+def test_moment_has_no_sampling_interval_setting() -> None:
+    """MOMENT never read ``interval_mins``, so it is not a MOMENT setting."""
+    assert "interval_mins" not in _schema_fields("moment")
+    assert not hasattr(config_class("moment")(), "interval_mins")
+    assert "interval_mins" not in config_class("moment")().to_dict()
+    with pytest.raises(ValueError, match="interval_mins"):
+        build_model_runtime_config("moment", {"interval_mins": 5})
