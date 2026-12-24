@@ -151,11 +151,13 @@ No code outside `CacheManager` builds a processed path;
 and `scripts/` to enforce this.
 
 A processed directory without `CURRENT` counts as missing: the loader
-reprocesses into a snapshot. Files that sit in the directory outside a snapshot
-are never read and never deleted. A snapshot whose manifest has another format
-version, or whose patient files are missing, unreadable or don't match its
-patient count, also counts as missing. So does a batch file whose patient
-metadata is malformed or lists a different number of rows than the file holds.
+reprocesses into a snapshot. Patient files left in the directory from before
+snapshots existed are never read and never deleted, so remove them by hand.
+(`nested_test_data.pkl.gz` and `splits/` also sit outside the snapshots, and
+are still read.) A snapshot whose manifest has another format version, or whose
+patient files are missing, unreadable or don't match its patient count, also
+counts as missing. So does a batch file whose patient metadata is malformed or
+lists a different number of rows than the file holds.
 
 ## How raw data is resolved
 
