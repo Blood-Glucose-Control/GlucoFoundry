@@ -576,7 +576,7 @@ class TestStudyCompatibility:
     def test_refuses_a_study_from_another_search_space_revision(
         self, study, monkeypatch
     ):
-        """Trials from before a tuned setting reached the model are not resumed."""
+        """Trials recorded under another revision are not resumed."""
         from experiments.nocturnal.hpo._shared import study_base
 
         revision = study_base.SEARCH_SPACE_REVISIONS["tft"]
@@ -588,7 +588,7 @@ class TestStudyCompatibility:
         assert study.user_attrs == recorded
 
     def test_refuses_a_study_recorded_without_a_revision(self, tmp_path, monkeypatch):
-        """A TFT study from before #244, whose learning rate never reached the model."""
+        """A study whose selection config has no revision is not resumed either."""
         from experiments.nocturnal.hpo._shared import study_base
         from src.workflows.hpo.engine import create_study
 

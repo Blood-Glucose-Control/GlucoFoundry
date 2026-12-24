@@ -140,9 +140,8 @@ Each model family should have tests covering:
 1. **Schema/config validation**
    - valid config fixture passes;
    - invalid field/type fails with actionable error;
-   - retired setting names (`lr`; TimesFM's `horizon_length` and
-     `checkpoint_path`) are rejected, not translated: each setting has one
-     name;
+   - a setting the schema does not declare is rejected, and no field has an
+     alias: each setting has one name;
    - the config class and the YAML schema have the same defaults
      (`tests/workflows/forecasting/test_model_config_field_names.py` checks
      every model).

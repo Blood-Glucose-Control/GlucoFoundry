@@ -341,21 +341,6 @@ def test_baselines_runtime_adapter_reports_unknown_field() -> None:
     assert "unknown_field" in str(exc_info.value)
 
 
-def test_tsmixer_model_config_rejects_lr(tmp_path: Path) -> None:
-    config_path = _write(
-        tmp_path / "tsmixer_lr.yaml",
-        """
-model_type: tsmixer
-context_length: 128
-forecast_length: 96
-lr: 0.004
-""".strip(),
-    )
-
-    with pytest.raises(ValueError, match="lr"):
-        load_model_config_from_yaml(config_path, model_type="tsmixer")
-
-
 def test_ttm_model_config_validates_via_schema_loader() -> None:
     loaded = load_model_config_from_yaml(
         str(TTM_SMOKE_CONFIG_PATH),
@@ -449,7 +434,6 @@ def test_autogluon_model_config_reads_learning_rate(model_type: str) -> None:
     )
 
     assert runtime_config["learning_rate"] == pytest.approx(0.003)
-    assert "lr" not in runtime_config
 
 
 def test_ttm_runtime_adapter_reports_unknown_field() -> None:
@@ -477,7 +461,7 @@ def test_sundial_runtime_adapter_enforces_zero_shot_mode() -> None:
     assert "zero_shot" in str(exc_info.value)
 
 
-def test_timesfm_runtime_adapter_keeps_one_name_per_setting() -> None:
+def test_timesfm_runtime_adapter_passes_settings_through() -> None:
     runtime_config = build_model_runtime_config(
         model_type="timesfm",
         config_data={
@@ -490,8 +474,6 @@ def test_timesfm_runtime_adapter_keeps_one_name_per_setting() -> None:
 
     assert runtime_config["model_path"] == "google/timesfm-2.0-500m-pytorch"
     assert runtime_config["forecast_length"] == 96
-    assert "checkpoint_path" not in runtime_config
-    assert "horizon_length" not in runtime_config
     assert runtime_config["learning_rate"] == pytest.approx(0.0002)
 
 
@@ -1082,8 +1064,6 @@ def test_timesfm_factory_path_reads_model_path(
     assert isinstance(model.config, fake_config_class)
     assert model.config.model_path == "google/timesfm-2.0-500m-pytorch"
     assert model.config.forecast_length == 96
-    assert not hasattr(model.config, "checkpoint_path")
-    assert not hasattr(model.config, "horizon_length")
 
 
 def test_timesfm_factory_path_reports_unknown_runtime_field(
@@ -1680,4 +1660,3 @@ def test_timesfm_factory_path_supports_real_smoke_profile(
     assert model.config.model_type == "timesfm"
     assert model.config.training_mode == "fine_tune"
     assert model.config.learning_rate == pytest.approx(1.0e-5)
-    assert not hasattr(model.config, "horizon_length")

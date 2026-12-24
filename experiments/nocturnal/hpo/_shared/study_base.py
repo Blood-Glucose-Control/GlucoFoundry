@@ -125,10 +125,6 @@ def base_default_config(
 #: change makes its earlier trials no longer comparable with new ones while its
 #: bounds stay the same. It is part of the selection config, so a study recorded
 #: under another revision is refused instead of mixing the two.
-#:
-#: 2 (#244): the learning rate (TFT, DeepAR, PatchTST, TiDE) and the batch size
-#: (TFT, DeepAR, PatchTST) now reach the model, and Moirai 2 fine-tunes at its
-#: own batch size. Earlier trials recorded tuned values the model did not use.
 SEARCH_SPACE_REVISIONS: Dict[str, int] = {
     "deepar": 2,
     "moirai2": 2,

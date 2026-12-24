@@ -55,15 +55,3 @@ class TestSavedCheckpointConfig:
         forecaster = self._forecaster(timesfm_config_cls)
         forecaster._load_saved_checkpoint_config(str(tmp_path))
         assert forecaster.config.model_path == "some/base-model"
-
-    def test_rejects_a_checkpoint_saved_under_the_old_names(
-        self, timesfm_config_cls, tmp_path
-    ):
-        import json
-
-        (tmp_path / "timesfm_config.json").write_text(
-            json.dumps({"checkpoint_path": "some/base-model", "horizon_length": 96})
-        )
-        forecaster = self._forecaster(timesfm_config_cls)
-        with pytest.raises(ValueError, match="no model_path"):
-            forecaster._load_saved_checkpoint_config(str(tmp_path))

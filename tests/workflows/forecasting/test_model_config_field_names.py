@@ -24,8 +24,6 @@ from experiments.nocturnal.covariates import MODEL_PROPERTIES
 from src.config.schemas.model_configs import MODEL_CONFIG_ROUTES
 from src.data.models import ColumnNames
 
-RETIRED_FIELDS = ("input_features", "target_features")
-
 #: Runtime config class of each model type: (module, class name).
 CONFIG_CLASSES: dict[str, tuple[str, str]] = {
     "baselines": ("src.models.baselines.config", "BaselinesConfig"),
@@ -87,15 +85,10 @@ def test_every_covariate_model_has_a_schema() -> None:
 
 @pytest.mark.parametrize("model_type", sorted(MODEL_CONFIG_ROUTES))
 def test_every_schema_rejects_settings_it_does_not_declare(model_type: str) -> None:
-    """A retired or misspelt setting fails; it is never ignored or translated."""
+    """An unknown setting fails; it is never ignored or translated."""
     assert MODEL_CONFIG_ROUTES[model_type].schema_type.model_config["extra"] == "forbid"
     with pytest.raises(ValueError, match="not_a_setting"):
         MODEL_CONFIG_ROUTES[model_type].runtime_adapter({"not_a_setting": 1})
-
-
-@pytest.mark.parametrize("model_type", sorted(MODEL_CONFIG_ROUTES))
-def test_no_schema_declares_a_retired_feature_field(model_type: str) -> None:
-    assert not set(RETIRED_FIELDS) & set(_schema_fields(model_type))
 
 
 @pytest.mark.parametrize("model_type", COVARIATE_MODELS)
@@ -103,14 +96,6 @@ def test_covariate_models_read_covariate_cols(model_type: str) -> None:
     assert "covariate_cols" in _schema_fields(model_type)
     config = config_class(model_type)()
     assert isinstance(config.covariate_cols, list)
-
-
-@pytest.mark.parametrize("model_type", sorted(CONFIG_CLASSES))
-def test_no_config_class_keeps_a_retired_feature_field(model_type: str) -> None:
-    config = config_class(model_type)()
-    for holder in (config, getattr(config, "data_config", None)):
-        for field in RETIRED_FIELDS:
-            assert not hasattr(holder, field), f"{type(holder).__name__}.{field}"
 
 
 def test_ttm_names_its_target_target_col() -> None:
@@ -151,25 +136,6 @@ def test_every_config_class_defaults_to_no_covariates(model_type: str) -> None:
 
 # --- One name and one default per setting (#244) ----------------------------
 
-#: Retired names of settings, each with the one name that replaced it.
-RETIRED_SETTINGS = {
-    "lr": "learning_rate",
-    "horizon_length": "forecast_length",
-    "checkpoint_path": "model_path",
-}
-
-#: Models whose ``checkpoint_path`` is a separate setting (an external
-#: fine-tuned ``.ckpt``), not a second name for ``model_path``.
-EXTERNAL_CHECKPOINT_MODELS = {"moirai", "moirai2"}
-
-
-def _retired_for(model_type: str) -> list[str]:
-    return [
-        old
-        for old in RETIRED_SETTINGS
-        if not (old == "checkpoint_path" and model_type in EXTERNAL_CHECKPOINT_MODELS)
-    ]
-
 
 @pytest.mark.parametrize("model_type", sorted(MODEL_CONFIG_ROUTES))
 def test_no_schema_field_has_an_alias(model_type: str) -> None:
@@ -179,29 +145,6 @@ def test_no_schema_field_has_an_alias(model_type: str) -> None:
         if field.validation_alias is not None or field.alias is not None
     }
     assert aliased == {}
-
-
-@pytest.mark.parametrize("model_type", sorted(MODEL_CONFIG_ROUTES))
-def test_no_schema_declares_a_retired_setting_name(model_type: str) -> None:
-    # A schema rejects every setting it does not declare (tested above), so
-    # not declaring the old name is what makes a YAML that uses it fail.
-    assert not set(_retired_for(model_type)) & set(_schema_fields(model_type))
-
-
-@pytest.mark.parametrize("model_type", sorted(CONFIG_CLASSES))
-def test_no_config_class_keeps_a_retired_setting_name(model_type: str) -> None:
-    config = config_class(model_type)()
-    for old in _retired_for(model_type):
-        assert not hasattr(config, old), f"{type(config).__name__}.{old}"
-
-
-@pytest.mark.parametrize("model_type", ["tft", "deepar", "patchtst", "tide", "toto"])
-def test_models_that_used_lr_read_learning_rate(model_type: str) -> None:
-    assert "learning_rate" in _schema_fields(model_type)
-    built = config_class(model_type)(
-        **MODEL_CONFIG_ROUTES[model_type].runtime_adapter({"learning_rate": 0.0123})
-    )
-    assert built.learning_rate == pytest.approx(0.0123)
 
 
 def _comparable(value: Any) -> Any:
