@@ -28,7 +28,7 @@ def _base_params() -> dict:
         "use_dora": False,
         "use_rslora": False,
         "use_znorm": False,
-        "lr": 1.0e-4,
+        "learning_rate": 1.0e-4,
         "weight_decay": 1.0e-2,
         "lr_schedule": "cosine",
         "warmup_ratio": 0.05,
@@ -132,7 +132,7 @@ def test_suggest_timesfm3_point_samples_lora_and_optimizer_hyperparameters():
     assert hp["lora_dropout"] == 0.1
     assert hp["max_epochs"] == 6
     assert hp["batch_size"] == 16
-    assert hp["lr"] == pytest.approx(1.0e-4)
+    assert hp["learning_rate"] == pytest.approx(1.0e-4)
     assert hp["weight_decay"] == pytest.approx(1.0e-2)
 
 

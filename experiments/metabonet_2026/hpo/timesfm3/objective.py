@@ -478,7 +478,9 @@ class TimesFM3Objective:
 
             trainable = [p for p in model.parameters() if p.requires_grad]
             optimizer = torch.optim.AdamW(
-                trainable, lr=float(hp["lr"]), weight_decay=float(hp["weight_decay"])
+                trainable,
+                lr=float(hp["learning_rate"]),
+                weight_decay=float(hp["weight_decay"]),
             )
             epoch_rng = np.random.default_rng(self.seed)
             batch_size = int(hp["batch_size"])

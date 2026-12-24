@@ -183,7 +183,7 @@ def suggest_tide_point(
         "dropout_rate", bounds.dropout_rate_min, bounds.dropout_rate_max
     )
     layer_norm = trial.suggest_categorical("layer_norm", bounds.layer_norm_choices)
-    lr = trial.suggest_float("lr", bounds.lr_min, bounds.lr_max, log=True)
+    lr = trial.suggest_float("learning_rate", bounds.lr_min, bounds.lr_max, log=True)
     weight_decay = trial.suggest_float(
         "weight_decay", bounds.weight_decay_min, bounds.weight_decay_max, log=True
     )

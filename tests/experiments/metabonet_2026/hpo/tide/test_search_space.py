@@ -26,7 +26,7 @@ def _base_params() -> dict:
         "decoder_output_dim": 16,
         "dropout_rate": 0.2,
         "layer_norm": True,
-        "lr": 1.0e-3,
+        "learning_rate": 1.0e-3,
         "weight_decay": 1.0e-4,
         "max_epochs": 50,
         "batch_size": 256,

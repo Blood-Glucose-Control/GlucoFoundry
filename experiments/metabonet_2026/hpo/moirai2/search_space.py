@@ -99,7 +99,7 @@ def suggest_moirai2_point(
         "lora_dropout", bounds.lora_dropout_min, bounds.lora_dropout_max
     )
     lora_target = trial.suggest_categorical("lora_target", bounds.lora_target_choices)
-    lr = trial.suggest_float("lr", bounds.lr_min, bounds.lr_max, log=True)
+    lr = trial.suggest_float("learning_rate", bounds.lr_min, bounds.lr_max, log=True)
     weight_decay = trial.suggest_float(
         "weight_decay", bounds.weight_decay_min, bounds.weight_decay_max, log=True
     )
