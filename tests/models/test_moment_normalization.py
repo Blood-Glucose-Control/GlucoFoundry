@@ -97,7 +97,7 @@ def test_forecast_batch_fills_a_missing_reading_with_the_context_mean(
     assert model.model.x_enc[0, 0, :4].tolist() == [4.0, 6.0, 8.0, 6.0]
 
 
-def test_training_inputs_are_raw_values_and_the_loss_target_is_the_target(
+def test_training_inputs_are_the_raw_context_values(
     model: MomentForecaster,
 ) -> None:
     contexts = torch.tensor([[[5.0], [6.0], [7.0], [9.0]]])
@@ -110,3 +110,22 @@ def test_training_inputs_are_raw_values_and_the_loss_target_is_the_target(
     assert x_enc[0, 0].tolist() == [5.0, 6.0, 7.0, 9.0, 0.0, 0.0]
     assert input_mask[0].tolist() == [1, 1, 1, 1, 0, 0]
     assert forecast_len == 2
+
+
+def test_config_rejects_a_setting_it_does_not_know() -> None:
+    """A removed or misspelled setting is an error, not silently dropped."""
+    with pytest.raises(TypeError, match="use_wrapper_normalization"):
+        MomentConfig(use_wrapper_normalization=True)
+    with pytest.raises(TypeError, match="interval_mins"):
+        MomentConfig(context_length=4, interval_mins=5)
+
+
+def test_saved_config_with_a_removed_setting_does_not_load() -> None:
+    """A checkpoint trained with a setting that no longer exists must not load
+    as if the setting had never been there."""
+    saved = MomentConfig(context_length=4, forecast_length=2).to_dict()
+    assert MomentConfig.from_dict(saved).context_length == 4  # round trip
+
+    saved["use_wrapper_normalization"] = True
+    with pytest.raises(TypeError, match="use_wrapper_normalization"):
+        MomentConfig.from_dict(saved)

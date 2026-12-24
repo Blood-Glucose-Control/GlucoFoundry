@@ -106,7 +106,6 @@ class MomentConfig(ModelConfig):
                 - learning_rate (float): Learning rate
                 - batch_size (int): Training batch size
                 - num_epochs (int): Number of training epochs
-                - use_lora (bool): Whether to use LoRA adaptation
         """
         # Extract Moment-specific parameters before calling parent
         moment_specific_params = {
@@ -125,6 +124,14 @@ class MomentConfig(ModelConfig):
 
         # Filter out Moment-specific params from kwargs for parent class
         valid_base_fields = {f.name for f in fields(ModelConfig)}
+        unknown = sorted(set(kwargs) - valid_base_fields - moment_specific_params)
+        if unknown:
+            # Also what stops a saved config with a removed setting from
+            # loading as if the setting had never been there.
+            raise TypeError(
+                f"MomentConfig has no setting(s) {unknown}. A config saved with "
+                "a setting that no longer exists cannot be loaded."
+            )
         base_kwargs = {
             k
             for k in kwargs.keys()
