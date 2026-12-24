@@ -691,7 +691,7 @@ def test_chronos2_runtime_adapter_default_covariates_match_model_default() -> No
         },
     )
 
-    assert runtime_config["covariate_cols"] == ["iob"]
+    assert runtime_config["covariate_cols"] == []
 
 
 def test_chronos2_runtime_adapter_reports_field_specific_numeric_error() -> None:
@@ -1316,7 +1316,7 @@ def test_chronos2_factory_path_uses_schema_covariate_default(
 
     model = ModelFactory.create_model(config)
     assert isinstance(model.config, fake_config_class)
-    assert model.config.covariate_cols == ["iob"]
+    assert model.config.covariate_cols == []
 
 
 @pytest.mark.parametrize(

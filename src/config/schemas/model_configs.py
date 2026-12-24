@@ -419,7 +419,7 @@ class TimesFM3ModelConfigSchema(BaseConfigSchema):
     covariate_jitter: float = Field(default=1e-3, ge=0.0)
 
     target_col: str = Field(default="bg_mM", min_length=1)
-    covariate_cols: list[str] = Field(default_factory=lambda: ["iob"])
+    covariate_cols: list[str] = Field(default_factory=list)
     make_positive: bool = Field(default=True)
     quantiles: list[float] = Field(
         default_factory=lambda: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]
@@ -527,7 +527,7 @@ class Chronos2ModelConfigSchema(AutoGluonModelConfigSchema):
     target_scaler: Optional[str] = Field(default=None)
     min_past: int = Field(default=1, gt=0)
     checkpoint_save_steps: Optional[int] = Field(default=None, gt=0)
-    covariate_cols: list[str] = Field(default_factory=lambda: ["iob"])
+    covariate_cols: list[str] = Field(default_factory=list)
     known_covariate_cols: list[str] = Field(default_factory=list)
     joint_target_cols: list[str] = Field(default_factory=list)
 
@@ -828,15 +828,7 @@ class TTMModelConfigSchema(BaseConfigSchema):
     find_optimal_lr: bool = Field(default=False)
     fewshot_percent: int = Field(default=5, ge=0, le=100)
     logging_dir: Optional[str] = Field(default=None)
-    covariate_cols: list[str] = Field(
-        default_factory=lambda: [
-            "cob",
-            "carb_availability",
-            "insulin_availability",
-            "iob",
-            "step_count",
-        ]
-    )
+    covariate_cols: list[str] = Field(default_factory=list)
     target_col: str = Field(default="bg_mM", min_length=1)
     resolution_min: int = Field(default=5, gt=0)
     split_config: TTMSplitConfigSchema = Field(default_factory=TTMSplitConfigSchema)

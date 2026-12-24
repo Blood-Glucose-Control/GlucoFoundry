@@ -5,9 +5,8 @@
 Evaluation visualization for Chronos-2 forecasts.
 
 Generates best-N and worst-N episode plots from midnight-anchored
-evaluation results. Each subplot shows true BG, predicted BG, and IOB
-on a dual-axis layout — same visual style as
-scripts/visualize_chronos2_best30_v4.py.
+evaluation results. Each subplot shows true BG and predicted BG, plus the
+first requested covariate, if any, on a second axis.
 """
 
 import logging
@@ -41,7 +40,7 @@ def plot_evaluation_episodes(
     Each subplot shows a 6-hour forecast window with:
     - True BG (black solid) on the left axis
     - Predicted BG (steelblue solid) on the left axis
-    - IOB trajectory (gray dashed) on the right axis
+    - The first requested covariate, if any (gray dashed) on the right axis
     - Hypo threshold at 3.9 mmol/L (red dotted)
 
     Args:
@@ -55,7 +54,7 @@ def plot_evaluation_episodes(
         interval_mins: Sampling interval in minutes.
         n_display: Number of episodes to show per plot (default 30).
         covariate_cols: Covariate column names to plot on secondary axis.
-            First available covariate is used. Defaults to ["iob"].
+            First available covariate is used. None draws no covariate.
 
     Returns:
         Dict mapping plot name to file path (e.g. {"best_30": "/path/to/best_30_episodes.png"}).
@@ -64,8 +63,7 @@ def plot_evaluation_episodes(
 
     matplotlib.use("Agg")
 
-    if covariate_cols is None:
-        covariate_cols = ["iob"]
+    covariate_cols = list(covariate_cols or [])
 
     os.makedirs(output_dir, exist_ok=True)
 

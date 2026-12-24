@@ -87,8 +87,9 @@ class TimesFM3Config(ModelConfig):
         # Target column read from the context DataFrame (mmol/L, NOT mg/dL).
         self.target_col: str = kwargs.get("target_col", "bg_mM")
         # Past-only covariate columns supplied to TimesFM 3.0 (context window
-        # only). Missing columns are ignored gracefully at runtime.
-        self.covariate_cols: List[str] = list(kwargs.get("covariate_cols", ["iob"]))
+        # only). Empty (glucose only) unless set. Missing columns are ignored
+        # gracefully at runtime.
+        self.covariate_cols: List[str] = list(kwargs.get("covariate_cols", []))
         # Clamp forecasts to be non-negative (blood glucose is strictly positive).
         self.make_positive: bool = kwargs.get("make_positive", True)
         # Quantile levels requested from the fixed decile output head.

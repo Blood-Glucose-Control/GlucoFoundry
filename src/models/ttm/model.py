@@ -327,12 +327,12 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
         """
         info_print("Preparing data for TTM training...")
         data = self._normalize_training_input(train_data)
-        column_specifiers = self._get_or_create_column_specifiers(data)
+        self._require_training_covariates(data)
+        # Built from the training data, not kept from an earlier predict call.
+        column_specifiers = self._create_column_specifiers(data)
+        self.column_specifiers = column_specifiers
         self._log_column_specifiers(column_specifiers)
         preprocessor = self._ensure_training_preprocessor(column_specifiers)
-        # The saved config lists the channels this checkpoint really has, so
-        # evaluation reads them from the config as for every other model.
-        self.config.covariate_cols = list(preprocessor.observable_columns)
 
         logger.info("\n")
         info_print("Splitting data into train/val/test sets...")
@@ -664,11 +664,30 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
         if isinstance(train_data, pd.DataFrame):
             return train_data
         if isinstance(train_data, dict):
+            lacking = {
+                col: [pid for pid, df in train_data.items() if col not in df.columns]
+                for col in self.config.covariate_cols
+            }
+            lacking = {col: pids for col, pids in lacking.items() if pids}
+            if lacking:
+                raise ValueError(
+                    "TTM: covariate column(s) missing from the training data "
+                    f"(column: patients without it): {lacking}. Remove them from "
+                    "covariate_cols, or train on data that has them."
+                )
             reduced = reduce_features_multi_patient(
                 patients_dict=train_data,
                 resolution_min=self.config.resolution_min,
                 x_features=list(self.config.covariate_cols),
                 y_feature=[self.config.target_col],
+            )
+            # Combining fills an empty step_count with zeros, so check the
+            # covariates as the kept patients gave them.
+            self._require_training_covariates(
+                pd.concat(
+                    train_data[patient_id][list(self.config.covariate_cols)]
+                    for patient_id in reduced["id"].unique()
+                )
             )
             info_print(
                 "Converted multi-patient dict to DataFrame\n"
@@ -678,6 +697,24 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
         raise ValueError(
             f"train_data must be a DataFrame or dict, got {type(train_data)}"
         )
+
+    def _require_training_covariates(self, data: pd.DataFrame) -> None:
+        """Fail when the training data lacks a covariate the config lists.
+
+        Covariates are an explicit choice, so a listed one that is missing or
+        all-NaN is a config mistake, not something to train without.
+        """
+        missing = [
+            col
+            for col in self.config.covariate_cols
+            if col not in data.columns or data[col].isna().all()
+        ]
+        if missing:
+            raise ValueError(
+                f"TTM: covariate column(s) {missing} are missing or all-NaN in "
+                "the training data. Remove them from covariate_cols, or train "
+                "on data that has them."
+            )
 
     @staticmethod
     def _log_column_specifiers(column_specifiers: ColumnSpecifiers) -> None:
@@ -702,6 +739,14 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
             )
         else:
             _validate_preprocessor_schema(self.preprocessor)
+            fitted = list(self.preprocessor.observable_columns)
+            requested = list(column_specifiers.get("observable_columns", []))
+            if fitted != requested:
+                raise ValueError(
+                    f"TTM: this model was fitted with covariates {fitted}, but "
+                    f"covariate_cols is {requested}. Continue training with the "
+                    "covariates it was fitted with."
+                )
 
         return self.preprocessor
 

@@ -35,18 +35,17 @@ def build_overnight_episodes(
 
     The shared evaluation builder is now the source of truth. This wrapper keeps
     Chronos-2 compatibility behavior:
-    - defaults covariates to ["iob"],
-    - returns [] when no requested covariates are available,
+    - uses no covariates (glucose only) unless ``covariate_cols`` is given,
+    - returns [] when covariates are requested but none has data,
     - ensures each episode includes `covariates_at_midnight`.
     """
-    if covariate_cols is None:
-        covariate_cols = ["iob"]
+    covariate_cols = list(covariate_cols or [])
 
     df = patient_df.sort_index()
     available_covs = [
         c for c in covariate_cols if c in df.columns and df[c].notna().any()
     ]
-    if not available_covs:
+    if covariate_cols and not available_covs:
         logger.warning("No covariate data available (need one of %s)", covariate_cols)
         return []
 

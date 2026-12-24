@@ -21,7 +21,7 @@ def test_timesfm3_config_defaults() -> None:
     assert config.context_length == 512
     assert config.forecast_length == 96
     assert config.target_col == "bg_mM"  # mmol/L, not mg/dL
-    assert config.covariate_cols == ["iob"]
+    assert config.covariate_cols == []
     assert config.make_positive is True
     assert config.quantiles == [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]
 
