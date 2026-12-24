@@ -58,6 +58,9 @@ list_available_datasets()
 #  'tamborlane_2008']
 ```
 
+For the cohorts without type 1 diabetes (type 2, prediabetes and no diabetes),
+including ones not loaded yet, see the [Dataset Catalog](dataset-catalog.md).
+
 ## Data Format Standardization
 
 All datasets are transformed into a standardized format for our benchmark pipeline. The following sections detail the required columns and dataset-specific features.
