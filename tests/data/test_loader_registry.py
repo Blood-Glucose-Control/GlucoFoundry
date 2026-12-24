@@ -28,6 +28,7 @@ BUILTIN_DATASETS = {
     "hall_2018",
     "lynch_2022",
     "metabonet",
+    "shah_2019",
     "sugimoto_2025",
     "tamborlane_2008",
 }
