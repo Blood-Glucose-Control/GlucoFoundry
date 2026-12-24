@@ -159,12 +159,14 @@ def _resolve_journal_path(storage: str) -> Path:
     """
     if storage.startswith("journal:///"):
         return Path(storage[len("journal:///") :])
-    if _URL_SCHEME_RE.match(storage):
+    scheme = _URL_SCHEME_RE.match(storage)
+    if scheme:
+        # Name the scheme only: a database URL can carry a password.
         raise ValueError(
-            f"storage {storage!r} is a database URL, but storage_backend is "
+            f"storage is a {scheme.group(0)!r} URL, but storage_backend is "
             "'journal', which takes a file path (for example "
             "results/optuna/study.journal). Give a journal path, or set "
-            "storage_backend to 'rdb' (--storage-backend rdb) to use the "
+            "storage_backend to 'rdb' (--storage-backend rdb) if the URL is a "
             "database."
         )
     return Path(storage)

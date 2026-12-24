@@ -29,7 +29,17 @@ def test_journal_backend_rejects_a_database_url(url):
     with pytest.raises(ValueError, match="storage_backend") as excinfo:
         _resolve_journal_path(url)
     message = str(excinfo.value)
-    assert url in message and "rdb" in message and "journal" in message
+    scheme = url.split("://")[0]
+    assert f"{scheme}://" in message and "rdb" in message and "journal" in message
+
+
+def test_journal_backend_error_does_not_print_the_url():
+    # A database URL can carry a password, and the message ends up in job logs.
+    with pytest.raises(ValueError) as excinfo:
+        _resolve_journal_path("postgresql://optuna:s3cret@db.example/hpo")
+    message = str(excinfo.value)
+    assert "postgresql://" in message
+    assert "s3cret" not in message and "db.example" not in message
 
 
 def test_resolve_journal_path_from_plain_and_scheme():
