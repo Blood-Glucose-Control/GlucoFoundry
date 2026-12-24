@@ -96,14 +96,10 @@ CURRENT_SNAPSHOT_FILE = "CURRENT"
 SNAPSHOT_MANIFEST_FILE = "manifest.json"
 #: Bumped whenever snapshots written by older code must no longer be read.
 SNAPSHOT_FORMAT_VERSION = 1
-#: Default layout: patients stored back to back in batched Parquet files.
+#: Default layout: patients stored back to back in batched Parquet files. The
+#: layout :meth:`SnapshotWriter.write_patient` writes and
+#: :meth:`CacheManager.load_processed_data` reads.
 PATIENT_PARQUET_LAYOUT = "patient_parquet"
-#: One CSV per patient (the pre-#196 format; kept for comparison benchmarks).
-PATIENT_CSV_LAYOUT = "patient_csv"
-#: Layouts :meth:`SnapshotWriter.write_patient` and :meth:`CacheManager.load_processed_data` handle.
-PATIENT_LAYOUTS = (PATIENT_PARQUET_LAYOUT, PATIENT_CSV_LAYOUT)
-#: File-name suffix of a patient's CSV in the :data:`PATIENT_CSV_LAYOUT` layout.
-PATIENT_CSV_SUFFIX = "_full.csv"
 #: Snapshot subdirectory holding the :data:`PATIENT_PARQUET_LAYOUT` batch files.
 PATIENT_BATCHES_DIRNAME = "patients"
 #: A batch file is closed once it holds at least this many rows.
@@ -215,7 +211,7 @@ class ProcessedSnapshot:
 class SnapshotWriter:
     """Builds one snapshot in a private directory; see :meth:`CacheManager.write_snapshot`.
 
-    Writers using one of the :data:`PATIENT_LAYOUTS` call :meth:`write_patient`.
+    Writers using the :data:`PATIENT_PARQUET_LAYOUT` call :meth:`write_patient`.
     Writers with their own layout write files under :attr:`path`, call
     :meth:`record_columns` for the frames they write and set :attr:`patient_count`.
     Nothing is visible to readers until the ``with`` block exits without error.
@@ -253,25 +249,23 @@ class SnapshotWriter:
 
     def write_patient(self, patient_id: str, frame: pd.DataFrame) -> None:
         """Write one patient's processed frame, index included."""
-        if self.layout not in PATIENT_LAYOUTS:
+        if self.layout != PATIENT_PARQUET_LAYOUT:
             raise ValueError(
-                f"write_patient writes the {PATIENT_LAYOUTS} layouts, "
+                f"write_patient writes the {PATIENT_PARQUET_LAYOUT!r} layout, "
                 f"not {self.layout!r}"
             )
         _check_path_component(patient_id, "Patient id")
         if patient_id in self._patients:
             raise ValueError(f"Patient {patient_id!r} written twice to one snapshot")
         dtypes = [str(dtype) for dtype in frame.dtypes]
-        if self.layout == PATIENT_CSV_LAYOUT:
-            frame.to_csv(self.path / f"{patient_id}{PATIENT_CSV_SUFFIX}", index=True)
-        else:
-            self._add_to_batch(patient_id, frame, dtypes)
+        self._add_to_batch(patient_id, frame, dtypes)
         self._patients.add(patient_id)
         self.patient_count = len(self._patients)
         self._record_dtypes([str(name) for name in frame.columns], dtypes)
 
     def write_patients(self, data: dict[str, pd.DataFrame]) -> None:
-        # Legacy read order (see _patient_order), so batches hold neighbours.
+        # The order patients are read back in (see _patient_order), so batches
+        # hold neighbours.
         for patient_id in sorted(data, key=_patient_order):
             self.write_patient(patient_id, data[patient_id])
 
@@ -328,13 +322,14 @@ class SnapshotWriter:
 
 
 def _patient_order(patient_id: str) -> str:
-    """Sort key giving the order the one-CSV-per-patient cache returned patients in.
+    """Sort key giving the order a cached load returns patients in.
 
-    That cache listed ``<id>_full.csv`` files alphabetically, so ``"p10"`` came
-    before ``"p1"``. Patient holdout selection samples from the dict's key order,
-    so keeping it keeps cached splits unchanged.
+    Ids are compared as ``<id>_full.csv``, so ``"p10"`` comes before ``"p1"``.
+    Kept because patient holdout selection samples from the dict's key order:
+    the holdout patients of every dataset were drawn from this order, and
+    sorting by the bare id would select different ones.
     """
-    return f"{patient_id}{PATIENT_CSV_SUFFIX}"
+    return f"{patient_id}_full.csv"
 
 
 def _patient_table(
@@ -407,7 +402,7 @@ def _cast_or_keep(values: Any, dtype: Any) -> Any:
 
 
 def _with_datetime_index(frame: pd.DataFrame, origin: Path) -> pd.DataFrame:
-    """Give ``frame`` a ``datetime``-named DatetimeIndex, as the CSV cache did."""
+    """Give ``frame`` a ``datetime``-named DatetimeIndex."""
     if isinstance(frame.index, pd.DatetimeIndex):
         if "datetime" in frame.columns:
             frame = frame.drop(columns="datetime")
@@ -1101,8 +1096,6 @@ class CacheManager:
         self,
         dataset_name: str,
         data: dict[str, pd.DataFrame],
-        *,
-        layout: str = PATIENT_PARQUET_LAYOUT,
     ):
         """
         Save full processed data (before train/validation split) as a new snapshot.
@@ -1115,65 +1108,9 @@ class CacheManager:
         Args:
             dataset_name (str): Name of the dataset
             data (dict[str, pd.DataFrame]): Dictionary mapping patient_id -> DataFrame
-            layout: One of :data:`PATIENT_LAYOUTS`; the default stores batched Parquet.
         """
-        with self.write_snapshot(dataset_name, layout=layout) as writer:
+        with self.write_snapshot(dataset_name) as writer:
             writer.write_patients(data)
-
-    def _load_cached_patient_csv(
-        self, csv_file: Path, keep_columns: List[str] | None = None
-    ) -> pd.DataFrame:
-        """Load a cached patient CSV and normalize datetime index/column shape."""
-        read_columns: List[str] | None = None
-        if keep_columns is not None:
-            header_columns = pd.read_csv(csv_file, nrows=0).columns.tolist()
-            if not header_columns:
-                raise ValueError(f"No columns found in cached patient file {csv_file}")
-
-            if "datetime" in header_columns:
-                datetime_source_col = "datetime"
-            elif "datetime.1" in header_columns:
-                datetime_source_col = "datetime.1"
-            else:
-                datetime_source_col = str(header_columns[0])
-
-            requested_columns = set(keep_columns)
-            requested_columns.add(datetime_source_col)
-            read_columns = [
-                column for column in header_columns if column in requested_columns
-            ]
-            if datetime_source_col not in read_columns:
-                read_columns.insert(0, datetime_source_col)
-
-        df = pd.read_csv(csv_file, low_memory=False, usecols=read_columns)
-
-        datetime_source_col: str
-        if "datetime" in df.columns:
-            datetime_source_col = "datetime"
-        elif "datetime.1" in df.columns:
-            datetime_source_col = "datetime.1"
-        else:
-            datetime_source_col = str(df.columns[0])
-
-        try:
-            datetime_index = pd.to_datetime(
-                df[datetime_source_col],
-                format="mixed",
-                errors="raise",
-            )
-        except (TypeError, ValueError) as exc:
-            raise ValueError(
-                "Failed parsing cached datetime values in "
-                f"{csv_file} (column: {datetime_source_col})"
-            ) from exc
-
-        df = df.drop(columns=[datetime_source_col])
-
-        if datetime_source_col == "datetime" and "datetime.1" in df.columns:
-            df = df.drop(columns=["datetime.1"])
-
-        df.index = pd.DatetimeIndex(datetime_index, name="datetime")
-        return df
 
     def load_full_processed_data(
         self, dataset_name: str
@@ -1306,37 +1243,25 @@ class CacheManager:
         Returns:
             Dictionary with patient IDs as keys and DataFrames as values, or None when
             there is no usable snapshot (the caller should reprocess). Patients come
-            back in the order the one-CSV-per-patient cache listed them.
+            back in :func:`_patient_order`.
 
         Raises:
             ValueError: If the current snapshot uses a layout other than
-                :data:`PATIENT_LAYOUTS` (such datasets read their own layout).
+                :data:`PATIENT_PARQUET_LAYOUT` (such datasets read their own
+                layout).
         """
         del file_format
         if snapshot is None:
             snapshot = self.current_snapshot(dataset_name)
         if snapshot is None:
             return None
-        if snapshot.layout == PATIENT_PARQUET_LAYOUT:
-            return self._load_patient_batches(snapshot, keep_columns)
-        if snapshot.layout != PATIENT_CSV_LAYOUT:
+        if snapshot.layout != PATIENT_PARQUET_LAYOUT:
             raise ValueError(
                 f"Processed snapshot {snapshot.path} uses the {snapshot.layout!r} "
-                f"layout, not one of {PATIENT_LAYOUTS}"
+                f"layout, not {PATIENT_PARQUET_LAYOUT!r}. If older code wrote it, "
+                "reprocess the dataset (use_cached=False)."
             )
-        csv_files = sorted(snapshot.path.glob(f"*{PATIENT_CSV_SUFFIX}"))
-        if len(csv_files) != snapshot.patient_count:
-            logger.warning(
-                f"Processed snapshot {snapshot.path} lists {snapshot.patient_count} "
-                f"patients but holds {len(csv_files)} files; reprocessing"
-            )
-            return None
-        return {
-            csv_file.name[: -len(PATIENT_CSV_SUFFIX)]: self._load_cached_patient_csv(
-                csv_file, keep_columns=keep_columns
-            )
-            for csv_file in csv_files
-        }
+        return self._load_patient_batches(snapshot, keep_columns)
 
     @staticmethod
     def _load_patient_batches(

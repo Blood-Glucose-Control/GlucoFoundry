@@ -20,8 +20,6 @@ from src.data import cache_manager as cache_module
 from src.data.cache_manager import (
     CURRENT_SNAPSHOT_FILE,
     PATIENT_BATCHES_DIRNAME,
-    PATIENT_CSV_LAYOUT,
-    PATIENT_LAYOUTS,
     PATIENT_PARQUET_LAYOUT,
     SNAPSHOT_FORMAT_VERSION,
     SNAPSHOT_MANIFEST_FILE,
@@ -78,51 +76,21 @@ def test_save_publishes_a_snapshot_with_manifest(manager: CacheManager) -> None:
     assert not list(root.glob("*.csv"))
 
 
-def test_snapshot_round_trip_matches_direct_csv_writes(
-    manager: CacheManager, tmp_path: Path
-) -> None:
-    """Snapshot files are byte-identical to the former direct writes and load the same."""
-    data = {"p1": _frame(5.0), "p2": _frame(7.5, "p2", periods=4)}
-    direct_dir = tmp_path / "direct"
-    direct_dir.mkdir()
-    for patient_id, frame in data.items():
-        frame.to_csv(direct_dir / f"{patient_id}_full.csv", index=True)
-
-    manager.save_full_processed_data(DATASET, data, layout=PATIENT_CSV_LAYOUT)
-    snapshot = manager.current_snapshot(DATASET)
-    assert snapshot is not None and snapshot.layout == PATIENT_CSV_LAYOUT
-    loaded = manager.load_processed_data(DATASET)
-    assert loaded is not None and sorted(loaded) == ["p1", "p2"]
-    for patient_id in data:
-        name = f"{patient_id}_full.csv"
-        assert (snapshot.path / name).read_bytes() == (direct_dir / name).read_bytes()
-        expected = manager._load_cached_patient_csv(direct_dir / name)
-        pd.testing.assert_frame_equal(loaded[patient_id], expected)
-
-    subset = manager.load_processed_data(DATASET, keep_columns=["bg_mM"])
-    assert subset is not None and list(subset["p1"].columns) == ["bg_mM"]
-    assert manager.load_full_processed_data(DATASET) is not None
-
-
 def _save_in_batches_of_one(
     manager: CacheManager,
     data: dict[str, pd.DataFrame],
-    layout: str,
     after_each=lambda patient_id: None,
 ) -> None:
     """Save patient by patient (one Parquet file each), calling ``after_each``."""
-    with manager.write_snapshot(DATASET, layout=layout) as writer:
+    with manager.write_snapshot(DATASET) as writer:
         writer.batch_rows = 1
         for patient_id, frame in data.items():
             writer.write_patient(patient_id, frame)
             after_each(patient_id)
 
 
-@pytest.mark.parametrize("layout", PATIENT_LAYOUTS)
-def test_failed_write_keeps_previous_snapshot(
-    manager: CacheManager, layout: str
-) -> None:
-    manager.save_full_processed_data(DATASET, {"p1": _frame(5.0)}, layout=layout)
+def test_failed_write_keeps_previous_snapshot(manager: CacheManager) -> None:
+    manager.save_full_processed_data(DATASET, {"p1": _frame(5.0)})
     before = manager.current_snapshot(DATASET)
     assert before is not None
 
@@ -134,7 +102,6 @@ def test_failed_write_keeps_previous_snapshot(
         _save_in_batches_of_one(
             manager,
             {"p1": _frame(9.0), "p2": _frame(9.0, "p2")},
-            layout,
             _fail_after_p1,
         )
 
@@ -146,19 +113,15 @@ def test_failed_write_keeps_previous_snapshot(
     assert loaded is not None and loaded["p1"]["bg_mM"].iloc[0] == 5.0
 
 
-@pytest.mark.parametrize("layout", PATIENT_LAYOUTS)
 def test_reader_during_rewrite_sees_the_complete_previous_snapshot(
-    manager: CacheManager, layout: str
+    manager: CacheManager,
 ) -> None:
-    manager.save_full_processed_data(
-        DATASET, {"p1": _frame(5.0), "p2": _frame(6.0)}, layout=layout
-    )
+    manager.save_full_processed_data(DATASET, {"p1": _frame(5.0), "p2": _frame(6.0)})
     seen: list[dict[str, pd.DataFrame] | None] = []
 
     _save_in_batches_of_one(
         manager,
         {"p1": _frame(9.0), "p2": _frame(9.0, "p2"), "p3": _frame(9.0, "p3")},
-        layout,
         lambda _: seen.append(manager.load_processed_data(DATASET)),
     )
 
@@ -230,7 +193,7 @@ def test_duplicate_patient_in_one_snapshot_is_rejected(manager: CacheManager) ->
     assert manager.current_snapshot(DATASET) is None
 
 
-def test_custom_layout_requires_patient_count_and_rejects_csv_reads(
+def test_custom_layout_requires_patient_count_and_rejects_patient_reads(
     manager: CacheManager,
 ) -> None:
     with pytest.raises(ValueError, match="empty processed snapshot"):
@@ -252,29 +215,18 @@ def test_custom_layout_requires_patient_count_and_rejects_csv_reads(
 
 
 @pytest.mark.parametrize(
-    ("layout", "damage"),
+    "damage",
     [
-        (PATIENT_CSV_LAYOUT, lambda path: (path / "p2_full.csv").unlink()),
-        (
-            PATIENT_PARQUET_LAYOUT,
-            lambda path: (
-                path / PATIENT_BATCHES_DIRNAME / "batch-00001.parquet"
-            ).unlink(),
-        ),
-        (
-            PATIENT_PARQUET_LAYOUT,
-            lambda path: (
-                path / PATIENT_BATCHES_DIRNAME / "batch-00001.parquet"
-            ).write_bytes(b"not parquet"),
-        ),
+        lambda path: (path / PATIENT_BATCHES_DIRNAME / "batch-00001.parquet").unlink(),
+        lambda path: (
+            path / PATIENT_BATCHES_DIRNAME / "batch-00001.parquet"
+        ).write_bytes(b"not parquet"),
     ],
-    ids=["csv-file-removed", "batch-removed", "batch-corrupt"],
+    ids=["batch-removed", "batch-corrupt"],
 )
-def test_damaged_snapshot_reads_as_missing(
-    manager: CacheManager, layout: str, damage
-) -> None:
+def test_damaged_snapshot_reads_as_missing(manager: CacheManager, damage) -> None:
     """A file removed or corrupted by hand: reprocess rather than load a partial dataset."""
-    _save_in_batches_of_one(manager, {"p1": _frame(5.0), "p2": _frame(6.0)}, layout)
+    _save_in_batches_of_one(manager, {"p1": _frame(5.0), "p2": _frame(6.0)})
     snapshot = manager.current_snapshot(DATASET)
     assert snapshot is not None
     assert manager.load_processed_data(DATASET) is not None
@@ -326,9 +278,7 @@ def _set_patient(field: int, value):
 def test_batch_metadata_that_does_not_describe_the_file_reads_as_missing(
     manager: CacheManager, change
 ) -> None:
-    _save_in_batches_of_one(
-        manager, {"p1": _frame(5.0), "p2": _frame(6.0)}, PATIENT_PARQUET_LAYOUT
-    )
+    _save_in_batches_of_one(manager, {"p1": _frame(5.0), "p2": _frame(6.0)})
     snapshot = manager.current_snapshot(DATASET)
     assert snapshot is not None
     _rewrite_batch_metadata(snapshot.path, change)
@@ -771,14 +721,23 @@ def test_parquet_restores_nullable_dtypes(
         pd.testing.assert_frame_equal(loaded[patient_id], frame, check_freq=False)
 
 
-def test_parquet_returns_patients_in_the_csv_cache_order(manager: CacheManager) -> None:
-    """Holdout selection samples from key order, so it must not change with the layout."""
+def test_patients_come_back_in_the_holdout_selection_order(
+    manager: CacheManager,
+) -> None:
+    """Holdout selection samples from key order, so the order must not change."""
     data = {pid: _frame(5.0, pid) for pid in ["p2", "p1", "p10", "p1_a", "a"]}
-    manager.save_full_processed_data(DATASET, data, layout=PATIENT_CSV_LAYOUT)
-    csv_order = list(manager.load_processed_data(DATASET) or {})
     manager.save_full_processed_data(DATASET, data)
-    parquet_order = list(manager.load_processed_data(DATASET) or {})
-    assert parquet_order == csv_order == ["a", "p10", "p1_a", "p1", "p2"]
+    order = list(manager.load_processed_data(DATASET) or {})
+    assert order == ["a", "p10", "p1_a", "p1", "p2"]
+
+
+def test_patient_csv_snapshot_is_rejected(manager: CacheManager) -> None:
+    """The one-CSV-per-patient layout is no longer read: fail, don't part-read."""
+    with manager.write_snapshot(DATASET, layout="patient_csv") as writer:
+        _frame(5.0).to_csv(writer.path / "p1_full.csv")
+        writer.patient_count = 1
+    with pytest.raises(ValueError, match="'patient_csv' layout.*reprocess"):
+        manager.load_processed_data(DATASET)
 
 
 def test_parquet_keep_columns_reads_only_those_columns(manager: CacheManager) -> None:
