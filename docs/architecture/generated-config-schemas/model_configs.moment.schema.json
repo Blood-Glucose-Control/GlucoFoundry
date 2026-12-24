@@ -154,11 +154,6 @@
       "title": "Use Cpu",
       "type": "boolean"
     },
-    "use_wrapper_normalization": {
-      "default": false,
-      "title": "Use Wrapper Normalization",
-      "type": "boolean"
-    },
     "window_stride": {
       "anyOf": [
         {

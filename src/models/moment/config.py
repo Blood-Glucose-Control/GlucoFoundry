@@ -86,9 +86,6 @@ class MomentConfig(ModelConfig):
         mask_ratio: Ratio of time steps to mask during pre-training.
         covariate_cols: Optional list of covariate columns to stack with
             target as additional input channels.
-        use_wrapper_normalization: Whether to apply legacy wrapper-side
-            per-window normalization before calling MOMENT. Defaults to
-            False so MOMENT internal normalization is used directly.
         training_config: Moment-specific training parameters.
         data_config: Moment-specific data configuration.
     """
@@ -119,7 +116,6 @@ class MomentConfig(ModelConfig):
             "dropout",
             "mask_ratio",
             "covariate_cols",
-            "use_wrapper_normalization",
             "training_config",
             "data_config",
             "target_col",
@@ -151,7 +147,6 @@ class MomentConfig(ModelConfig):
         self.dropout = kwargs.get("dropout", 0.1)
         self.mask_ratio = kwargs.get("mask_ratio", 0.15)
         self.covariate_cols = kwargs.get("covariate_cols", [])
-        self.use_wrapper_normalization = kwargs.get("use_wrapper_normalization", False)
         self.target_col: str = kwargs.get("target_col", "bg_mM")
         # Training windows: the step between them (None: one forecast length)
         # and the most that are built.
@@ -184,7 +179,6 @@ class MomentConfig(ModelConfig):
                 "dropout": self.dropout,
                 "mask_ratio": self.mask_ratio,
                 "covariate_cols": list(self.covariate_cols or []),
-                "use_wrapper_normalization": self.use_wrapper_normalization,
                 "target_col": self.target_col,
                 "window_stride": self.window_stride,
                 "max_train_windows": self.max_train_windows,
