@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -56,8 +55,11 @@ def load_anchor_metrics(run_dirs: Sequence[str | Path], *, metric: str = "rmse")
 
     Each run directory must hold ``results_summary.json`` (providing ``model``,
     ``dataset`` and the sweep ``anchor`` label, e.g. ``"2230"``/``"meal"``) and
-    ``episodes.parquet`` (``patient_id`` + the metric). Runs missing files/labels,
-    the metric, or with unreadable artifacts are skipped with a warning.
+    ``episodes.parquet`` (``patient_id`` + the metric). Runs missing files, the
+    model or dataset label, the metric, or with unreadable artifacts are skipped
+    with a warning. So is a run whose summary has no ``anchor`` or no
+    ``input_set``: it was written before the evaluation recorded them, and the
+    anchor is not guessed from the run directory's name.
 
     Returns:
         A pandas DataFrame with columns ``model``, ``dataset``, ``anchor``,
@@ -94,16 +96,11 @@ def load_anchor_metrics(run_dirs: Sequence[str | Path], *, metric: str = "rmse")
             summary.get("dataset"),
             summary.get("anchor"),
         )
-        if anchor is None:
-            # Fallback: infer the label from the run-dir name (``..._a2230`` /
-            # ``..._ameal``), so the loader also works for runs that predate the
-            # anchor metadata field or whose key is missing.
-            match = re.search(r"_a([A-Za-z0-9]+)$", run_dir.name)
-            if match:
-                anchor = match.group(1)
         if model is None or dataset is None or anchor is None:
             log.warning(
-                "skipping %s: results_summary.json lacks model/dataset/anchor", run_dir
+                "skipping %s: results_summary.json lacks "
+                "model/dataset/anchor/input_set",
+                run_dir,
             )
             continue
         if "patient_id" not in episodes.columns or metric not in episodes.columns:

@@ -5,14 +5,12 @@
 
 Extracted from the (removed) grand-summary table builder: the reusable pieces the
 core evaluation/summarization path depends on — the per-model capability registry
-(:data:`MODEL_PROPERTIES`), covariate-bucket classification
-(:func:`bucket_from_covariates`), and run-config covariate reading
-(:func:`read_covariate_cols`).
+(:data:`MODEL_PROPERTIES`) and covariate-bucket classification
+(:func:`bucket_from_covariates`).
 """
 
 from __future__ import annotations
 
-import json
 import logging
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -340,31 +338,6 @@ def model_supports_past_covariates(model_name: str) -> bool:
     return False
 
 
-def read_covariate_cols(run_path: str | Path) -> list[str] | None:
-    """Read `cli_args.covariate_cols` from a run's experiment_config.json."""
-    cfg_path = Path(run_path) / "experiment_config.json"
-    if not cfg_path.exists():
-        return None
-    try:
-        with cfg_path.open() as f:
-            cfg = json.load(f)
-    except (json.JSONDecodeError, OSError) as exc:
-        log.warning("Could not read %s: %s", cfg_path, exc)
-        return None
-    cli = cfg.get("cli_args", {}) or {}
-    cols = cli.get("covariate_cols")
-    if cols is None:
-        # Fall back to model_config.covariate_cols (populated when covariates
-        # are specified in the model YAML rather than as CLI args).
-        model_cfg = cfg.get("model_config", {}) or {}
-        cols = model_cfg.get("covariate_cols")
-    if cols is None:
-        return []
-    if isinstance(cols, list):
-        return [str(c) for c in cols]
-    return []
-
-
 _CARB_COVARIATES: frozenset[str] = frozenset({"cob", "carb_availability", "carbs"})
 # Insulin-related (beyond plain IOB) covariates that count as IOB-family signal.
 _INSULIN_COVARIATES: frozenset[str] = frozenset({"iob", "ia", "insulin_availability"})
@@ -651,15 +624,21 @@ def check_covariate_inputs(
 def run_model_label(summary: Any) -> str | None:
     """Model label for a run, distinguishing covariate arms.
 
-    Glucose-only runs, and older runs that predate ``input_set``, keep the bare
-    ``model`` name; covariate runs become ``"<model>+<input_set>"`` (for example
-    ``tft+iob_cob``), so tables that group by model never pool different arms.
-    ``None`` when the summary has no ``model``.
+    Glucose-only runs keep the bare ``model`` name; covariate runs become
+    ``"<model>+<input_set>"`` (for example ``tft+iob_cob``), so tables that
+    group by model never pool different arms.
+
+    ``None`` when the summary has no ``model`` or no ``input_set``. A run
+    without ``input_set`` was written before the evaluation recorded it, so its
+    arm is unknown: the caller leaves the run out, as it does a run without a
+    model, and never gives it the glucose-only label.
     """
     if not isinstance(summary, dict) or summary.get("model") is None:
         return None
     model = str(summary["model"])
     input_set = summary.get("input_set")
-    if input_set is None or input_set == "glucose":
+    if input_set is None:
+        return None
+    if input_set == "glucose":
         return model
     return f"{model}+{input_set}"

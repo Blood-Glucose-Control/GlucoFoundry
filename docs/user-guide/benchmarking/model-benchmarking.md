@@ -197,8 +197,10 @@ these models fails before the model loads.
 
 **Labels.** Reports and leaderboards label a covariate run as
 `<model>+<input_set>` (for example `tft+iob_cob`), so a model's glucose-only and
-covariate runs are never pooled or ranked together. Glucose-only runs, and runs
-from before these fields existed, keep the bare model name.
+covariate runs are never pooled or ranked together. Glucose-only runs keep the
+bare model name. A run from before these fields existed has no label: the
+summarizer rejects it, and the analyses leave it out and say so. Re-run its
+evaluation.
 
 **Comparing arms.** To measure what covariates add, run each model's
 glucose-only and covariate arms on the same episodes (see

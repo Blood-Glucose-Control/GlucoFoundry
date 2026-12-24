@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
@@ -17,6 +16,10 @@ DEFAULT_BOXPLOT_QUANTILES = (10.0, 25.0, 50.0, 75.0, 90.0)
 DEFAULT_IQR_QUANTILES = (25.0, 75.0)
 DEFAULT_PROBABILISTIC_OUTER_INTERVAL = (0.10, 0.90)
 DEFAULT_PROBABILISTIC_INNER_INTERVAL = (0.25, 0.75)
+
+_FORECASTS_FILENAME = "forecasts.npz"
+#: The single-file results that runs wrote before the 3-tier storage. Not read.
+_SINGLE_FILE_RESULTS_FILENAME = "nocturnal_results.json"
 
 
 @dataclass(frozen=True)
@@ -37,44 +40,12 @@ VISUALIZATION_QUANTILE_DEFAULTS = VisualizationQuantileDefaults(
 )
 
 
-def resolve_forecast_results_path(path: str | Path) -> Path:
-    """Resolve *path* to a concrete results file.
-
-    If *path* is a run directory, prefer ``forecasts.npz`` and fall back to
-    ``nocturnal_results.json``.
-    """
-    candidate = Path(path)
-    if candidate.is_dir():
-        npz_path = candidate / "forecasts.npz"
-        json_path = candidate / "nocturnal_results.json"
-        if npz_path.exists():
-            return npz_path
-        if json_path.exists():
-            return json_path
-        raise FileNotFoundError(
-            f"No results found in {candidate!r}: expected forecasts.npz or "
-            "nocturnal_results.json"
-        )
-    return candidate
-
-
 def load_prediction_actual_arrays(path: str | Path) -> tuple[np.ndarray, np.ndarray]:
-    """Load ``(predictions, actuals)`` arrays from NPZ or legacy JSON output."""
-    resolved_path = resolve_forecast_results_path(path)
-
-    if resolved_path.suffix == ".npz":
-        with np.load(resolved_path, allow_pickle=False) as data:
-            predictions = np.asarray(data["predictions"], dtype=np.float64)
-            actuals = np.asarray(data["actuals"], dtype=np.float64)
-    elif resolved_path.suffix == ".json":
-        with resolved_path.open() as file_obj:
-            payload = json.load(file_obj)
-        predictions, actuals = _load_legacy_episode_arrays(payload, resolved_path)
-    else:
-        raise ValueError(
-            f"Unsupported results file format: {resolved_path}. "
-            "Expected .npz or .json output."
-        )
+    """Load ``(predictions, actuals)`` arrays from a run's ``forecasts.npz``."""
+    resolved_path = resolve_forecast_npz_path(path)
+    with np.load(resolved_path, allow_pickle=False) as data:
+        predictions = np.asarray(data["predictions"], dtype=np.float64)
+        actuals = np.asarray(data["actuals"], dtype=np.float64)
 
     if predictions.ndim != 2 or actuals.ndim != 2:
         raise ValueError(
@@ -148,44 +119,6 @@ def compute_horizon_rmse_stats(
     return stats
 
 
-def _load_legacy_episode_arrays(
-    payload: dict,
-    source_path: Path,
-) -> tuple[np.ndarray, np.ndarray]:
-    episodes = payload.get("per_episode")
-    if not isinstance(episodes, list) or not episodes:
-        raise ValueError(f"{source_path} missing non-empty 'per_episode' list")
-
-    first_pred = episodes[0].get("pred")
-    if not isinstance(first_pred, list) or not first_pred:
-        raise ValueError(f"{source_path} has invalid first per_episode.pred payload")
-    forecast_length = len(first_pred)
-
-    pred_rows: list[list[float]] = []
-    actual_rows: list[list[float]] = []
-    for episode in episodes:
-        pred = episode.get("pred")
-        target = episode.get("target_bg")
-        if (
-            isinstance(pred, list)
-            and isinstance(target, list)
-            and len(pred) == forecast_length
-            and len(target) == forecast_length
-        ):
-            pred_rows.append(pred)
-            actual_rows.append(target)
-
-    if not pred_rows:
-        raise ValueError(
-            f"{source_path} did not contain any per_episode rows with matching "
-            "pred/target_bg lengths"
-        )
-    return (
-        np.asarray(pred_rows, dtype=np.float64),
-        np.asarray(actual_rows, dtype=np.float64),
-    )
-
-
 def _validate_boxplot_quantiles(
     quantiles: Sequence[float],
 ) -> tuple[float, float, float, float, float]:
@@ -228,18 +161,35 @@ def resolve_forecast_npz_path(path: str | Path) -> Path:
     Accepts either:
     - a run directory containing ``forecasts.npz``
     - a direct path to ``forecasts.npz``
+
+    Raises:
+        FileNotFoundError: When a run directory holds no ``forecasts.npz``.
+        ValueError: When *path* is another kind of file. The message says so
+            when *path* is, or the run directory only holds, the single-file
+            ``nocturnal_results.json`` that runs wrote before the 3-tier
+            storage: that format is no longer read.
     """
     candidate = Path(path)
     if candidate.is_dir():
-        npz_path = candidate / "forecasts.npz"
-        if not npz_path.exists():
-            raise FileNotFoundError(
-                f"{candidate!r} does not contain forecasts.npz for probabilistic plotting"
-            )
-        return npz_path
+        npz_path = candidate / _FORECASTS_FILENAME
+        if npz_path.exists():
+            return npz_path
+        if (candidate / _SINGLE_FILE_RESULTS_FILENAME).exists():
+            raise _single_file_results_error(candidate)
+        raise FileNotFoundError(f"{candidate!r} does not contain {_FORECASTS_FILENAME}")
+    if candidate.name == _SINGLE_FILE_RESULTS_FILENAME:
+        raise _single_file_results_error(candidate)
     if candidate.suffix != ".npz":
         raise ValueError(f"Expected a run directory or .npz path, got: {candidate}")
     return candidate
+
+
+def _single_file_results_error(path: Path) -> ValueError:
+    return ValueError(
+        f"{path}: {_SINGLE_FILE_RESULTS_FILENAME} is the single-file results "
+        f"format, which is no longer read (expected {_FORECASTS_FILENAME}). "
+        "Re-run the evaluation."
+    )
 
 
 def load_probabilistic_forecast_arrays(

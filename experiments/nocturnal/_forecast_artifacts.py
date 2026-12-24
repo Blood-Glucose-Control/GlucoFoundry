@@ -69,8 +69,8 @@ def read_forecast_run(
 
     Raises:
         ForecastArtifactError: When a file is missing or unreadable, the summary
-            lacks ``model``/``dataset``, or the arrays have incompatible shapes
-            or non-numeric dtypes.
+            lacks ``model``/``dataset`` or ``input_set``, or the arrays have
+            incompatible shapes or non-numeric dtypes.
     """
     run_dir = Path(run_dir)
     summary_path = run_dir / SUMMARY_FILENAME
@@ -102,9 +102,17 @@ def read_forecast_run(
         raise ForecastArtifactError(
             "invalid_summary", f"{summary_path.name} is not a JSON object"
         )
-    model, dataset = run_model_label(summary), summary.get("dataset")
-    if model is None or dataset is None:
+    if summary.get("model") is None or summary.get("dataset") is None:
         raise ForecastArtifactError("missing_labels", "summary lacks model or dataset")
+    if summary.get("input_set") is None:
+        # run_model_label has no label for such a run. Reject it under its own
+        # reason, which the callers' lists of left-out runs report.
+        raise ForecastArtifactError(
+            "no_input_set",
+            "summary has no input_set: the run is from before covariate "
+            "accounting; re-run the evaluation",
+        )
+    model, dataset = run_model_label(summary), summary["dataset"]
     if predictions is None or actuals is None or episode_ids is None:
         raise ForecastArtifactError(
             "invalid_forecasts",

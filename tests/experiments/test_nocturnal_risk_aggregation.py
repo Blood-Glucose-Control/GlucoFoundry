@@ -38,7 +38,7 @@ def _write_run(
     rd = tmp_path / name
     rd.mkdir()
     (rd / "results_summary.json").write_text(
-        json.dumps({"model": model, "dataset": dataset})
+        json.dumps({"model": model, "dataset": dataset, "input_set": "glucose"})
     )
     if probabilistic:
         rng = np.random.default_rng(seed)
