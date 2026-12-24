@@ -50,6 +50,7 @@ FAMILIES = (
     "statistical",
     "tft",
     "tide",
+    "timegrad",
     "timesfm",
     "tsmixer",
 )
