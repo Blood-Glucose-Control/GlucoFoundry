@@ -34,14 +34,6 @@ def _forecaster(monkeypatch: pytest.MonkeyPatch, **config_kwargs):
     return TTMForecaster(TTMConfig(**config_kwargs))
 
 
-@pytest.mark.parametrize("field", ["input_features", "target_features"])
-def test_ttm_config_rejects_the_old_names(field: str) -> None:
-    from src.models.ttm.config import TTMConfig
-
-    with pytest.raises(TypeError, match=field):
-        TTMConfig(**{field: ["iob"]})
-
-
 def test_ttm_column_specifiers_come_from_covariate_cols_and_target_col(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

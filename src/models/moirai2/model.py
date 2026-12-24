@@ -45,6 +45,7 @@ class Moirai2Config(MoiraiConfig):
     """
 
     def __init__(self, **kwargs: Any) -> None:
+        kwargs.setdefault("model_path", "Salesforce/moirai-2.0-R-small")
         super().__init__(**kwargs)
         self.variant: str = kwargs.get("variant", "moirai2")
         self.lora_r: int = int(kwargs.get("lora_r", 16))

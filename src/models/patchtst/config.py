@@ -37,7 +37,7 @@ class PatchTSTConfig(ModelConfig):
     num_encoder_layers: int = 3  # Transformer encoder depth
 
     # Training
-    lr: float = 1e-4
+    learning_rate: float = 1e-4
     weight_decay: float = 1e-8
     num_batches_per_epoch: int = 100
     batch_size: int = 256
@@ -79,7 +79,7 @@ class PatchTSTConfig(ModelConfig):
                 "d_model": self.d_model,
                 "nhead": self.nhead,
                 "num_encoder_layers": self.num_encoder_layers,
-                "lr": self.lr,
+                "lr": self.learning_rate,
                 "weight_decay": self.weight_decay,
                 "num_batches_per_epoch": self.num_batches_per_epoch,
                 "batch_size": self.batch_size,

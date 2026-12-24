@@ -9,7 +9,7 @@ forecast_length: 96
 hidden_size: 64
 num_layers: 2
 dropout_rate: 0.1
-lr: 0.001
+learning_rate: 0.001
 num_batches_per_epoch: 50
 batch_size: 128
 max_epochs: 100

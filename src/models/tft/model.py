@@ -54,6 +54,6 @@ class TFTForecaster(AutoGluonBaseModel):
             f"Starting TFTForecaster training: "
             f"context={config.context_length}, "
             f"hidden={config.hidden_dim}, heads={config.num_heads}, "
-            f"batch={config.batch_size}, lr={config.lr}"
+            f"batch={config.batch_size}, learning_rate={config.learning_rate}"
             f"{cov_str}"
         )

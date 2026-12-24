@@ -11,7 +11,7 @@ stride: 8
 d_model: 128
 nhead: 16
 num_encoder_layers: 3
-lr: 0.0001
+learning_rate: 0.0001
 weight_decay: 1e-08
 num_batches_per_epoch: 100
 batch_size: 256

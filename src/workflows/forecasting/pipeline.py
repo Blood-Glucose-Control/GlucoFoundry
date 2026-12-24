@@ -506,7 +506,10 @@ def step5_train_model(
     logger.info(f"  Model path: {config.model_path}")
     logger.info(f"  Training mode: {config.training_mode}")
     logger.info(f"  Freeze backbone: {config.freeze_backbone}")
-    logger.info(f"  Num epochs: {config.num_epochs}")
+    epochs_label = (
+        config.num_epochs if config.num_epochs is not None else "the model's default"
+    )
+    logger.info(f"  Num epochs: {epochs_label}")
 
     # Create fresh model for fine-tuning using the factory
     model = ModelFactory.create_model(config)
@@ -514,7 +517,7 @@ def step5_train_model(
 
     print(f"\n>>> Starting training on combined datasets: {', '.join(dataset_names)}")
     print(f">>> Output directory: {output_dir}")
-    print(f">>> Training with {config.num_epochs} epoch(s)...\n")
+    print(f">>> Training with {epochs_label} epoch(s)...\n")
     logger.info(f"Training on combined datasets: {', '.join(dataset_names)}")
     logger.info(f"Output directory: {output_dir}")
 
@@ -929,13 +932,13 @@ stored in separate subdirectories for comparison.
         "--epochs",
         type=int,
         default=None,
-        help="Number of training epochs per phase (default: from YAML config, or 1)",
+        help="Number of training epochs per phase (default: from the YAML config, else the model's own default)",
     )
     parser.add_argument(
         "--batch-size",
         type=int,
         default=None,
-        help="Batch size for training and inference (default: from YAML config, or 2048)",
+        help="Batch size for training and inference (default: from the YAML config, else the model's own default for training and 2048 for inference)",
     )
     parser.add_argument(
         "--model-config",

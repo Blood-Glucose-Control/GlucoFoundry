@@ -203,12 +203,6 @@
       "title": "Known Covariate Cols",
       "type": "array"
     },
-    "learning_rate": {
-      "default": 0.0001,
-      "exclusiveMinimum": 0.0,
-      "title": "Learning Rate",
-      "type": "number"
-    },
     "min_past": {
       "default": 1,
       "exclusiveMinimum": 0,

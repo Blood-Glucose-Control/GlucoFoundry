@@ -137,7 +137,7 @@ def suggest_deepar_point(
     dropout_rate = trial.suggest_float(
         "dropout_rate", bounds.dropout_rate_min, bounds.dropout_rate_max
     )
-    lr = trial.suggest_float("lr", bounds.lr_min, bounds.lr_max, log=True)
+    lr = trial.suggest_float("learning_rate", bounds.lr_min, bounds.lr_max, log=True)
     weight_decay = trial.suggest_float(
         "weight_decay", bounds.weight_decay_min, bounds.weight_decay_max, log=True
     )

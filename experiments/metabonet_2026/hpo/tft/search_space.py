@@ -160,7 +160,7 @@ def suggest_tft_point(
     )
     num_heads = trial.suggest_categorical("num_heads", bounds.num_heads_choices)
     dropout_rate = trial.suggest_float("dropout_rate", 0.0, bounds.dropout_max)
-    lr = trial.suggest_float("lr", bounds.lr_min, bounds.lr_max, log=True)
+    lr = trial.suggest_float("learning_rate", bounds.lr_min, bounds.lr_max, log=True)
     weight_decay = trial.suggest_float(
         "weight_decay", bounds.weight_decay_min, bounds.weight_decay_max, log=True
     )

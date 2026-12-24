@@ -10,15 +10,12 @@ override with YAML/CLI dicts via standard merge:
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
-from tsfm_public.toolkit.time_series_preprocessor import ScalerType
-
 from ..base import ModelConfig, TrainingBackend
 
 VALID_TTM_TRAINING_MODES = {"zero_shot", "fine_tune", "from_scratch"}
-SCALER_TYPE_MAP = {
-    "standard": ScalerType.STANDARD,
-    "minmax": ScalerType.MINMAX,
-}
+#: Values of TSFM's ``ScalerType`` that TTM supports. Kept as strings so the
+#: config can be imported without the TTM packages.
+VALID_SCALER_TYPES = ("standard", "minmax")
 
 
 @dataclass
@@ -85,16 +82,6 @@ class TTMConfig(ModelConfig):
     def __post_init__(self) -> None:
         self.validate()
 
-    def get_scaler_type(self) -> ScalerType:
-        """Convert string scaler_type to TSFM ScalerType enum."""
-        try:
-            return SCALER_TYPE_MAP[self.scaler_type]
-        except KeyError as exc:
-            allowed = ", ".join(sorted(SCALER_TYPE_MAP))
-            raise ValueError(
-                f"scaler_type must be one of [{allowed}], got {self.scaler_type}"
-            ) from exc
-
     def validate(self) -> None:
         """Validate configuration. Raises ValueError if invalid."""
         errors = []
@@ -140,8 +127,8 @@ class TTMConfig(ModelConfig):
             split_sum = sum(self.split_config.values())
             if abs(split_sum - 1.0) > 1e-6:
                 errors.append(f"split_config must sum to 1.0, got {split_sum}")
-        if self.scaler_type not in SCALER_TYPE_MAP:
-            allowed_scalers = ", ".join(sorted(SCALER_TYPE_MAP))
+        if self.scaler_type not in VALID_SCALER_TYPES:
+            allowed_scalers = ", ".join(sorted(VALID_SCALER_TYPES))
             errors.append(
                 f"scaler_type must be one of [{allowed_scalers}], got {self.scaler_type}"
             )

@@ -40,6 +40,17 @@ from the base model framework unless there is a documented, necessary exception.
   both the config class and the YAML schema. `covariate_cols` defaults to `[]`
   (glucose only) for every model: covariates are always an explicit choice,
   and a model never adds ones its config does not list.
+- Each setting has one name in the config class, the YAML schema and the
+  workflow factory: `learning_rate` (never `lr`), `forecast_length`,
+  `model_path`. Translate to a backend's own name (e.g. AutoGluon's `lr`)
+  only where the config hands it to that backend. Exception: Chronos-2 keeps
+  AutoGluon's `fine_tune_lr`, `fine_tune_steps` and `fine_tune_batch_size`,
+  and rejects `learning_rate` (#267).
+- The workflow factory adds no training defaults of its own. A batch size,
+  epoch count or learning rate reaches the model only when the YAML or the
+  caller gives one; otherwise the model's default applies. Every setting a
+  search space tunes must reach the model
+  (`tests/workflows/forecasting/test_factory_settings.py`).
 
 ### Allowed deviations
 
@@ -129,9 +140,11 @@ Each model family should have tests covering:
 1. **Schema/config validation**
    - valid config fixture passes;
    - invalid field/type fails with actionable error;
-   - alias normalization behavior (when applicable);
-   - default-parity checks for shared fields where model-config defaults must
-     remain behavior-compatible (for example covariate defaults).
+   - a setting the schema does not declare is rejected, and no field has an
+     alias: each setting has one name;
+   - the config class and the YAML schema have the same defaults
+     (`tests/workflows/forecasting/test_model_config_field_names.py` checks
+     every model).
 2. **Factory wiring**
    - factory path routes through schema/runtime adapter;
    - unknown/unsupported fields fail fast (no silent drops);

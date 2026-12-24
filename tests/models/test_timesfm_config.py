@@ -33,3 +33,25 @@ class TestTimesFMConfigValidation:
     ):
         with pytest.raises(ValueError, match="val_patient_ratio must be in \\[0, 1\\)"):
             timesfm_config_cls(val_patient_ratio=val_patient_ratio)
+
+
+class TestSavedCheckpointConfig:
+    """A fine-tuned checkpoint records the base model it was trained from."""
+
+    @staticmethod
+    def _forecaster(timesfm_config_cls):
+        from src.models.timesfm.model import TimesFMForecaster
+
+        forecaster = object.__new__(TimesFMForecaster)
+        forecaster.config = timesfm_config_cls()
+        return forecaster
+
+    def test_restores_the_base_model(self, timesfm_config_cls, tmp_path):
+        import json
+
+        (tmp_path / "timesfm_config.json").write_text(
+            json.dumps({"model_path": "some/base-model"})
+        )
+        forecaster = self._forecaster(timesfm_config_cls)
+        forecaster._load_saved_checkpoint_config(str(tmp_path))
+        assert forecaster.config.model_path == "some/base-model"

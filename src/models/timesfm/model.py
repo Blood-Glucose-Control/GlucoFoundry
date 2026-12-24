@@ -78,16 +78,16 @@ class TimesFMDataset(Dataset):
     Args:
         patient_series: List of 1D numpy arrays, one per patient.
         context_length: Number of past timesteps for context.
-        horizon_length: Number of future timesteps to predict.
+        forecast_length: Number of future timesteps to predict.
         freq_type: Frequency type (0=high/5-min, 1=medium/hourly, 2=low/weekly+).
-        stride: Step size between windows (default=horizon_length, non-overlapping).
+        stride: Step size between windows (default=forecast_length, non-overlapping).
     """
 
     def __init__(
         self,
         patient_series: List[np.ndarray],
         context_length: int,
-        horizon_length: int,
+        forecast_length: int,
         freq_type: int = 0,
         stride: Optional[int] = None,
     ):
@@ -95,15 +95,15 @@ class TimesFMDataset(Dataset):
             raise ValueError("freq_type must be 0, 1, or 2")
 
         self.context_length = context_length
-        self.horizon_length = horizon_length
+        self.forecast_length = forecast_length
         self.freq_type = freq_type
-        self.stride = stride if stride is not None else horizon_length
+        self.stride = stride if stride is not None else forecast_length
         self._build_windows(patient_series)
 
     def _build_windows(self, patient_series: List[np.ndarray]) -> None:
         """Create windows per-patient, skipping windows with NaN values."""
         self.samples: List[Tuple[np.ndarray, np.ndarray]] = []
-        total_length = self.context_length + self.horizon_length
+        total_length = self.context_length + self.forecast_length
         skipped_nan = 0
 
         for series in patient_series:
@@ -542,7 +542,7 @@ class TimesFMForecaster(BaseTimeSeriesFoundationModel):
                 "Ignoring unsupported TimesFM predict kwargs: %s", list(kwargs)
             )
 
-        prediction_length = self.config.horizon_length
+        prediction_length = self.config.forecast_length
 
         bg_col = self.config.target_col
         if bg_col not in data.columns:
@@ -639,7 +639,7 @@ class TimesFMForecaster(BaseTimeSeriesFoundationModel):
             )
 
         cl = self.config.context_length
-        hl = self.config.horizon_length
+        hl = self.config.forecast_length
         total_len = cl + hl
         model_dtype = next(self.hf_model.parameters()).dtype
 
@@ -739,7 +739,7 @@ class TimesFMForecaster(BaseTimeSeriesFoundationModel):
             )
             raise
 
-        checkpoint = self.config.checkpoint_path or "google/timesfm-2.0-500m-pytorch"
+        checkpoint = self.config.model_path
         info_print(f"Loading TimesFM from: {checkpoint}")
 
         self.device = (
@@ -822,7 +822,7 @@ class TimesFMForecaster(BaseTimeSeriesFoundationModel):
         """Apply gap handling and segment data by patient."""
         from ...data.preprocessing.gap_handling import segment_all_patients
 
-        min_seg_length = self.config.context_length + self.config.horizon_length
+        min_seg_length = self.config.context_length + self.config.forecast_length
         segments = segment_all_patients(
             patient_dfs,
             imputation_threshold_mins=self.config.imputation_threshold_mins,
@@ -855,7 +855,7 @@ class TimesFMForecaster(BaseTimeSeriesFoundationModel):
     def _truncate_segment_for_training(self, segment: np.ndarray) -> np.ndarray:
         n = len(segment)
         eval_samples = max(
-            self.config.horizon_length,
+            self.config.forecast_length,
             int(n * self.config.eval_temporal_frac),
         )
         return segment[: n - eval_samples]
@@ -906,7 +906,7 @@ class TimesFMForecaster(BaseTimeSeriesFoundationModel):
         return TimesFMDataset(
             patient_series=patient_series,
             context_length=self.config.context_length,
-            horizon_length=self.config.horizon_length,
+            forecast_length=self.config.forecast_length,
             freq_type=self.config.freq_type,
             stride=stride,
         )
@@ -929,14 +929,14 @@ class TimesFMForecaster(BaseTimeSeriesFoundationModel):
             for seg in patient_to_segments[pid]:
                 n = len(seg)
                 eval_samples = max(
-                    self.config.horizon_length,
+                    self.config.forecast_length,
                     int(n * self.config.eval_temporal_frac),
                 )
                 slice_start = max(0, n - eval_samples - self.config.context_length)
                 eval_slice = seg[slice_start:]
                 if (
                     len(eval_slice)
-                    >= self.config.context_length + self.config.horizon_length
+                    >= self.config.context_length + self.config.forecast_length
                 ):
                     temporal_eval_arrays.append(eval_slice)
 
@@ -946,9 +946,9 @@ class TimesFMForecaster(BaseTimeSeriesFoundationModel):
         temporal_eval_all = TimesFMDataset(
             patient_series=temporal_eval_arrays,
             context_length=self.config.context_length,
-            horizon_length=self.config.horizon_length,
+            forecast_length=self.config.forecast_length,
             freq_type=self.config.freq_type,
-            stride=self.config.horizon_length,
+            stride=self.config.forecast_length,
         )
         if (
             self.config.eval_subsample is not None
@@ -1010,7 +1010,7 @@ class TimesFMForecaster(BaseTimeSeriesFoundationModel):
             min_seg_length=min_seg_length,
         )
 
-        stride = self.config.window_stride or self.config.horizon_length
+        stride = self.config.window_stride or self.config.forecast_length
 
         train_dataset = self._build_window_dataset(
             patient_series=train_arrays,
@@ -1032,7 +1032,7 @@ class TimesFMForecaster(BaseTimeSeriesFoundationModel):
                 f"patients={len(patient_to_segments)}, "
                 f"train_patients={len(train_pids)}, val_patients={len(val_pids)}, "
                 f"context_length={self.config.context_length}, "
-                f"horizon_length={self.config.horizon_length}, stride={stride}. "
+                f"forecast_length={self.config.forecast_length}, stride={stride}. "
                 "Try reducing context/horizon lengths or val_patient_ratio."
             )
 
@@ -1131,7 +1131,7 @@ class TimesFMForecaster(BaseTimeSeriesFoundationModel):
             MidTrainingEvalCallback(
                 eval_dataset=temporal_eval_dataset,
                 output_dir=output_dir,
-                horizon=self.config.horizon_length,
+                horizon=self.config.forecast_length,
                 quantile_levels=q_levels,
                 collate_fn=self._collate_fn,
                 batch_size=min(self.config.batch_size, 64),
@@ -1215,9 +1215,9 @@ class TimesFMForecaster(BaseTimeSeriesFoundationModel):
 
     def _checkpoint_config_payload(self) -> Dict[str, Any]:
         return {
-            "checkpoint_path": self.config.checkpoint_path,
+            "model_path": self.config.model_path,
             "context_length": self.config.context_length,
-            "horizon_length": self.config.horizon_length,
+            "forecast_length": self.config.forecast_length,
             "use_cpu": self.config.use_cpu,
             "is_finetuned": self.is_fitted,
         }
@@ -1229,12 +1229,10 @@ class TimesFMForecaster(BaseTimeSeriesFoundationModel):
         if saved_config is None:
             return
 
-        if saved_config.get("checkpoint_path"):
-            self.config.checkpoint_path = saved_config["checkpoint_path"]
-
         config_path = _shared_checkpoint_paths(
             model_dir, CHECKPOINT_FILENAME_POLICY.timesfm_artifacts[1]
         )[0]
+        self.config.model_path = saved_config["model_path"]
         info_print(f"TimesFM config loaded from {config_path}")
 
     def _load_hf_model_weights(self, hf_model_dir: str) -> bool:

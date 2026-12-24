@@ -7,7 +7,7 @@ forecast_length: 96
 training_mode: fine_tune
 freeze_backbone: false
 max_steps: 10000
-lr: 0.0001
+learning_rate: 0.0001
 min_lr: 1.0e-05
 warmup_steps: 200
 stable_steps: 1000

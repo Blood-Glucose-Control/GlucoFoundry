@@ -49,7 +49,9 @@ class PatchTSTSearchSpaceBounds:
                 self.num_encoder_layers_min,
                 self.num_encoder_layers_max,
             ),
-            "lr": trial.suggest_float("lr", self.lr_min, self.lr_max, log=True),
+            "learning_rate": trial.suggest_float(
+                "learning_rate", self.lr_min, self.lr_max, log=True
+            ),
             "max_epochs": trial.suggest_categorical(
                 "max_epochs", list(self.max_epochs_choices)
             ),

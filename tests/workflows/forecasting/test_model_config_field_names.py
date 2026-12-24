@@ -11,16 +11,18 @@ model venv as well as the main one to check every model.
 
 from __future__ import annotations
 
+import dataclasses
+import enum
 import importlib
+import sys
 from typing import Any
 
 import pytest
+from pydantic import BaseModel
 
 from experiments.nocturnal.covariates import MODEL_PROPERTIES
 from src.config.schemas.model_configs import MODEL_CONFIG_ROUTES
 from src.data.models import ColumnNames
-
-RETIRED_FIELDS = ("input_features", "target_features")
 
 #: Runtime config class of each model type: (module, class name).
 CONFIG_CLASSES: dict[str, tuple[str, str]] = {
@@ -60,7 +62,12 @@ def config_class(model_type: str) -> type:
     try:
         module = importlib.import_module(module_name)
     except ImportError as exc:
-        pytest.skip(f"{model_type} config needs a package this venv lacks: {exc}")
+        # A model package's __init__ also imports the model, which may need a
+        # package this venv lacks. The config module itself was still
+        # imported, and is usable, when only the model import failed.
+        module = sys.modules.get(module_name)
+        if module is None:
+            pytest.skip(f"{model_type} config needs a package this venv lacks: {exc}")
     return getattr(module, class_name)
 
 
@@ -78,15 +85,10 @@ def test_every_covariate_model_has_a_schema() -> None:
 
 @pytest.mark.parametrize("model_type", sorted(MODEL_CONFIG_ROUTES))
 def test_every_schema_rejects_settings_it_does_not_declare(model_type: str) -> None:
-    """A retired or misspelt setting fails; it is never ignored or translated."""
+    """An unknown setting fails; it is never ignored or translated."""
     assert MODEL_CONFIG_ROUTES[model_type].schema_type.model_config["extra"] == "forbid"
     with pytest.raises(ValueError, match="not_a_setting"):
         MODEL_CONFIG_ROUTES[model_type].runtime_adapter({"not_a_setting": 1})
-
-
-@pytest.mark.parametrize("model_type", sorted(MODEL_CONFIG_ROUTES))
-def test_no_schema_declares_a_retired_feature_field(model_type: str) -> None:
-    assert not set(RETIRED_FIELDS) & set(_schema_fields(model_type))
 
 
 @pytest.mark.parametrize("model_type", COVARIATE_MODELS)
@@ -94,14 +96,6 @@ def test_covariate_models_read_covariate_cols(model_type: str) -> None:
     assert "covariate_cols" in _schema_fields(model_type)
     config = config_class(model_type)()
     assert isinstance(config.covariate_cols, list)
-
-
-@pytest.mark.parametrize("model_type", sorted(CONFIG_CLASSES))
-def test_no_config_class_keeps_a_retired_feature_field(model_type: str) -> None:
-    config = config_class(model_type)()
-    for holder in (config, getattr(config, "data_config", None)):
-        for field in RETIRED_FIELDS:
-            assert not hasattr(holder, field), f"{type(holder).__name__}.{field}"
 
 
 def test_ttm_names_its_target_target_col() -> None:
@@ -138,3 +132,50 @@ def test_every_config_class_defaults_to_no_covariates(model_type: str) -> None:
     if not hasattr(config, "covariate_cols"):
         pytest.skip(f"{model_type} has no covariate_cols")
     assert config.covariate_cols == []
+
+
+# --- One name and one default per setting (#244) ----------------------------
+
+
+@pytest.mark.parametrize("model_type", sorted(MODEL_CONFIG_ROUTES))
+def test_no_schema_field_has_an_alias(model_type: str) -> None:
+    aliased = {
+        name: field.validation_alias
+        for name, field in _schema_fields(model_type).items()
+        if field.validation_alias is not None or field.alias is not None
+    }
+    assert aliased == {}
+
+
+def _comparable(value: Any) -> Any:
+    if isinstance(value, BaseModel):
+        return value.model_dump()
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return dataclasses.asdict(value)
+    if isinstance(value, enum.Enum):
+        return value.value
+    if isinstance(value, tuple):
+        return list(value)
+    return value
+
+
+@pytest.mark.parametrize("model_type", sorted(CONFIG_CLASSES))
+def test_yaml_and_code_defaults_match(model_type: str) -> None:
+    """A model built from an empty YAML equals one built in code.
+
+    The YAML path validates through the schema and builds the config class
+    from the result, so every schema default must equal the class default.
+    Settings the schema leaves as ``None`` are left to the class, which may
+    derive them (e.g. ``min_segment_length``).
+    """
+    cls = config_class(model_type)
+    from_code = cls()
+    from_yaml = cls(**MODEL_CONFIG_ROUTES[model_type].runtime_adapter({}))
+    differ = {
+        name: (
+            _comparable(getattr(from_yaml, name, "<missing>")),
+            _comparable(getattr(from_code, name, "<missing>")),
+        )
+        for name in _schema_fields(model_type)
+    }
+    assert {k: v for k, v in differ.items() if v[0] != v[1]} == {}

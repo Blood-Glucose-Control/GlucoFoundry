@@ -20,7 +20,7 @@ def _base_params() -> dict:
         "num_layers": 2,
         "hidden_size": 40,
         "dropout_rate": 0.2,
-        "lr": 1.0e-3,
+        "learning_rate": 1.0e-3,
         "weight_decay": 1.0e-4,
         "max_epochs": 50,
         "batch_size": 128,

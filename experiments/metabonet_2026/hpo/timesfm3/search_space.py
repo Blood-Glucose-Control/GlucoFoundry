@@ -166,7 +166,7 @@ def suggest_timesfm3_point(
     use_dora = trial.suggest_categorical("use_dora", bounds.use_dora_choices)
     use_rslora = trial.suggest_categorical("use_rslora", bounds.use_rslora_choices)
     use_znorm = trial.suggest_categorical("use_znorm", bounds.use_znorm_choices)
-    lr = trial.suggest_float("lr", bounds.lr_min, bounds.lr_max, log=True)
+    lr = trial.suggest_float("learning_rate", bounds.lr_min, bounds.lr_max, log=True)
     weight_decay = trial.suggest_float(
         "weight_decay", bounds.weight_decay_min, bounds.weight_decay_max, log=True
     )
@@ -219,7 +219,7 @@ def suggest_timesfm3_point(
         "use_dora": use_dora,
         "use_rslora": use_rslora,
         "use_znorm": use_znorm,
-        "lr": lr,
+        "learning_rate": lr,
         "weight_decay": weight_decay,
         "lr_schedule": lr_schedule,
         "warmup_ratio": warmup_ratio,

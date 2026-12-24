@@ -15,6 +15,10 @@ class SundialConfig(ModelConfig):
         base_kwargs = {
             k: v for k, v in kwargs.items() if k not in sundial_specific_params
         }
+        # Sundial is used zero-shot only.
+        base_kwargs.setdefault("model_path", "thuml/sundial-base-128m")
+        base_kwargs.setdefault("training_mode", "zero_shot")
+        base_kwargs.setdefault("freeze_backbone", True)
 
         # Call parent with filtered kwargs
         super().__init__(**base_kwargs)

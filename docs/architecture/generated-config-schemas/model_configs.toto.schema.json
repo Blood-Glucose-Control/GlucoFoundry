@@ -56,10 +56,10 @@
       "title": "Freeze Backbone",
       "type": "boolean"
     },
-    "lr": {
+    "learning_rate": {
       "default": 0.0001,
       "exclusiveMinimum": 0.0,
-      "title": "Lr",
+      "title": "Learning Rate",
       "type": "number"
     },
     "max_steps": {

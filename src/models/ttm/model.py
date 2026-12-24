@@ -735,7 +735,7 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
                 # Use a global scaler across patients to support holdout/new patients.
                 scaling_id_columns=[],
                 encode_categorical=False,
-                scaler_type=self.config.get_scaler_type().value,  # type: ignore[arg-type]
+                scaler_type=self.config.scaler_type,  # type: ignore[arg-type]
             )
         else:
             _validate_preprocessor_schema(self.preprocessor)

@@ -215,6 +215,22 @@ class TestInputSets:
         point = bounds_cls().suggest(study.ask())
         assert "covariate_cols" not in point
 
+    @pytest.mark.parametrize("family", FAMILIES)
+    def test_search_spaces_use_the_model_config_names(self, family):
+        """Every tuned setting is one the model's config schema knows (#244)."""
+        from src.config.schemas.model_configs import MODEL_CONFIG_ROUTES
+
+        module = importlib.import_module(
+            f"experiments.nocturnal.hpo.{family}.search_space"
+        )
+        bounds_cls = next(
+            getattr(module, name) for name in dir(module) if name.endswith("Bounds")
+        )
+        schema = MODEL_CONFIG_ROUTES[family][0]
+        study = optuna.create_study(sampler=optuna.samplers.RandomSampler(seed=0))
+        point = bounds_cls().suggest(study.ask())
+        assert set(point) - set(schema.model_fields) == set()
+
 
 def test_should_fit():
     zero_shot = SimpleNamespace(supports_zero_shot=True)
@@ -285,7 +301,7 @@ class TestObjective:
     def test_scores_validation_with_fixed_input_set(self, tmp_path, fake_pipeline):
         objective = self._objective(
             tmp_path,
-            {"context_length": 64, "lr": 0.01},
+            {"context_length": 64, "learning_rate": 0.01},
             model_type="tft",
             input_set="iob",
         )
@@ -304,7 +320,7 @@ class TestObjective:
         assert attrs["input_set"] == "iob"
         assert attrs["covariate_cols"] == ["iob"]
         assert attrs["fitted"] is True
-        assert attrs["model_kwargs"]["lr"] == 0.01
+        assert attrs["model_kwargs"]["learning_rate"] == 0.01
         assert attrs["model_kwargs"]["forecast_length"] == 12
         assert attrs["fit_seconds"] >= 0 and attrs["eval_seconds"] >= 0
         assert attrs["flop_probe_episodes"] == 8
@@ -557,6 +573,32 @@ class TestStudyCompatibility:
             )
         assert study.user_attrs == recorded
 
+    def test_refuses_a_study_from_another_search_space_revision(
+        self, study, monkeypatch
+    ):
+        """Trials recorded under another revision are not resumed."""
+        from experiments.nocturnal.hpo._shared import study_base
+
+        revision = study_base.SEARCH_SPACE_REVISIONS["tft"]
+        recorded = study.user_attrs
+        assert recorded[SELECTION_CONFIG_ATTR]["search_space_revision"] == revision
+        monkeypatch.setitem(study_base.SEARCH_SPACE_REVISIONS, "tft", revision + 1)
+        with pytest.raises(ValueError, match="search_space_revision"):
+            _family("tft").apply_dashboard_metadata(study, _family_config("tft"))
+        assert study.user_attrs == recorded
+
+    def test_refuses_a_study_recorded_without_a_revision(self, tmp_path, monkeypatch):
+        """A study whose selection config has no revision is not resumed either."""
+        from experiments.nocturnal.hpo._shared import study_base
+        from src.workflows.hpo.engine import create_study
+
+        config = _family_config("tft", storage=str(tmp_path / "study.journal"))
+        with monkeypatch.context() as before:
+            before.delitem(study_base.SEARCH_SPACE_REVISIONS, "tft")
+            create_study(_family("tft"), config)
+        with pytest.raises(ValueError, match="search_space_revision"):
+            create_study(_family("tft"), config)
+
     def test_refuses_other_model_family(self, study):
         recorded = study.user_attrs
         with pytest.raises(ValueError, match="model_type: 'tft'"):
@@ -639,7 +681,7 @@ def _exportable_study() -> optuna.Study:
                     "model_kwargs": {
                         "context_length": 256,
                         "forecast_length": 96,
-                        "lr": lr,
+                        "learning_rate": lr,
                         "hidden_dim": 32,
                         "covariate_cols": ["iob"],
                     },
@@ -661,7 +703,7 @@ class TestExport:
         assert export["model_config"] == {
             "context_length": 256,
             "forecast_length": 96,
-            "lr": 0.002,
+            "learning_rate": 0.002,
             "hidden_dim": 32,
             "covariate_cols": ["iob"],
         }

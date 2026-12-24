@@ -135,6 +135,7 @@ class MomentConfig(ModelConfig):
         }
 
         base_kwargs = {k: kwargs[k] for k in base_kwargs}
+        base_kwargs.setdefault("model_path", "AutonLab/MOMENT-1-small")
 
         # Call parent with filtered kwargs
         super().__init__(**base_kwargs)
@@ -150,8 +151,8 @@ class MomentConfig(ModelConfig):
         self.mask_ratio = kwargs.get("mask_ratio", 0.15)
         self.covariate_cols = kwargs.get("covariate_cols", [])
         self.use_wrapper_normalization = kwargs.get("use_wrapper_normalization", False)
-        self.target_col: Optional[str] = kwargs.get("target_col", None)
-        self.interval_mins: Optional[int] = kwargs.get("interval_mins", None)
+        self.target_col: str = kwargs.get("target_col", "bg_mM")
+        self.interval_mins: int = kwargs.get("interval_mins", 5)
 
         # Initialize Moment-specific configs (support dicts from checkpoint JSON)
         training_cfg = kwargs.get("training_config", MomentTrainingConfig())

@@ -341,22 +341,6 @@ def test_baselines_runtime_adapter_reports_unknown_field() -> None:
     assert "unknown_field" in str(exc_info.value)
 
 
-def test_tsmixer_model_config_normalizes_lr_alias(tmp_path: Path) -> None:
-    config_path = _write(
-        tmp_path / "tsmixer_lr_alias.yaml",
-        """
-model_type: tsmixer
-context_length: 128
-forecast_length: 96
-lr: 0.004
-""".strip(),
-    )
-
-    loaded = load_model_config_from_yaml(config_path, model_type="tsmixer")
-    assert loaded["learning_rate"] == pytest.approx(0.004)
-    assert "lr" not in loaded
-
-
 def test_ttm_model_config_validates_via_schema_loader() -> None:
     loaded = load_model_config_from_yaml(
         str(TTM_SMOKE_CONFIG_PATH),
@@ -422,7 +406,7 @@ def test_toto_model_config_validates_via_schema_loader() -> None:
 
     assert loaded["model_type"] == "toto"
     assert loaded["training_mode"] == "fine_tune"
-    assert loaded["lr"] == pytest.approx(1.0e-4)
+    assert loaded["learning_rate"] == pytest.approx(1.0e-4)
     assert loaded["max_steps"] == 10000
 
 
@@ -439,7 +423,7 @@ def test_timesfm_model_config_validates_via_schema_loader() -> None:
 
 
 @pytest.mark.parametrize("model_type", ["deepar", "patchtst", "tft", "tide"])
-def test_autogluon_model_config_normalizes_learning_rate_alias(model_type: str) -> None:
+def test_autogluon_model_config_reads_learning_rate(model_type: str) -> None:
     runtime_config = build_model_runtime_config(
         model_type=model_type,
         config_data={
@@ -449,22 +433,7 @@ def test_autogluon_model_config_normalizes_learning_rate_alias(model_type: str) 
         },
     )
 
-    assert runtime_config["lr"] == pytest.approx(0.003)
-    assert "learning_rate" not in runtime_config
-
-
-def test_ttm_runtime_adapter_normalizes_learning_rate_alias() -> None:
-    runtime_config = build_model_runtime_config(
-        model_type="ttm",
-        config_data={
-            "context_length": 128,
-            "forecast_length": 96,
-            "lr": 0.0025,
-        },
-    )
-
-    assert runtime_config["learning_rate"] == pytest.approx(0.0025)
-    assert "lr" not in runtime_config
+    assert runtime_config["learning_rate"] == pytest.approx(0.003)
 
 
 def test_ttm_runtime_adapter_reports_unknown_field() -> None:
@@ -492,65 +461,7 @@ def test_sundial_runtime_adapter_enforces_zero_shot_mode() -> None:
     assert "zero_shot" in str(exc_info.value)
 
 
-def test_moirai_runtime_adapter_normalizes_learning_rate_alias() -> None:
-    runtime_config = build_model_runtime_config(
-        model_type="moirai",
-        config_data={
-            "context_length": 128,
-            "forecast_length": 96,
-            "lr": 0.0007,
-            "past_covariate_dim": 0,
-            "covariate_cols": [],
-        },
-    )
-
-    assert runtime_config["learning_rate"] == pytest.approx(0.0007)
-    assert "lr" not in runtime_config
-
-
-def test_moment_runtime_adapter_normalizes_learning_rate_alias() -> None:
-    runtime_config = build_model_runtime_config(
-        model_type="moment",
-        config_data={
-            "context_length": 128,
-            "forecast_length": 96,
-            "lr": 0.0009,
-        },
-    )
-
-    assert runtime_config["learning_rate"] == pytest.approx(0.0009)
-    assert "lr" not in runtime_config
-
-
-def test_timegrad_runtime_adapter_normalizes_learning_rate_alias() -> None:
-    runtime_config = build_model_runtime_config(
-        model_type="timegrad",
-        config_data={
-            "context_length": 128,
-            "forecast_length": 96,
-            "lr": 0.0008,
-        },
-    )
-
-    assert runtime_config["learning_rate"] == pytest.approx(0.0008)
-    assert "lr" not in runtime_config
-
-
-def test_toto_runtime_adapter_maps_learning_rate_alias_to_lr() -> None:
-    runtime_config = build_model_runtime_config(
-        model_type="toto",
-        config_data={
-            "context_length": 128,
-            "forecast_length": 96,
-            "learning_rate": 0.0006,
-        },
-    )
-
-    assert runtime_config["lr"] == pytest.approx(0.0006)
-    assert "learning_rate" not in runtime_config
-
-
-def test_timesfm_runtime_adapter_normalizes_checkpoint_and_horizon() -> None:
+def test_timesfm_runtime_adapter_passes_settings_through() -> None:
     runtime_config = build_model_runtime_config(
         model_type="timesfm",
         config_data={
@@ -561,9 +472,8 @@ def test_timesfm_runtime_adapter_normalizes_checkpoint_and_horizon() -> None:
         },
     )
 
-    assert runtime_config["checkpoint_path"] == "google/timesfm-2.0-500m-pytorch"
     assert runtime_config["model_path"] == "google/timesfm-2.0-500m-pytorch"
-    assert runtime_config["horizon_length"] == 96
+    assert runtime_config["forecast_length"] == 96
     assert runtime_config["learning_rate"] == pytest.approx(0.0002)
 
 
@@ -587,16 +497,6 @@ def test_cgm_jepa_model_config_validates_via_schema_loader() -> None:
     assert loaded["context_length"] == 288
     assert loaded["forecast_length"] == 24
     assert loaded["pretrained_subfolder"] == "cgm_jepa"
-
-
-def test_cgm_jepa_runtime_adapter_normalizes_learning_rate_alias() -> None:
-    runtime_config = build_model_runtime_config(
-        model_type="cgm_jepa",
-        config_data={"context_length": 288, "forecast_length": 24, "lr": 0.002},
-    )
-
-    assert runtime_config["learning_rate"] == pytest.approx(0.002)
-    assert "lr" not in runtime_config
 
 
 def test_cgm_jepa_runtime_adapter_reports_unknown_field() -> None:
@@ -719,7 +619,7 @@ def test_tide_runtime_adapter_default_parity_matches_model_defaults() -> None:
 
     assert runtime_config["training_mode"] == "from_scratch"
     assert runtime_config["scaling"] == "mean"
-    assert runtime_config["lr"] == pytest.approx(1.0e-3)
+    assert runtime_config["learning_rate"] == pytest.approx(1.0e-3)
 
 
 def test_tsmixer_model_config_reports_schema_errors(tmp_path: Path) -> None:
@@ -767,7 +667,7 @@ def test_tsmixer_runtime_adapter_builds_runtime_config() -> None:
         config_data={
             "context_length": 128,
             "forecast_length": 96,
-            "lr": 0.002,
+            "learning_rate": 0.002,
             "covariate_cols": ["iob", "cob"],
             "use_cpu": True,
         },
@@ -840,7 +740,7 @@ def test_model_config_registry_exposes_tsmixer_schema_and_adapter() -> None:
     assert get_model_config_schema("toto") is not None
 
 
-def test_tsmixer_factory_path_uses_schema_adapter_for_lr_alias(
+def test_tsmixer_factory_path_passes_learning_rate(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake_config_class = _install_fake_tsmixer_module(monkeypatch)
@@ -853,7 +753,7 @@ def test_tsmixer_factory_path_uses_schema_adapter_for_lr_alias(
         batch_size=16,
         num_epochs=2,
         learning_rate=1e-4,
-        extra_config={"lr": 0.003, "covariate_cols": ["iob"]},
+        extra_config={"learning_rate": 0.003, "covariate_cols": ["iob"]},
     )
 
     model = ModelFactory.create_model(config)
@@ -881,7 +781,7 @@ def test_tsmixer_factory_path_reports_unknown_runtime_field(
     assert "unknown_field" in str(exc_info.value)
 
 
-def test_ttm_factory_path_uses_schema_adapter_for_lr_alias(
+def test_ttm_factory_path_passes_learning_rate(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake_config_class = _install_fake_model_family_module(
@@ -899,7 +799,7 @@ def test_ttm_factory_path_uses_schema_adapter_for_lr_alias(
         batch_size=32,
         num_epochs=3,
         learning_rate=1e-4,
-        extra_config={"lr": 0.002, "target_col": "bg_mM"},
+        extra_config={"learning_rate": 0.002, "target_col": "bg_mM"},
     )
 
     model = ModelFactory.create_model(config)
@@ -1002,7 +902,7 @@ def test_moirai_factory_path_uses_schema_adapter(
         learning_rate=1e-4,
         training_mode="fine_tune",
         extra_config={
-            "lr": 0.0009,
+            "learning_rate": 0.0009,
             "past_covariate_dim": 0,
             "covariate_cols": [],
         },
@@ -1039,7 +939,7 @@ def test_moirai_factory_path_reports_unknown_runtime_field(
     assert "unknown_field" in str(exc_info.value)
 
 
-def test_moment_factory_path_uses_schema_adapter_for_lr_alias(
+def test_moment_factory_path_passes_learning_rate(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake_config_class = _install_fake_model_family_module(
@@ -1057,7 +957,7 @@ def test_moment_factory_path_uses_schema_adapter_for_lr_alias(
         batch_size=16,
         num_epochs=2,
         learning_rate=1e-4,
-        extra_config={"lr": 0.0007, "covariate_cols": ["iob"]},
+        extra_config={"learning_rate": 0.0007, "covariate_cols": ["iob"]},
     )
 
     model = ModelFactory.create_model(config)
@@ -1090,7 +990,7 @@ def test_moment_factory_path_reports_unknown_runtime_field(
     assert "unknown_field" in str(exc_info.value)
 
 
-def test_timegrad_factory_path_uses_schema_adapter_for_lr_alias(
+def test_timegrad_factory_path_passes_learning_rate(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake_config_class = _install_fake_model_family_module(
@@ -1108,7 +1008,7 @@ def test_timegrad_factory_path_uses_schema_adapter_for_lr_alias(
         batch_size=16,
         num_epochs=2,
         learning_rate=1e-4,
-        extra_config={"lr": 0.0012},
+        extra_config={"learning_rate": 0.0012},
     )
 
     model = ModelFactory.create_model(config)
@@ -1140,7 +1040,7 @@ def test_timegrad_factory_path_reports_unknown_runtime_field(
     assert "unknown_field" in str(exc_info.value)
 
 
-def test_timesfm_factory_path_uses_schema_adapter_for_checkpoint_alias(
+def test_timesfm_factory_path_reads_model_path(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake_config_class = _install_fake_model_family_module(
@@ -1158,14 +1058,12 @@ def test_timesfm_factory_path_uses_schema_adapter_for_checkpoint_alias(
         batch_size=16,
         num_epochs=2,
         learning_rate=1e-4,
-        extra_config={"checkpoint_path": "google/timesfm-2.0-500m-pytorch"},
     )
 
     model = ModelFactory.create_model(config)
     assert isinstance(model.config, fake_config_class)
-    assert model.config.checkpoint_path == "google/timesfm-2.0-500m-pytorch"
     assert model.config.model_path == "google/timesfm-2.0-500m-pytorch"
-    assert model.config.horizon_length == 96
+    assert model.config.forecast_length == 96
 
 
 def test_timesfm_factory_path_reports_unknown_runtime_field(
@@ -1192,7 +1090,7 @@ def test_timesfm_factory_path_reports_unknown_runtime_field(
     assert "unknown_field" in str(exc_info.value)
 
 
-def test_toto_factory_path_uses_schema_adapter_for_lr_alias(
+def test_toto_factory_path_passes_learning_rate(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake_config_class = _install_fake_model_family_module(
@@ -1210,12 +1108,12 @@ def test_toto_factory_path_uses_schema_adapter_for_lr_alias(
         batch_size=16,
         num_epochs=2,
         learning_rate=1e-4,
-        extra_config={"lr": 0.0005, "covariate_cols": ["iob"]},
+        extra_config={"learning_rate": 0.0005, "covariate_cols": ["iob"]},
     )
 
     model = ModelFactory.create_model(config)
     assert isinstance(model.config, fake_config_class)
-    assert model.config.lr == pytest.approx(0.0005)
+    assert model.config.learning_rate == pytest.approx(0.0005)
     assert model.config.covariate_cols == ["iob"]
 
 
@@ -1243,7 +1141,7 @@ def test_toto_factory_path_reports_unknown_runtime_field(
     assert "unknown_field" in str(exc_info.value)
 
 
-def test_deepar_factory_path_uses_schema_adapter_for_learning_rate_alias(
+def test_deepar_factory_path_passes_learning_rate(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake_config_class = _install_fake_deepar_module(monkeypatch)
@@ -1258,7 +1156,7 @@ def test_deepar_factory_path_uses_schema_adapter_for_learning_rate_alias(
 
     model = ModelFactory.create_model(config)
     assert isinstance(model.config, fake_config_class)
-    assert model.config.lr == pytest.approx(0.002)
+    assert model.config.learning_rate == pytest.approx(0.002)
     assert model.config.covariate_cols == ["iob"]
 
 
@@ -1362,7 +1260,7 @@ def test_chronos2_factory_path_uses_schema_covariate_default(
             None,
             ["iob"],
             pytest.approx(0.002),
-            id="patchtst-learning-rate-alias",
+            id="patchtst-learning-rate",
         ),
         pytest.param(
             "tft",
@@ -1373,7 +1271,7 @@ def test_chronos2_factory_path_uses_schema_covariate_default(
             None,
             ["iob"],
             pytest.approx(0.003),
-            id="tft-learning-rate-alias",
+            id="tft-learning-rate",
         ),
         pytest.param(
             "tide",
@@ -1384,7 +1282,7 @@ def test_chronos2_factory_path_uses_schema_covariate_default(
             None,
             ["iob"],
             pytest.approx(0.004),
-            id="tide-learning-rate-alias",
+            id="tide-learning-rate",
         ),
     ],
 )
@@ -1420,7 +1318,7 @@ def test_autogluon_family_factory_paths_use_schema_adapter(
         assert model.config.model_name == expected_model_name
     assert model.config.covariate_cols == expected_covariates
     if expected_lr is not None:
-        assert model.config.lr == expected_lr
+        assert model.config.learning_rate == expected_lr
 
 
 @pytest.mark.parametrize(
@@ -1514,7 +1412,7 @@ def test_tide_factory_path_supports_real_smoke_profile(
     assert isinstance(model.config, fake_config_class)
     assert model.config.training_mode == "from_scratch"
     assert model.config.scaling == "mean"
-    assert model.config.lr == pytest.approx(9.31e-4)
+    assert model.config.learning_rate == pytest.approx(9.31e-4)
     assert model.config.batch_size == 256
     assert model.config.forecast_length == 96
 
@@ -1735,7 +1633,7 @@ def test_toto_factory_path_supports_real_smoke_profile(
     assert model.config.model_type == "toto"
     assert model.config.training_mode == "fine_tune"
     assert model.config.max_steps == 10000
-    assert model.config.lr == pytest.approx(1.0e-4)
+    assert model.config.learning_rate == pytest.approx(1.0e-4)
 
 
 def test_timesfm_factory_path_supports_real_smoke_profile(
@@ -1762,4 +1660,3 @@ def test_timesfm_factory_path_supports_real_smoke_profile(
     assert model.config.model_type == "timesfm"
     assert model.config.training_mode == "fine_tune"
     assert model.config.learning_rate == pytest.approx(1.0e-5)
-    assert model.config.horizon_length == model.config.forecast_length

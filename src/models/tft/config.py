@@ -38,7 +38,7 @@ class TFTConfig(ModelConfig):
     num_outputs: int = 1  # Target channels (BG only)
 
     # Training
-    lr: float = 1e-3
+    learning_rate: float = 1e-3
     num_batches_per_epoch: int = 50
     batch_size: int = 256
     max_epochs: int = 100
@@ -80,7 +80,7 @@ class TFTConfig(ModelConfig):
                 "variable_dim": self.variable_dim,
                 "num_heads": self.num_heads,
                 "dropout_rate": self.dropout_rate,
-                "lr": self.lr,
+                "lr": self.learning_rate,
                 "num_batches_per_epoch": self.num_batches_per_epoch,
                 "batch_size": self.batch_size,
                 "max_epochs": self.max_epochs,

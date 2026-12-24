@@ -121,6 +121,19 @@ def base_default_config(
     return config
 
 
+#: Search-space revision of a model family. Raise a family's number when a
+#: change makes its earlier trials no longer comparable with new ones while its
+#: bounds stay the same. It is part of the selection config, so a study recorded
+#: under another revision is refused instead of mixing the two.
+SEARCH_SPACE_REVISIONS: Dict[str, int] = {
+    "deepar": 2,
+    "moirai2": 2,
+    "patchtst": 2,
+    "tft": 2,
+    "tide": 2,
+}
+
+
 def selection_config(
     config: Dict[str, Any], bounds_cls: Type[Any], model_type: str
 ) -> Dict[str, Any]:
@@ -152,6 +165,9 @@ def selection_config(
         },
         "search_space": dataclasses.asdict(bounds),
     }
+    revision = SEARCH_SPACE_REVISIONS.get(model_type)
+    if revision is not None:
+        selection["search_space_revision"] = revision
     # As the storage returns it (tuples become lists), so it compares equal to
     # the recorded one.
     return json.loads(json.dumps(selection))

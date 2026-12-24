@@ -98,10 +98,10 @@
       "title": "Layer Norm",
       "type": "boolean"
     },
-    "lr": {
+    "learning_rate": {
       "default": 0.001,
       "exclusiveMinimum": 0.0,
-      "title": "Lr",
+      "title": "Learning Rate",
       "type": "number"
     },
     "max_epochs": {
