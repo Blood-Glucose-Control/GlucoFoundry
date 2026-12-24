@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, Optional, Sequence, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 from ...config.schemas import (
     build_model_runtime_config,
@@ -85,19 +85,7 @@ def load_model_config_from_yaml(
         )
 
     validated = load_yaml_as_schema(config_file, schema_type)
-    model_dump = getattr(validated, "model_dump", None)
-    if callable(model_dump):
-        raw_config = model_dump(exclude_none=True, exclude_unset=explicit_only)
-    else:
-        legacy_dump = getattr(validated, "dict", None)
-        if not callable(legacy_dump):
-            raise ValueError(
-                f"Validated model config does not support dump API: {config_path}"
-            )
-        raw_config = legacy_dump(exclude_none=True, exclude_unset=explicit_only)
-    if not isinstance(raw_config, dict):
-        raise ValueError(f"Model config must be a YAML mapping/object: {config_path}")
-    config = dict(raw_config)
+    config = validated.model_dump(exclude_none=True, exclude_unset=explicit_only)
     logger.info(
         "Validated model config with schema %s for model_type=%s",
         schema_type.__name__,
@@ -156,17 +144,6 @@ def _apply_checkpoint_overrides(config: Any, overrides: Dict[str, Any]) -> None:
         _set_config_attr_if_present(config, attr_name, value)
 
 
-def _pop_typed_config_value(
-    config_data: Dict[str, Any],
-    keys: Sequence[str],
-    default: Any,
-) -> Any:
-    for key in keys:
-        if key in config_data:
-            return config_data.pop(key)
-    return default
-
-
 def create_model_and_config(
     model_type: str,
     checkpoint: Optional[str] = None,
@@ -177,25 +154,25 @@ def create_model_and_config(
     config_data = dict(kwargs)
     config_data.pop("model_type", None)
 
-    context_length = int(_pop_typed_config_value(config_data, ["context_length"], 512))
-    forecast_length = int(_pop_typed_config_value(config_data, ["forecast_length"], 96))
+    context_length = int(config_data.pop("context_length", 512))
+    forecast_length = int(config_data.pop("forecast_length", 96))
     # None leaves the model's own default in place.
-    batch_size = _pop_typed_config_value(config_data, ["batch_size"], None)
+    batch_size = config_data.pop("batch_size", None)
     if batch_size is not None:
         batch_size = int(batch_size)
-    num_epochs = _pop_typed_config_value(config_data, ["num_epochs"], None)
+    num_epochs = config_data.pop("num_epochs", None)
     if num_epochs is not None:
         num_epochs = int(num_epochs)
-    learning_rate = _pop_typed_config_value(config_data, ["learning_rate"], None)
+    learning_rate = config_data.pop("learning_rate", None)
     if learning_rate is not None:
         learning_rate = float(learning_rate)
     # A loaded or zero-shot model only predicts.
     inference_batch_size = (
         batch_size if batch_size is not None else INFERENCE_BATCH_SIZE
     )
-    model_path = _pop_typed_config_value(config_data, ["model_path"], None)
-    use_cpu = bool(_pop_typed_config_value(config_data, ["use_cpu"], False))
-    fp16 = bool(_pop_typed_config_value(config_data, ["fp16"], True))
+    model_path = config_data.pop("model_path", None)
+    use_cpu = bool(config_data.pop("use_cpu", False))
+    fp16 = bool(config_data.pop("fp16", True))
 
     if checkpoint:
         generic_config = ModelFactory.create_finetune_config(

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any, Literal, NamedTuple, Optional, cast
+from typing import Any, Literal, NamedTuple, Optional
 
 from pydantic import (
     Field,
@@ -481,8 +481,7 @@ class Chronos2ModelConfigSchema(AutoGluonModelConfigSchema):
     fp16: bool = Field(default=True)
 
     fine_tune_steps: int = Field(default=15000, gt=0)
-    # AutoGluon's name for the learning rate. There is no ``learning_rate``
-    # setting here: it never reached AutoGluon.
+    # AutoGluon's name for the learning rate; Chronos-2 has no ``learning_rate``.
     fine_tune_lr: float = Field(default=1e-5, gt=0.0)
     fine_tune_mode: Literal["lora", "full"] = Field(default="lora")
     fine_tune_lora_config: Optional[dict[str, Any]] = Field(default=None)
@@ -871,37 +870,13 @@ def _build_runtime_config(
     config_data: dict[str, Any],
 ) -> dict[str, Any]:
     try:
-        model_validate = getattr(schema_type, "model_validate", None)
-        if callable(model_validate):
-            schema_obj = model_validate(config_data)
-        else:
-            parse_obj = getattr(schema_type, "parse_obj", None)
-            if not callable(parse_obj):
-                raise TypeError(
-                    f"{schema_type.__name__} does not expose model_validate/parse_obj"
-                )
-            schema_obj = parse_obj(config_data)
-        schema = cast(BaseConfigSchema, schema_obj)
+        schema = schema_type.model_validate(config_data)
     except ValidationError as exc:
         raise ValueError(
             f"Invalid runtime config for model_type={model_type} via "
             f"{schema_type.__name__}:\n{_format_validation_details(exc)}"
         ) from exc
-    model_dump = getattr(schema, "model_dump", None)
-    if callable(model_dump):
-        raw = model_dump(exclude_none=True)
-    else:
-        legacy_dump = getattr(schema, "dict", None)
-        if not callable(legacy_dump):
-            raise ValueError(
-                f"Runtime schema object cannot be dumped for model_type={model_type}"
-            )
-        raw = legacy_dump(exclude_none=True)
-    if not isinstance(raw, dict):
-        raise ValueError(
-            f"Runtime schema dump must be a mapping for model_type={model_type}"
-        )
-    return dict(raw)
+    return schema.model_dump(exclude_none=True)
 
 
 def build_tsmixer_runtime_config(config_data: dict[str, Any]) -> dict[str, Any]:
