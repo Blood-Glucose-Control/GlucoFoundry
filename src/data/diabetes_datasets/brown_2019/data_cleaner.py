@@ -385,27 +385,6 @@ def process_single_patient_data(args: tuple) -> tuple[str, pd.DataFrame]:
     return str(patient_id), patient_df
 
 
-def process_single_patient(patient_df: pd.DataFrame, patient_id: str) -> pd.DataFrame:
-    """
-    Backward-compatible wrapper around process_single_patient_data.
-
-    Args:
-        patient_df: Single patient DataFrame (datetime indexed).
-        patient_id: Patient identifier for logging.
-
-    Returns:
-        Processed DataFrame with additional derived columns.
-    """
-    dt_col = ColumnNames.DATETIME.value
-    if patient_df.index.name != dt_col and dt_col in patient_df.columns:
-        patient_df = patient_df.set_index(dt_col)
-
-    _patient_id, processed_df = process_single_patient_data(
-        (patient_id, patient_df, True, "automated")
-    )
-    return processed_df
-
-
 if __name__ == "__main__":
     # Example usage / testing
     logging.basicConfig(level=logging.INFO)
