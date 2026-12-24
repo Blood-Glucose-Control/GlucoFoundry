@@ -212,12 +212,21 @@ def _load_episode_metrics_with_skips(
             skip(run_dir, "invalid_summary")
             continue
         model, dataset = run_model_label(summary), summary.get("dataset")
-        if model is None or dataset is None:
+        if summary.get("model") is None or dataset is None:
             log.warning(
-                "skipping %s: results_summary.json lacks model/dataset/input_set",
-                run_dir,
+                "skipping %s: results_summary.json lacks model or dataset", run_dir
             )
             skip(run_dir, "missing_labels")
+            continue
+        if model is None:
+            # run_model_label has no label for a run without input_set. Same
+            # reason as read_forecast_run gives for it.
+            log.warning(
+                "skipping %s: results_summary.json has no input_set (the run is "
+                "from before covariate accounting; re-run the evaluation)",
+                run_dir,
+            )
+            skip(run_dir, "no_input_set")
             continue
         if not required.issubset(episodes.columns):
             log.warning(

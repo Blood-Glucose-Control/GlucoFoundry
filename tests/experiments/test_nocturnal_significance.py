@@ -302,6 +302,33 @@ def test_load_episode_metrics_skips_run_without_input_set(tmp_path, caplog) -> N
     assert str(runs[1]) in caplog.text and "input_set" in caplog.text
 
 
+def test_run_without_input_set_is_skipped_under_its_own_reason(tmp_path) -> None:
+    """Same reason as the forecast loader gives, so error analysis lists the
+    run once per cause; ``missing_labels`` stays for a run with no model or
+    dataset."""
+    from experiments.nocturnal.significance import _load_episode_metrics_with_skips
+
+    runs = []
+    for name, summary in (
+        ("old", {"model": "A", "dataset": "d1"}),
+        ("unlabelled", {"dataset": "d1", "input_set": "glucose"}),
+    ):
+        run = tmp_path / name
+        run.mkdir()
+        (run / "results_summary.json").write_text(json.dumps(summary))
+        pd.DataFrame(
+            {"patient_id": ["p1"], "anchor": ["e0"], "rmse": [1.0]}
+        ).to_parquet(run / "episodes.parquet")
+        runs.append(run)
+
+    _, skipped = _load_episode_metrics_with_skips(
+        runs, metric="rmse", include_demographics=False
+    )
+
+    reasons = {Path(row["run_id"]).name: row["reason"] for row in skipped}
+    assert reasons == {"old": "no_input_set", "unlabelled": "missing_labels"}
+
+
 def test_load_episode_metrics_skips_malformed_run(tmp_path) -> None:
     good = tmp_path / "good"
     good.mkdir()
