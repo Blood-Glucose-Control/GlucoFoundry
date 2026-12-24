@@ -126,6 +126,42 @@ def test_ttm_fit_fails_clearly_for_dict_input_without_a_covariate(
         model._prepare_training_data(patients)
 
 
+def _patient(**covariates: list[float]) -> pd.DataFrame:
+    """One patient's frame as dict input carries it: indexed by time."""
+    return _panel(**covariates).set_index("datetime")
+
+
+def test_ttm_fit_fails_for_dict_input_with_an_all_nan_covariate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Combining the patients fills an empty step_count with zeros, so the
+    check has to read the frames as given."""
+    model = _forecaster(monkeypatch, covariate_cols=["step_count"])
+    _stub_dataset_building(monkeypatch)
+    patients = {
+        "p1": _patient(step_count=[np.nan] * 4),
+        "p2": _patient(step_count=[np.nan] * 4),
+    }
+
+    with pytest.raises(ValueError, match="step_count.*all-NaN"):
+        model._prepare_training_data(patients)
+
+
+def test_ttm_dict_input_accepts_a_covariate_only_some_patients_recorded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Same rule as one DataFrame: all-NaN means across the whole training set."""
+    model = _forecaster(monkeypatch, covariate_cols=["step_count"])
+    patients = {
+        "p1": _patient(step_count=[np.nan] * 4),
+        "p2": _patient(step_count=[1.0, 2.0, 3.0, 4.0]),
+    }
+
+    data = model._normalize_training_input(patients)
+
+    assert set(data["id"]) == {"p1", "p2"}
+
+
 def test_ttm_fit_reads_its_columns_from_the_training_data(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
