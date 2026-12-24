@@ -681,6 +681,14 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
                 x_features=list(self.config.covariate_cols),
                 y_feature=[self.config.target_col],
             )
+            # Combining fills an empty step_count with zeros, so check the
+            # covariates as the kept patients gave them.
+            self._require_training_covariates(
+                pd.concat(
+                    train_data[patient_id][list(self.config.covariate_cols)]
+                    for patient_id in reduced["id"].unique()
+                )
+            )
             info_print(
                 "Converted multi-patient dict to DataFrame\n"
                 f"dataset now has the following columns available: {reduced.columns}"

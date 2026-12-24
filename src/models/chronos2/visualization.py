@@ -5,9 +5,8 @@
 Evaluation visualization for Chronos-2 forecasts.
 
 Generates best-N and worst-N episode plots from midnight-anchored
-evaluation results. Each subplot shows true BG, predicted BG, and IOB
-on a dual-axis layout — same visual style as
-scripts/visualize_chronos2_best30_v4.py.
+evaluation results. Each subplot shows true BG and predicted BG, plus the
+first requested covariate, if any, on a second axis.
 """
 
 import logging
