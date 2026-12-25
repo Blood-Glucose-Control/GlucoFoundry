@@ -65,8 +65,7 @@ The recipe leans on core toolkit utilities rather than re-implementing them:
 - `src/experiments/base/experiment.py` — `ExperimentSummarizer`
 - `src/workflows/hpo/engine.py` — the shared Optuna sweep engine (`StudySpec`, `run_main`)
 - `src/models/baselines/` — the base-dependency `baselines` model family
-  (`naive_last` + a trainable `linear` Ridge), built through the model registry
-  (`src/models/base/registry.py`)
+  (`naive_last` + a trainable `linear` Ridge)
 - `src/evaluation/metrics/regression.py` — `compute_regression_metrics`
 - `src/data/preprocessing/data_splitting.py` — `split_multipatient_dataframe`
 

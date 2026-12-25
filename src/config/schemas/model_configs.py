@@ -1,8 +1,8 @@
-"""Model-config schema definitions and schema routing helpers."""
+"""Model config schemas and the model registry."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import importlib
 from typing import Any, Literal, NamedTuple, Optional
 
 from pydantic import (
@@ -50,7 +50,9 @@ class TSMixerModelConfigSchema(BaseConfigSchema):
     learning_rate: float = Field(default=1e-3, gt=0.0)
     batch_size: int = Field(default=32, gt=0)
     num_epochs: int = Field(default=10, gt=0)
-    quantile_levels: Optional[list[float]] = Field(default=None)
+    quantile_levels: list[float] = Field(
+        default_factory=lambda: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]
+    )
 
     covariate_cols: list[str] = Field(default_factory=list)
     target_col: str = Field(default="bg_mM")
@@ -167,10 +169,6 @@ class TimeGradModelConfigSchema(BaseConfigSchema):
     batch_size: int = Field(default=64, gt=0)
     num_epochs: int = Field(default=10, ge=0)
 
-    scaler_type: str = Field(default="standard", min_length=1)
-    resolution_min: int = Field(default=5, gt=0)
-    split_config: Optional[dict[str, float]] = Field(default=None)
-
     diff_steps: int = Field(default=100, gt=0)
     beta_end: float = Field(default=0.1, gt=0.0)
     beta_schedule: str = Field(default="linear", min_length=1)
@@ -190,25 +188,6 @@ class TimeGradModelConfigSchema(BaseConfigSchema):
     def _normalize_numeric_fields(cls, value: Any, info: ValidationInfo) -> Any:
         field_name = info.field_name or "numeric_field"
         return _coerce_numeric_string(value, field_name)
-
-    @model_validator(mode="after")
-    def _validate_split_config(self) -> "TimeGradModelConfigSchema":
-        if self.split_config is None:
-            return self
-        required_keys = {"train", "val", "test"}
-        provided_keys = set(self.split_config)
-        if provided_keys != required_keys:
-            raise ValueError(
-                "split_config must include exactly train, val, and test keys"
-            )
-        split_sum = (
-            self.split_config["train"]
-            + self.split_config["val"]
-            + self.split_config["test"]
-        )
-        if abs(split_sum - 1.0) > 1e-6:
-            raise ValueError(f"split_config must sum to 1.0, got {split_sum}")
-        return self
 
 
 class MomentModelConfigSchema(BaseConfigSchema):
@@ -237,7 +216,7 @@ class MomentModelConfigSchema(BaseConfigSchema):
     target_col: Optional[str] = Field(default="bg_mM")
     interval_mins: Optional[int] = Field(default=5, gt=0)
     window_stride: Optional[int] = Field(default=None, gt=0)
-    max_train_windows: Optional[int] = Field(default=None, gt=0)
+    max_train_windows: int = Field(default=2048, gt=0)
     training_config: Optional[dict[str, Any]] = Field(default=None)
     data_config: Optional[dict[str, Any]] = Field(default=None)
 
@@ -261,7 +240,9 @@ class TotoModelConfigSchema(BaseConfigSchema):
 
     learning_rate: float = Field(default=1e-4, gt=0.0)
     batch_size: int = Field(default=64, gt=0)
-    num_epochs: Optional[int] = Field(default=None, ge=0)
+    # Toto trains for num_epochs if that is above 0, and otherwise for
+    # max_steps (3000 when neither is given).
+    num_epochs: int = Field(default=0, ge=0)
     max_steps: Optional[int] = Field(default=None, gt=0)
     min_lr: float = Field(default=1e-5, ge=0.0)
     warmup_steps: int = Field(default=200, ge=0)
@@ -530,6 +511,8 @@ class StatisticalModelConfigSchema(AutoGluonModelConfigSchema):
 
     model_type: Literal["statistical"] = Field(default="statistical")
     model_name: Literal["AutoARIMA", "Theta", "NPTS"] = Field(default="AutoARIMA")
+    # Seconds per job; AutoGluon forecasts Naive for series left unfit.
+    time_limit: int = Field(default=7200, gt=0)
     autoarima_max_p: int = Field(default=3, gt=0)
     autoarima_max_q: int = Field(default=3, gt=0)
     autoarima_d: Optional[int] = Field(default=None, ge=0)
@@ -845,256 +828,166 @@ class CgmJepaModelConfigSchema(BaseConfigSchema):
         return value
 
 
-RuntimeConfigAdapter = Callable[[dict[str, Any]], dict[str, Any]]
+class ModelEntry(NamedTuple):
+    """What the factory needs to know about one model type.
 
-
-class ModelConfigRoute(NamedTuple):
-    """Schema + runtime-adapter route for one model family."""
+    The model class is named as ``"module:Class"`` and imported on use, so the
+    registry itself needs none of the models' packages. The model class names
+    its own config class (``config_class``).
+    """
 
     schema_type: type[BaseConfigSchema]
-    runtime_adapter: RuntimeConfigAdapter
+    forecaster: str
+    #: A pretrained model: it predicts without fitting unless asked to fine-tune.
+    zero_shot: bool = False
+    #: ``load()`` takes a config built from the caller's settings. Otherwise
+    #: the checkpoint's saved config is used.
+    load_with_config: bool = False
+
+    def forecaster_class(self) -> type:
+        """The model class. Needs the model's packages."""
+        module_name, _, class_name = self.forecaster.partition(":")
+        try:
+            module = importlib.import_module(module_name)
+        except ImportError as exc:
+            raise ImportError(
+                f"Could not import {self.forecaster}: {exc}. Each model has its "
+                "own packages; install them with "
+                "`source scripts/setup_model_env.sh <model>`."
+            ) from exc
+        return getattr(module, class_name)
 
 
-def _format_validation_details(exc: ValidationError) -> str:
-    details = []
-    for err in exc.errors():
-        loc = ".".join(str(part) for part in err.get("loc", ()))
-        msg = err.get("msg", "validation error")
-        details.append(f"  - {loc}: {msg}" if loc else f"  - {msg}")
-    return "\n".join(details)
-
-
-def _build_runtime_config(
-    model_type: str,
+def _entry(
     schema_type: type[BaseConfigSchema],
-    config_data: dict[str, Any],
-) -> dict[str, Any]:
-    try:
-        schema = schema_type.model_validate(config_data)
-    except ValidationError as exc:
-        raise ValueError(
-            f"Invalid runtime config for model_type={model_type} via "
-            f"{schema_type.__name__}:\n{_format_validation_details(exc)}"
-        ) from exc
-    return schema.model_dump(exclude_none=True)
+    package: str,
+    forecaster: str,
+    **flags: bool,
+) -> ModelEntry:
+    return ModelEntry(
+        schema_type=schema_type,
+        forecaster=f"src.models.{package}.model:{forecaster}",
+        **flags,
+    )
 
 
-def build_tsmixer_runtime_config(config_data: dict[str, Any]) -> dict[str, Any]:
-    """Validate and normalize TSMixer runtime config values."""
-    return _build_runtime_config("tsmixer", TSMixerModelConfigSchema, config_data)
-
-
-def build_sundial_runtime_config(config_data: dict[str, Any]) -> dict[str, Any]:
-    """Validate and normalize Sundial runtime config values."""
-    return _build_runtime_config("sundial", SundialModelConfigSchema, config_data)
-
-
-def build_moirai_runtime_config(config_data: dict[str, Any]) -> dict[str, Any]:
-    """Validate and normalize Moirai runtime config values."""
-    return _build_runtime_config("moirai", MoiraiModelConfigSchema, config_data)
-
-
-def build_moirai2_runtime_config(config_data: dict[str, Any]) -> dict[str, Any]:
-    """Validate and normalize Moirai-2 / Moirai-MoE runtime config values."""
-    return _build_runtime_config("moirai2", Moirai2ModelConfigSchema, config_data)
-
-
-def build_timegrad_runtime_config(config_data: dict[str, Any]) -> dict[str, Any]:
-    """Validate and normalize TimeGrad runtime config values."""
-    return _build_runtime_config("timegrad", TimeGradModelConfigSchema, config_data)
-
-
-def build_moment_runtime_config(config_data: dict[str, Any]) -> dict[str, Any]:
-    """Validate and normalize MOMENT runtime config values."""
-    return _build_runtime_config("moment", MomentModelConfigSchema, config_data)
-
-
-def build_toto_runtime_config(config_data: dict[str, Any]) -> dict[str, Any]:
-    """Validate and normalize Toto runtime config values."""
-    return _build_runtime_config("toto", TotoModelConfigSchema, config_data)
-
-
-def build_timesfm_runtime_config(config_data: dict[str, Any]) -> dict[str, Any]:
-    """Validate and normalize TimesFM runtime config values."""
-    return _build_runtime_config("timesfm", TimesFMModelConfigSchema, config_data)
-
-
-def build_timesfm3_runtime_config(config_data: dict[str, Any]) -> dict[str, Any]:
-    """Validate and normalize standalone TimesFM 3.0 runtime config values."""
-    return _build_runtime_config("timesfm3", TimesFM3ModelConfigSchema, config_data)
-
-
-def build_chronos2_runtime_config(config_data: dict[str, Any]) -> dict[str, Any]:
-    """Validate and normalize Chronos-2 runtime config values."""
-    return _build_runtime_config("chronos2", Chronos2ModelConfigSchema, config_data)
-
-
-def build_naive_baseline_runtime_config(config_data: dict[str, Any]) -> dict[str, Any]:
-    """Validate and normalize Naive/Average runtime config values."""
-    return _build_runtime_config(
-        "naive_baseline",
+#: Every model type the workflows can build. Adding a model means adding its
+#: entry here: the command-line choices and the generated schema files are
+#: read from this registry.
+MODEL_REGISTRY: dict[str, ModelEntry] = {
+    "baselines": _entry(
+        BaselinesModelConfigSchema,
+        "baselines",
+        "BaselinesForecaster",
+    ),
+    "cgm_jepa": _entry(CgmJepaModelConfigSchema, "cgm_jepa", "CgmJepaForecaster"),
+    "chronos2": _entry(
+        Chronos2ModelConfigSchema,
+        "chronos2",
+        "Chronos2Forecaster",
+        zero_shot=True,
+    ),
+    "deepar": _entry(DeepARModelConfigSchema, "deepar", "DeepARForecaster"),
+    "gbm": _entry(GBMModelConfigSchema, "gbm", "GBMForecaster"),
+    "moirai": _entry(
+        MoiraiModelConfigSchema,
+        "moirai",
+        "MoiraiForecaster",
+        zero_shot=True,
+        load_with_config=True,
+    ),
+    "moirai2": _entry(
+        Moirai2ModelConfigSchema,
+        "moirai2",
+        "Moirai2LoraForecaster",
+        zero_shot=True,
+        load_with_config=True,
+    ),
+    "moment": _entry(
+        MomentModelConfigSchema,
+        "moment",
+        "MomentForecaster",
+        zero_shot=True,
+        load_with_config=True,
+    ),
+    "naive_baseline": _entry(
         NaiveBaselineModelConfigSchema,
-        config_data,
-    )
-
-
-def build_statistical_runtime_config(config_data: dict[str, Any]) -> dict[str, Any]:
-    """Validate and normalize statistical runtime config values."""
-    return _build_runtime_config(
-        "statistical", StatisticalModelConfigSchema, config_data
-    )
-
-
-def build_deepar_runtime_config(config_data: dict[str, Any]) -> dict[str, Any]:
-    """Validate and normalize DeepAR runtime config values."""
-    return _build_runtime_config("deepar", DeepARModelConfigSchema, config_data)
-
-
-def build_patchtst_runtime_config(config_data: dict[str, Any]) -> dict[str, Any]:
-    """Validate and normalize PatchTST runtime config values."""
-    return _build_runtime_config("patchtst", PatchTSTModelConfigSchema, config_data)
-
-
-def build_tft_runtime_config(config_data: dict[str, Any]) -> dict[str, Any]:
-    """Validate and normalize TFT runtime config values."""
-    return _build_runtime_config("tft", TFTModelConfigSchema, config_data)
-
-
-def build_tide_runtime_config(config_data: dict[str, Any]) -> dict[str, Any]:
-    """Validate and normalize TiDE runtime config values."""
-    return _build_runtime_config("tide", TiDEModelConfigSchema, config_data)
-
-
-def build_gbm_runtime_config(config_data: dict[str, Any]) -> dict[str, Any]:
-    """Validate and normalize GBM tabular runtime config values."""
-    return _build_runtime_config("gbm", GBMModelConfigSchema, config_data)
-
-
-def build_baselines_runtime_config(config_data: dict[str, Any]) -> dict[str, Any]:
-    """Validate and normalize dependency-light baselines runtime config values."""
-    return _build_runtime_config("baselines", BaselinesModelConfigSchema, config_data)
-
-
-def build_ttm_runtime_config(config_data: dict[str, Any]) -> dict[str, Any]:
-    """Validate and normalize TTM runtime config values."""
-    return _build_runtime_config("ttm", TTMModelConfigSchema, config_data)
-
-
-def build_cgm_jepa_runtime_config(config_data: dict[str, Any]) -> dict[str, Any]:
-    """Validate and normalize CGM-JEPA runtime config values."""
-    return _build_runtime_config("cgm_jepa", CgmJepaModelConfigSchema, config_data)
-
-
-MODEL_CONFIG_ROUTES: dict[str, ModelConfigRoute] = {
-    "baselines": ModelConfigRoute(
-        schema_type=BaselinesModelConfigSchema,
-        runtime_adapter=build_baselines_runtime_config,
+        "naive_baseline",
+        "NaiveBaselineForecaster",
     ),
-    "chronos2": ModelConfigRoute(
-        schema_type=Chronos2ModelConfigSchema,
-        runtime_adapter=build_chronos2_runtime_config,
+    "patchtst": _entry(PatchTSTModelConfigSchema, "patchtst", "PatchTSTForecaster"),
+    "statistical": _entry(
+        StatisticalModelConfigSchema,
+        "statistical",
+        "StatisticalForecaster",
     ),
-    "deepar": ModelConfigRoute(
-        schema_type=DeepARModelConfigSchema,
-        runtime_adapter=build_deepar_runtime_config,
+    "sundial": _entry(
+        SundialModelConfigSchema,
+        "sundial",
+        "SundialForecaster",
+        zero_shot=True,
+        load_with_config=True,
     ),
-    "gbm": ModelConfigRoute(
-        schema_type=GBMModelConfigSchema,
-        runtime_adapter=build_gbm_runtime_config,
+    "tft": _entry(TFTModelConfigSchema, "tft", "TFTForecaster"),
+    "tide": _entry(TiDEModelConfigSchema, "tide", "TiDEForecaster"),
+    "timegrad": _entry(
+        TimeGradModelConfigSchema,
+        "timegrad",
+        "TimeGradForecaster",
+        load_with_config=True,
     ),
-    "naive_baseline": ModelConfigRoute(
-        schema_type=NaiveBaselineModelConfigSchema,
-        runtime_adapter=build_naive_baseline_runtime_config,
+    "timesfm": _entry(
+        TimesFMModelConfigSchema,
+        "timesfm",
+        "TimesFMForecaster",
+        zero_shot=True,
+        load_with_config=True,
     ),
-    "moirai": ModelConfigRoute(
-        schema_type=MoiraiModelConfigSchema,
-        runtime_adapter=build_moirai_runtime_config,
+    "timesfm3": _entry(
+        TimesFM3ModelConfigSchema,
+        "timesfm3",
+        "TimesFM3Forecaster",
+        zero_shot=True,
+        load_with_config=True,
     ),
-    "moirai2": ModelConfigRoute(
-        schema_type=Moirai2ModelConfigSchema,
-        runtime_adapter=build_moirai2_runtime_config,
-    ),
-    "moment": ModelConfigRoute(
-        schema_type=MomentModelConfigSchema,
-        runtime_adapter=build_moment_runtime_config,
-    ),
-    "timesfm": ModelConfigRoute(
-        schema_type=TimesFMModelConfigSchema,
-        runtime_adapter=build_timesfm_runtime_config,
-    ),
-    "timesfm3": ModelConfigRoute(
-        schema_type=TimesFM3ModelConfigSchema,
-        runtime_adapter=build_timesfm3_runtime_config,
-    ),
-    "patchtst": ModelConfigRoute(
-        schema_type=PatchTSTModelConfigSchema,
-        runtime_adapter=build_patchtst_runtime_config,
-    ),
-    "statistical": ModelConfigRoute(
-        schema_type=StatisticalModelConfigSchema,
-        runtime_adapter=build_statistical_runtime_config,
-    ),
-    "sundial": ModelConfigRoute(
-        schema_type=SundialModelConfigSchema,
-        runtime_adapter=build_sundial_runtime_config,
-    ),
-    "tft": ModelConfigRoute(
-        schema_type=TFTModelConfigSchema,
-        runtime_adapter=build_tft_runtime_config,
-    ),
-    "tide": ModelConfigRoute(
-        schema_type=TiDEModelConfigSchema,
-        runtime_adapter=build_tide_runtime_config,
-    ),
-    "timegrad": ModelConfigRoute(
-        schema_type=TimeGradModelConfigSchema,
-        runtime_adapter=build_timegrad_runtime_config,
-    ),
-    "toto": ModelConfigRoute(
-        schema_type=TotoModelConfigSchema,
-        runtime_adapter=build_toto_runtime_config,
-    ),
-    "ttm": ModelConfigRoute(
-        schema_type=TTMModelConfigSchema,
-        runtime_adapter=build_ttm_runtime_config,
-    ),
-    "tsmixer": ModelConfigRoute(
-        schema_type=TSMixerModelConfigSchema,
-        runtime_adapter=build_tsmixer_runtime_config,
-    ),
-    "cgm_jepa": ModelConfigRoute(
-        schema_type=CgmJepaModelConfigSchema,
-        runtime_adapter=build_cgm_jepa_runtime_config,
+    "toto": _entry(TotoModelConfigSchema, "toto", "TotoForecaster", zero_shot=True),
+    "tsmixer": _entry(TSMixerModelConfigSchema, "tsmixer", "TSMixerForecaster"),
+    "ttm": _entry(
+        TTMModelConfigSchema,
+        "ttm",
+        "TTMForecaster",
+        zero_shot=True,
+        load_with_config=True,
     ),
 }
 
 
-def _get_route(model_type: str) -> Optional[ModelConfigRoute]:
-    return MODEL_CONFIG_ROUTES.get(model_type.lower())
-
-
-def get_model_config_schema(model_type: str | None) -> Optional[type[BaseConfigSchema]]:
-    """Return schema class for a model type, or None when not yet migrated."""
-    if not model_type:
-        return None
-    route = _get_route(model_type)
-    if route is None:
-        return None
-    return route.schema_type
-
-
-def get_registered_model_config_types() -> tuple[str, ...]:
-    """List model types currently routed through schema + runtime adapters."""
-    return tuple(sorted(MODEL_CONFIG_ROUTES.keys()))
-
-
-def build_model_runtime_config(model_type: str, config_data: dict[str, Any]):
-    """Build a model runtime config object via the model schema adapter."""
-    route = _get_route(model_type)
-    if route is None:
-        registered_types = ", ".join(get_registered_model_config_types()) or "(none)"
+def get_model_entry(model_type: str) -> ModelEntry:
+    """The registry entry for *model_type*, or a ``ValueError`` naming the known types."""
+    entry = MODEL_REGISTRY.get(model_type.lower()) if model_type else None
+    if entry is None:
         raise ValueError(
-            f"No runtime config adapter registered for model_type={model_type}. "
-            f"Registered adapter types: {registered_types}"
+            f"Unknown model type: {model_type!r}. "
+            f"Known types: {', '.join(sorted(MODEL_REGISTRY))}"
         )
-    return route.runtime_adapter(config_data)
+    return entry
+
+
+def build_model_runtime_config(
+    model_type: str, config_data: dict[str, Any]
+) -> dict[str, Any]:
+    """Validate *config_data* against the model's schema and fill its defaults."""
+    schema_type = get_model_entry(model_type).schema_type
+    try:
+        schema = schema_type.model_validate(config_data)
+    except ValidationError as exc:
+        details = []
+        for err in exc.errors():
+            loc = ".".join(str(part) for part in err.get("loc", ()))
+            msg = err.get("msg", "validation error")
+            details.append(f"  - {loc}: {msg}" if loc else f"  - {msg}")
+        raise ValueError(
+            f"Invalid config for model_type={model_type} via "
+            f"{schema_type.__name__}:\n" + "\n".join(details)
+        ) from exc
+    return schema.model_dump(exclude_none=True)

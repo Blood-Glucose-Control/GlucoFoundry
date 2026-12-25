@@ -21,13 +21,11 @@ import logging
 
 from ...utils.logging_helper import info_print
 from ..autogluon_base import AutoGluonBaseModel
-from ..base.registry import ModelRegistry
 from .config import TFTConfig
 
 logger = logging.getLogger(__name__)
 
 
-@ModelRegistry.register("tft")
 class TFTForecaster(AutoGluonBaseModel):
     """Temporal Fusion Transformer forecaster using AutoGluon backend.
 

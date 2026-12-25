@@ -36,13 +36,11 @@ from ..base.checkpoint_helpers import (
     resolve_checkpoint_reference,
     write_checkpoint_reference,
 )
-from ..base.registry import ModelRegistry
 from .config import TiDEConfig
 
 logger = logging.getLogger(__name__)
 
 
-@ModelRegistry.register("tide")
 class TiDEForecaster(BaseTimeSeriesFoundationModel):
     """TiDE time series forecaster using AutoGluon backend.
 

@@ -15,13 +15,12 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from src.models.base.registry import ModelRegistry
 from src.models.baselines import (
     BaselinesConfig,
     BaselinesForecaster,
     create_default_baselines_config,
 )
-from src.workflows.forecasting.modeling import GenericModelConfig, ModelFactory
+from src.workflows.forecasting.modeling import create_model, load_model
 
 
 class TestBaselinesConfig:
@@ -57,9 +56,6 @@ class TestBaselinesConfig:
 
 
 class TestBaselinesForecasterContract:
-    def test_registry_registration(self) -> None:
-        assert ModelRegistry.get("baselines") is BaselinesForecaster
-
     def test_config_class_binding(self) -> None:
         assert BaselinesForecaster.config_class is BaselinesConfig
 
@@ -259,39 +255,37 @@ class TestLinearVariant:
 
 
 class TestBaselinesFactoryRouting:
-    def test_factory_routes_model_name_and_ignores_covariates(self) -> None:
-        config = GenericModelConfig(
-            model_type="baselines",
-            model_path="",
-            context_length=48,
-            forecast_length=12,
-            extra_config={
+    """The factory with the real model class: baselines needs no extra packages."""
+
+    def test_factory_builds_the_model_from_its_settings(self) -> None:
+        model = create_model(
+            "baselines",
+            {
+                "context_length": 48,
+                "forecast_length": 12,
                 "model_name": "drift",
                 "ridge_alpha": 0.25,
                 "covariate_cols": ["iob"],
             },
         )
-        model = ModelFactory.create_model(config)
         assert isinstance(model, BaselinesForecaster)
+        assert isinstance(model.config, BaselinesConfig)
         assert model.config.model_name == "drift"
         assert model.config.ridge_alpha == 0.25
         assert model.config.covariate_cols == ["iob"]
 
     def test_factory_default_model_name(self) -> None:
-        config = GenericModelConfig(
-            model_type="baselines",
-            model_path="",
-            context_length=48,
-            forecast_length=12,
-        )
-        model = ModelFactory.create_model(config)
-        assert model.config.model_name == "naive_last"
+        assert create_model("baselines").config.model_name == "naive_last"
 
-    def test_factory_reports_unknown_runtime_field(self) -> None:
-        config = GenericModelConfig(
-            model_type="baselines",
-            model_path="",
-            extra_config={"unknown_field": True},
-        )
+    def test_factory_reports_unknown_field(self) -> None:
         with pytest.raises(ValueError, match="unknown_field"):
-            ModelFactory.create_model(config)
+            create_model("baselines", {"unknown_field": True})
+
+    def test_factory_loads_what_it_saved(self, tmp_path) -> None:
+        model = create_model("baselines", {"model_name": "drift", "context_length": 48})
+        model.save(str(tmp_path / "checkpoint"))
+
+        loaded = load_model("baselines", str(tmp_path / "checkpoint"))
+
+        assert isinstance(loaded, BaselinesForecaster)
+        assert (loaded.config.model_name, loaded.config.context_length) == ("drift", 48)

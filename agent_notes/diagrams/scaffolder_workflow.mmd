@@ -8,7 +8,7 @@ flowchart TD
     U(["developer runs<br/>glucofoundry new-experiment"]):::io
     Q["Interview<br/>(templates/experiment.yaml)"]:::core
     F[("--from-file answers.yaml")]:::io
-    REG["Resolve choices from registries<br/>datasets · SUPPORTED_MODEL_TYPES"]:::core
+    REG["Resolve choices from registries<br/>datasets · MODEL_REGISTRY"]:::core
     V["Validate + coerce answers<br/>derive tokens (summarizer_class, experiment_type)"]:::core
     T[("templates/experiment/<br/>stubs + baseline configs (.tmpl)")]:::io
     R["Render tree<br/>replace double-brace tokens, strip .tmpl"]:::core

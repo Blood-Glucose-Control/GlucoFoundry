@@ -18,7 +18,6 @@ from torch.utils.data import DataLoader, Dataset
 from ...data.models import ColumnNames
 from ...utils.logging_helper import error_print, info_print
 from ..base import BaseTimeSeriesFoundationModel, TrainingBackend
-from ..base.registry import ModelRegistry
 from .config import MomentConfig
 
 # MOMENT sequence length limit (from notebook)
@@ -66,7 +65,6 @@ class _ContextTargetDataset(Dataset):
         }
 
 
-@ModelRegistry.register("moment")
 class MomentForecaster(BaseTimeSeriesFoundationModel):
     """Moment forecaster implementation using the base TSFM framework.
 
@@ -354,8 +352,8 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
         """Build context-target pairs from a DataFrame or dict of DataFrames."""
         ctx_len = context_length or self.config.context_length
         fcast_len = forecast_length or self.config.forecast_length
-        max_train_windows = int(getattr(self.config, "max_train_windows", 2048))
-        window_stride = int(getattr(self.config, "window_stride", fcast_len))
+        max_train_windows = self.config.max_train_windows
+        window_stride = self.config.window_stride or fcast_len
 
         def _append_rolling_pairs(
             df: pd.DataFrame,

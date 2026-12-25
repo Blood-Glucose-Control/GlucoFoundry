@@ -1,7 +1,8 @@
-"""Contract tests for supports_zero_shot model API shape.
+"""Contract tests for supports_zero_shot on the shared base classes.
 
-The runtime checks this as an attribute (`self.supports_zero_shot`), so model
-implementations must expose it as a property, not a plain method.
+The runtime checks this as an attribute (`self.supports_zero_shot`), so it must
+be a property, not a plain method. Each registered model is checked in
+tests/workflows/forecasting/test_model_registry_flags.py.
 """
 
 from __future__ import annotations
@@ -11,24 +12,9 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-MODEL_FILES = [
+BASE_CLASS_FILES = [
     "src/models/autogluon_base.py",
     "src/models/base/base_model.py",
-    "src/models/chronos2/model.py",
-    "src/models/deepar/model.py",
-    "src/models/moment/model.py",
-    "src/models/moirai/model.py",
-    "src/models/naive_baseline/model.py",
-    "src/models/patchtst/model.py",
-    "src/models/statistical/model.py",
-    "src/models/sundial/model.py",
-    "src/models/tft/model.py",
-    "src/models/tide/model.py",
-    "src/models/timegrad/model.py",
-    "src/models/timesfm/model.py",
-    "src/models/toto/model.py",
-    "src/models/tsmixer/model.py",
-    "src/models/ttm/model.py",
 ]
 
 
@@ -50,8 +36,8 @@ def _find_supports_zero_shot(file_path: Path) -> ast.FunctionDef:
     raise AssertionError(f"{file_path} does not define supports_zero_shot")
 
 
-def test_supports_zero_shot_is_property_on_all_models():
-    for rel_path in MODEL_FILES:
+def test_supports_zero_shot_is_property_on_the_base_classes():
+    for rel_path in BASE_CLASS_FILES:
         file_path = REPO_ROOT / rel_path
         fn = _find_supports_zero_shot(file_path)
         decorators = _decorator_names(fn)

@@ -15,14 +15,12 @@ import logging
 from typing import Any
 
 from ...utils.logging_helper import info_print
-from ..base.registry import ModelRegistry
 from ..darts_base import DartsGlobalModelBase
 from .config import TSMixerConfig
 
 logger = logging.getLogger(__name__)
 
 
-@ModelRegistry.register("tsmixer")
 class TSMixerForecaster(DartsGlobalModelBase):
     """TSMixer forecaster using Darts' TSMixerModel runtime."""
 
