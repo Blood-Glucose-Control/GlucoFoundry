@@ -403,6 +403,31 @@ def test_search_space_families_are_found() -> None:
     assert SEARCH_SPACE_FAMILIES
 
 
+def _bounds_class(family: str) -> type:
+    module = importlib.import_module(f"experiments.nocturnal.hpo.{family}.search_space")
+    return next(
+        getattr(module, name) for name in dir(module) if name.endswith("Bounds")
+    )
+
+
+def _trial_model(family: str, bounds: Any, seed: int) -> tuple[dict[str, Any], Any]:
+    """A point sampled from *bounds*, and the model a trial builds from it."""
+    from experiments.nocturnal.hpo._shared.objective import build_trial_model
+
+    fields = _schema_fields(family)
+    study = optuna.create_study(sampler=optuna.samplers.RandomSampler(seed=seed))
+    point = bounds.suggest(study.ask())
+    model_kwargs = {**point, "forecast_length": 96}
+    if "covariate_cols" in fields:
+        model_kwargs["covariate_cols"] = []
+    if "past_covariate_dim" in fields:
+        model_kwargs["past_covariate_dim"] = 0
+    model = build_trial_model(
+        family, model_kwargs, fine_tune=point.get("training_mode") == "fine_tune"
+    )
+    return point, model
+
+
 @pytest.mark.parametrize("family", SEARCH_SPACE_FAMILIES)
 def test_every_tuned_setting_reaches_the_model(family: str) -> None:
     """A sweep must not tune a value its model then ignores.
@@ -410,27 +435,20 @@ def test_every_tuned_setting_reaches_the_model(family: str) -> None:
     Sampled several times, so that every choice a search space makes is
     drawn. The pretrained families only sample fine-tune points.
     """
-    from experiments.nocturnal.hpo._shared.objective import build_trial_model
-
-    module = importlib.import_module(f"experiments.nocturnal.hpo.{family}.search_space")
-    bounds_cls = next(
-        getattr(module, name) for name in dir(module) if name.endswith("Bounds")
-    )
-    fields = _schema_fields(family)
     for seed in range(12):
-        study = optuna.create_study(sampler=optuna.samplers.RandomSampler(seed=seed))
-        point = bounds_cls().suggest(study.ask())
-        model_kwargs = {**point, "forecast_length": 96}
-        if "covariate_cols" in fields:
-            model_kwargs["covariate_cols"] = []
-        if "past_covariate_dim" in fields:
-            model_kwargs["past_covariate_dim"] = 0
-        model = build_trial_model(
-            family, model_kwargs, fine_tune=point.get("training_mode") == "fine_tune"
-        )
+        point, model = _trial_model(family, _bounds_class(family)(), seed)
         ignored = {
             name: (value, getattr(model.config, name, "<not passed>"))
             for name, value in point.items()
             if value is not None and getattr(model.config, name, None) != value
         }
         assert ignored == {}, f"seed {seed}"
+
+
+@pytest.mark.parametrize("family", SEARCH_SPACE_FAMILIES)
+def test_a_smoke_run_builds_a_valid_model(family: str) -> None:
+    """A family's smoke settings are valid bounds that give a valid model."""
+    study = importlib.import_module(f"experiments.nocturnal.hpo.{family}.study")
+    smoke = study.DEFAULT_CONFIG["smoke"]["search_space"]
+
+    _trial_model(family, _bounds_class(family)(**smoke), seed=0)

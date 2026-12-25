@@ -215,6 +215,10 @@ def test_autogluon_thin_wrappers_keep_shared_base_responsibilities() -> None:
         model_class_name = model_class.name
         method_names = _method_names(model_class)
 
+        assert "AutoGluonBaseModel" in {_base_name(b) for b in model_class.bases}, (
+            f"{model_type}: {model_class_name} must inherit from AutoGluonBaseModel"
+        )
+
         predictor_binding = None
         for stmt in model_class.body:
             if isinstance(stmt, ast.Assign):

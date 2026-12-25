@@ -30,14 +30,22 @@ MODEL_TYPE = "timegrad"
 
 DEFAULT_CONFIG = base_default_config(
     study_name="timegrad",
-    # One short epoch of a small model, to check the sweep runs end to end.
+    # The smallest sweep that still runs end to end. TimeGrad draws each
+    # forecast step by step through every diffusion step, so one patient, two
+    # diffusion steps and two sample paths keep a smoke trial to about a minute.
     smoke_search_space={
         "context_choices": [288],
-        "diff_steps_choices": [10],
+        "num_cells_choices": [16],
+        "num_layers_min": 1,
+        "num_layers_max": 1,
+        "residual_layers_choices": [2],
+        "residual_channels_choices": [8],
+        "diff_steps_choices": [2],
         "num_epochs_choices": [1],
-        "num_batches_per_epoch": 10,
-        "num_samples": 10,
+        "num_batches_per_epoch": 2,
+        "num_samples": 2,
     },
+    smoke_data={"patient_limit": 1},
 )
 
 SPEC = make_study(MODEL_TYPE, DEFAULT_CONFIG, TimeGradSearchSpaceBounds, "TimeGrad")
