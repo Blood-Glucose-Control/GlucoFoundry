@@ -23,7 +23,7 @@ from typing import Any, Dict, Optional, Tuple
 
 import pandas as pd
 
-from ...config.schemas import MODEL_REGISTRY
+from ...config.schemas import MODEL_REGISTRY, build_model_runtime_config
 from ...config.schemas.workflow_configs import validate_forecasting_workflow_request
 from ...data.preprocessing.dataset_combiner import (
     combine_datasets_for_training,
@@ -419,9 +419,8 @@ def step4_zero_shot_evaluation(
         training_columns: Column names from training data
         config_dir: Holdout config directory
         output_dir: Output directory
-        batch_size: Batch size override. None defers to the YAML when one is
-            given: a YAML that sets no batch size carries the model's own
-            default. Without a YAML, None gives the inference default.
+        batch_size: Batch size override (None defers to the YAML, then to
+            the inference default)
         model_config_overrides: Optional dict of model-specific config from YAML
 
     Returns:
@@ -948,9 +947,9 @@ stored in separate subdirectories for comparison.
         type=int,
         default=None,
         help=(
-            "Batch size for training and inference. Default: the YAML config's, "
-            "or the model's own default if the YAML sets none. Without a YAML: "
-            "the model's own default for training and 2048 for inference."
+            "Batch size for training and inference (default: from the YAML "
+            "config, else the model's own default for training and 2048 for "
+            "inference)"
         ),
     )
     parser.add_argument(
@@ -1012,12 +1011,14 @@ def run_with_args(args: argparse.Namespace) -> int:
     args.model_config = validated_request.model_config_path
     args.experiment = validated_request.experiment
 
-    # Load model config from YAML if provided
+    # Only the settings the YAML writes: the factory fills in the rest, and a
+    # step can tell a setting the YAML makes from a default.
     model_config_overrides = None
     if args.model_config:
         model_config_overrides = load_workflow_model_config_from_yaml(
             args.model_config,
             model_type=args.model_type,
+            explicit_only=True,
         )
 
     # Build the set of steps to skip
@@ -1305,7 +1306,12 @@ def run_with_args(args: argparse.Namespace) -> int:
                 "skip_steps": sorted(skip_steps),
                 "epochs": args.epochs,
                 "batch_size": args.batch_size,
-                "model_config_overrides": model_config_overrides or {},
+                # The YAML's settings with the schema's defaults filled in.
+                "model_config_overrides": (
+                    build_model_runtime_config(args.model_type, model_config_overrides)
+                    if model_config_overrides is not None
+                    else {}
+                ),
             },
             artifact_root=str(output_path),
             checkpoint_paths=output_paths["checkpoint_paths"],

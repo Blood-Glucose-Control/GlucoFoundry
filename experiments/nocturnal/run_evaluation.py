@@ -477,15 +477,16 @@ def main() -> int:
     )
     log_file = setup_file_logging(output_path, "nocturnal_evaluation.log")
 
-    # Load config from file if provided
+    # explicit_config holds only the settings the YAML writes, and is what the
+    # model is built or loaded with: the factory fills in the rest for a new
+    # model, and a checkpoint keeps its own config. config_dict is the run's
+    # record, with the schema's defaults when a new model is built.
     config_dict: Dict[str, Any] = {}
     explicit_config: Dict[str, Any] = {}
     if args.model_config:
         explicit_config = load_model_config_from_yaml(
             args.model_config, model_type=args.model, explicit_only=True
         )
-        # A checkpoint already has a config: only settings the YAML makes may
-        # override it, never the schema's defaults.
         config_dict = (
             explicit_config
             if args.checkpoint
@@ -494,7 +495,7 @@ def main() -> int:
 
     try:
         model_kwargs = {
-            **config_dict,
+            **explicit_config,
             "context_length": args.context_length,
             "forecast_length": args.forecast_length,
         }

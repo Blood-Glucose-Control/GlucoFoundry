@@ -5,6 +5,7 @@ follow the machine, and the YAML can only restrict them.
 """
 # pyright: reportMissingImports=false
 
+import json
 from pathlib import Path
 from typing import Any, Optional
 
@@ -282,3 +283,41 @@ def test_step4_skips_a_model_that_must_be_trained(
     )
 
     assert model is None
+
+
+# --- The run -------------------------------------------------------------------
+
+
+def test_the_run_hands_its_steps_only_what_the_yaml_writes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """So a step can tell a setting the YAML makes from a schema default.
+
+    Step 4 depends on it: a YAML that sets no batch size leaves the inference
+    batch size in place. The manifest still records the defaults.
+    """
+    model_yaml = tmp_path / "ttm.yaml"
+    model_yaml.write_text("num_epochs: 3\n")
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    (run_dir / "model.pt").write_text("checkpoint")
+    seen: dict[str, Any] = {}
+
+    def load_checkpoint(**settings: Any) -> Any:
+        seen.update(settings)
+        return StandInForecaster(None)
+
+    monkeypatch.setattr(pipeline, "_is_existing_run_directory", lambda _path: True)
+    monkeypatch.setattr(pipeline, "step6_load_checkpoint", load_checkpoint)
+    args = pipeline.build_cli_parser().parse_args(
+        ["--model-type", "ttm", "--datasets", "lynch_2022"]
+        + ["--output-dir", str(run_dir), "--model-config", str(model_yaml)]
+        + ["--skip-steps", "1", "2", "3", "4", "5", "7"]
+    )
+
+    assert pipeline.run_with_args(args) == 0
+
+    assert seen["model_config_overrides"] == {"num_epochs": 3}
+    manifest = json.loads((run_dir / "run_manifest.json").read_text())
+    recorded = manifest["resolved_runtime_config"]["model_config_overrides"]
+    assert (recorded["num_epochs"], recorded["batch_size"]) == (3, 64)

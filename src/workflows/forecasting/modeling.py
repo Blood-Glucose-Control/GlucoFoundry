@@ -78,24 +78,25 @@ def zero_shot_settings(model_type: str) -> Dict[str, Any]:
     )
 
 
-def _model_config(
-    forecaster: Any, model_type: str, settings: Optional[Mapping[str, Any]]
-) -> Any:
-    """The model's config: *settings* over the schema's defaults.
+def _validated(
+    model_type: str, settings: Optional[Mapping[str, Any]]
+) -> Dict[str, Any]:
+    """*settings* over the schema's defaults.
 
     A setting given as ``None`` counts as not given. A setting the schema does
-    not declare is an error.
+    not declare, or a value it does not allow, is an error.
     """
     given = {
         name: value for name, value in (settings or {}).items() if value is not None
     }
-    return forecaster.config_class(**build_model_runtime_config(model_type, given))
+    return build_model_runtime_config(model_type, given)
 
 
 def create_model(model_type: str, settings: Optional[Mapping[str, Any]] = None) -> Any:
     """Build a new model of *model_type* from *settings*."""
+    validated = _validated(model_type, settings)
     forecaster = get_model_entry(model_type).forecaster_class()
-    return forecaster(_model_config(forecaster, model_type, settings))
+    return forecaster(forecaster.config_class(**validated))
 
 
 def load_model(
@@ -105,15 +106,14 @@ def load_model(
 ) -> Any:
     """Load a saved model of *model_type* from *checkpoint*.
 
-    Whether *settings* are used depends on the model: see
-    ``ModelEntry.load_with_config``.
+    The *settings* are validated for every model. Whether they are then used
+    depends on the model: see ``ModelEntry.load_with_config``.
     """
     entry = get_model_entry(model_type)
+    validated = _validated(model_type, settings)
     forecaster = entry.forecaster_class()
     if entry.load_with_config:
-        return forecaster.load(
-            checkpoint, _model_config(forecaster, model_type, settings)
-        )
+        return forecaster.load(checkpoint, forecaster.config_class(**validated))
     return forecaster.load(checkpoint)
 
 
@@ -174,13 +174,14 @@ def create_model_and_config(
     model is built for zero-shot prediction and any other model is built to be
     trained.
 
+    A setting the model's schema does not declare is an error on every route.
+
     A zero-shot model only predicts, so it gets ``INFERENCE_BATCH_SIZE`` unless
     a batch size is given. So does a loaded model whose ``load()`` takes a
     config (``ModelEntry.load_with_config``), except the Moirai models, which
     restore their saved config all the same. Any other loaded model keeps the
-    config saved with it: the given settings are set on that config without
-    being validated, one it does not have is dropped, and its batch size stays
-    as saved unless one is given.
+    config saved with it: the given settings are set on that config, and its
+    batch size stays as saved unless one is given.
     """
     given = {name: value for name, value in settings.items() if value is not None}
     for_inference = {

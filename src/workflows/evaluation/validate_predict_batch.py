@@ -400,8 +400,11 @@ def main():
     logger.info("Tolerance  : %.2e", args.tolerance)
 
     # --- Load model ---
+    # Only the settings the YAML writes; the factory fills in the rest.
     config_dict = (
-        load_model_config_from_yaml(args.model_config, model_type=args.model)
+        load_model_config_from_yaml(
+            args.model_config, model_type=args.model, explicit_only=True
+        )
         if args.model_config
         else {}
     )

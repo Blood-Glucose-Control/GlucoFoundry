@@ -219,6 +219,17 @@ def test_an_undeclared_setting_is_an_error(model_type: str) -> None:
         create_model(model_type, {"not_a_setting": 1})
 
 
+@pytest.mark.parametrize("model_type", MODEL_TYPES)
+def test_settings_given_with_a_checkpoint_are_validated(model_type: str) -> None:
+    """Also for a model that keeps the config saved with its checkpoint."""
+    with pytest.raises(ValueError, match="not_a_setting"):
+        create_model_and_config(model_type, checkpoint="/a/checkpoint", not_a_setting=1)
+    with pytest.raises(ValueError, match="context_length"):
+        create_model_and_config(
+            model_type, checkpoint="/a/checkpoint", context_length="long"
+        )
+
+
 def test_an_unknown_model_type_names_the_known_ones() -> None:
     with pytest.raises(ValueError, match="Unknown model type: 'nope'.*chronos2"):
         create_model("nope")
