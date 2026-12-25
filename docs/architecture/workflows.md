@@ -68,7 +68,7 @@ flowchart TD
     U(["developer runs<br/>glucofoundry new-experiment"]):::io
     Q["Interview<br/>(templates/experiment.yaml)"]:::core
     F[("--from-file answers.yaml")]:::io
-    REG["Resolve choices from registries<br/>datasets · SUPPORTED_MODEL_TYPES"]:::core
+    REG["Resolve choices from registries<br/>datasets · MODEL_REGISTRY"]:::core
     V["Validate + coerce answers<br/>derive tokens (summarizer_class, experiment_type)"]:::core
     T[("templates/experiment/<br/>stubs + baseline configs (.tmpl)")]:::io
     R["Render tree<br/>replace double-brace tokens, strip .tmpl"]:::core
@@ -92,7 +92,7 @@ flowchart TD
 - The interview questions and their valid choices come from
   `templates/experiment.yaml`; dataset and model options are resolved **at run
   time** from the registries (`list_available_datasets` and
-  [`SUPPORTED_MODEL_TYPES`](/src/models/factory.py)) so the manifest never goes
+  [`MODEL_REGISTRY`](/src/config/schemas/model_configs.py)) so the manifest never goes
   stale.
 - `--from-file answers.yaml` runs the same validation non-interactively.
 - A few tokens are **derived**, not asked (`summarizer_class`,
@@ -125,7 +125,7 @@ flowchart LR
     DC[("data / holdout config<br/>+ --experiment &lt;name&gt;")]:::io
     O["forecasting_workflow_orchestrator.py<br/>→ src/workflows/forecasting/pipeline.py"]:::core
     LD["load + combine + preprocess data<br/>(holdout split + validation)"]:::core
-    M["build model<br/>ModelFactory.create_model<br/>(ModelAdapter protocol)"]:::model
+    M["build model<br/>create_model<br/>(ModelAdapter protocol)"]:::model
     TR["fine-tune / train"]:::model
     EV["evaluate holdout → metrics"]:::core
     R[("experiments/&lt;name&gt;/results/<br/>results_summary.json + run_manifest.json")]:::io
@@ -141,7 +141,7 @@ flowchart LR
 ```
 
 - Every model is built through the model-adapter layer
-  ([`ModelAdapter`](/src/models/adapter.py) protocol, via `ModelFactory` /
+  ([`ModelAdapter`](/src/models/adapter.py) protocol, via `create_model` /
   [`create_model_and_config`](/src/workflows/forecasting/modeling.py)), so the
   pipeline is model-family-agnostic.
 - **Zero-shot** foundation families (`supports_zero_shot = True`) skip training

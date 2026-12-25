@@ -11,7 +11,6 @@ import pytest
 
 pytest.importorskip("autogluon.timeseries")
 
-from src.models.base.registry import ModelRegistry  # noqa: E402
 from src.models.tft import TFTConfig, TFTForecaster  # noqa: E402
 
 
@@ -54,10 +53,6 @@ class TestTFTConfig:
 
 
 class TestTFTForecaster:
-    def test_registry_registration(self):
-        cls = ModelRegistry.get("tft")
-        assert cls is TFTForecaster
-
     def test_config_class(self):
         assert TFTForecaster.config_class is TFTConfig
 

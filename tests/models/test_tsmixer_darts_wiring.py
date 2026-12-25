@@ -3,19 +3,13 @@
 from pathlib import Path
 
 
-def test_model_factory_registers_tsmixer_supported_type() -> None:
-    factory_text = Path("src/models/factory.py").read_text(encoding="utf-8")
-    assert "SUPPORTED_MODEL_TYPES" in factory_text
-    assert '"tsmixer"' in factory_text
+def test_tsmixer_is_registered() -> None:
+    from src.config.schemas.model_configs import MODEL_REGISTRY
+    from tests.stand_in_models import config_class
 
-
-def test_workflow_modeling_has_tsmixer_create_and_load_paths() -> None:
-    modeling_text = Path("src/workflows/forecasting/modeling.py").read_text(
-        encoding="utf-8"
-    )
-    assert 'if model_type == "tsmixer":' in modeling_text
-    assert 'if model_type_lower == "tsmixer":' in modeling_text
-    assert '"tsmixer"' in modeling_text
+    entry = MODEL_REGISTRY["tsmixer"]
+    assert entry.forecaster == "src.models.tsmixer.model:TSMixerForecaster"
+    assert config_class("tsmixer").__name__ == "TSMixerConfig"
 
 
 def test_tsmixer_covariate_capability() -> None:

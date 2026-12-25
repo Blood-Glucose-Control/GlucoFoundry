@@ -124,6 +124,8 @@ class MomentConfig(ModelConfig):
             "data_config",
             "target_col",
             "interval_mins",
+            "window_stride",
+            "max_train_windows",
         }
 
         # Filter out Moment-specific params from kwargs for parent class
@@ -153,6 +155,10 @@ class MomentConfig(ModelConfig):
         self.use_wrapper_normalization = kwargs.get("use_wrapper_normalization", False)
         self.target_col: str = kwargs.get("target_col", "bg_mM")
         self.interval_mins: int = kwargs.get("interval_mins", 5)
+        # Training windows: the step between them (None: one forecast length)
+        # and the most that are built.
+        self.window_stride: Optional[int] = kwargs.get("window_stride")
+        self.max_train_windows: int = kwargs.get("max_train_windows", 2048)
 
         # Initialize Moment-specific configs (support dicts from checkpoint JSON)
         training_cfg = kwargs.get("training_config", MomentTrainingConfig())
@@ -183,6 +189,8 @@ class MomentConfig(ModelConfig):
                 "use_wrapper_normalization": self.use_wrapper_normalization,
                 "target_col": self.target_col,
                 "interval_mins": self.interval_mins,
+                "window_stride": self.window_stride,
+                "max_train_windows": self.max_train_windows,
                 "training_config": asdict(self.training_config),
                 "data_config": asdict(self.data_config),
             }

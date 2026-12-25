@@ -146,9 +146,11 @@ Each model family should have tests covering:
      (`tests/workflows/forecasting/test_model_config_field_names.py` checks
      every model).
 2. **Factory wiring**
-   - factory path routes through schema/runtime adapter;
-   - unknown/unsupported fields fail fast (no silent drops);
-   - every schema-routed family has at least one dedicated factory-path test.
+   - the family has an entry in `MODEL_REGISTRY`;
+   - every schema field given to the factory reaches the config class, and an
+     undeclared one fails
+     (`tests/workflows/forecasting/test_factory_settings.py` checks every
+     model and every model YAML in the repo).
 3. **Core public behavior**
    - required properties/method expectations are satisfied;
    - load/save/predict path assumptions tested where practical.

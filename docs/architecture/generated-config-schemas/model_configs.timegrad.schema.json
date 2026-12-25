@@ -132,37 +132,10 @@
       "title": "Residual Layers",
       "type": "integer"
     },
-    "resolution_min": {
-      "default": 5,
-      "exclusiveMinimum": 0,
-      "title": "Resolution Min",
-      "type": "integer"
-    },
-    "scaler_type": {
-      "default": "standard",
-      "minLength": 1,
-      "title": "Scaler Type",
-      "type": "string"
-    },
     "scaling": {
       "default": true,
       "title": "Scaling",
       "type": "boolean"
-    },
-    "split_config": {
-      "anyOf": [
-        {
-          "additionalProperties": {
-            "type": "number"
-          },
-          "type": "object"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "title": "Split Config"
     },
     "training_mode": {
       "default": "from_scratch",
