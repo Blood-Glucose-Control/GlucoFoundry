@@ -75,7 +75,7 @@ def reduce_fp_precision(df: pd.DataFrame) -> pd.DataFrame:
     Round selected non-glucose features, preserving glucose for evaluation.
     """
     columns_to_reduce_precision = [
-        ColumnNames.FOOD_G.value,
+        ColumnNames.CARBOHYDRATE_G.value,
         ColumnNames.DOSE_UNITS.value,
         ColumnNames.IOB.value,
         ColumnNames.COB.value,

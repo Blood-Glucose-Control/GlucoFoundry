@@ -35,13 +35,9 @@ from experiments.nocturnal.hpo._shared.covariates import (
     covariates_for_input_set,
 )
 from experiments.nocturnal.hpo._shared.data import PATIENT_COL, NocturnalData
+from src.config.schemas.model_configs import get_model_entry
 from src.models.parameters import ParameterCount, count_parameters
-from src.workflows.forecasting.modeling import (
-    ZERO_SHOT_INFERENCE_MODEL_TYPES,
-    ModelFactory,
-    create_model_and_config,
-    get_model_config_schema,
-)
+from src.workflows.forecasting.modeling import create_model, create_model_and_config
 
 logger = logging.getLogger(__name__)
 
@@ -70,11 +66,8 @@ def should_fit(model: Any, point: Dict[str, Any]) -> bool:
     return point.get("training_mode") == "fine_tune"
 
 
-def _config_has_field(model_type: str, name: str, *, default: bool) -> bool:
-    schema = get_model_config_schema(model_type)
-    if schema is None:
-        return default
-    return name in getattr(schema, "model_fields", {})
+def _config_has_field(model_type: str, name: str) -> bool:
+    return name in get_model_entry(model_type).schema_type.model_fields
 
 
 def config_accepts_covariates(model_type: str) -> bool:
@@ -82,7 +75,7 @@ def config_accepts_covariates(model_type: str) -> bool:
 
     TimesFM's schema rejects the key outright, even as an empty list.
     """
-    return _config_has_field(model_type, "covariate_cols", default=True)
+    return _config_has_field(model_type, "covariate_cols")
 
 
 def config_has_covariate_dim(model_type: str) -> bool:
@@ -90,7 +83,7 @@ def config_has_covariate_dim(model_type: str) -> bool:
 
     Moirai and Moirai 2 require it to equal ``len(covariate_cols)``.
     """
-    return _config_has_field(model_type, "past_covariate_dim", default=False)
+    return _config_has_field(model_type, "past_covariate_dim")
 
 
 def build_trial_model(
@@ -98,22 +91,12 @@ def build_trial_model(
 ) -> Any:
     """Build the trial's model, honouring ``training_mode="fine_tune"``.
 
-    ``create_model_and_config`` always builds zero-shot inference types
-    (Chronos-2, Moirai, TimesFM, ...) with ``training_mode="zero_shot"`` and no
-    epochs. Fine-tune points go through the training pipeline's
-    ``ModelFactory.create_finetune_config`` instead.
+    ``create_model_and_config`` builds a pretrained model (Chronos-2, Moirai,
+    TimesFM, ...) for zero-shot prediction, whatever its settings say. A
+    fine-tune point is built from its settings as given.
     """
-    if fine_tune and model_type.lower() in ZERO_SHOT_INFERENCE_MODEL_TYPES:
-        extra = dict(model_kwargs)
-        config = ModelFactory.create_finetune_config(
-            model_type=model_type.lower(),
-            context_length=int(extra.pop("context_length")),
-            forecast_length=int(extra.pop("forecast_length")),
-            batch_size=extra.pop("batch_size", None),
-            learning_rate=extra.pop("learning_rate", None),
-            extra_config=extra,
-        )
-        return ModelFactory.create_model(config)
+    if fine_tune:
+        return create_model(model_type, model_kwargs)
     model, _config = create_model_and_config(model_type, **model_kwargs)
     return model
 

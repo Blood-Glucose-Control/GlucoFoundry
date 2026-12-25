@@ -38,7 +38,6 @@ from ..base.checkpoint_helpers import (
     _shared_load_preprocessor_artifact,
     _shared_save_preprocessor_artifact,
 )
-from ..base.registry import ModelRegistry
 from .config import TTMConfig
 
 logger = logging.getLogger(__name__)
@@ -82,7 +81,6 @@ class ColumnSpecifiers(TypedDict, total=False):
     static_categorical_columns: List[str]
 
 
-@ModelRegistry.register("ttm")
 class TTMForecaster(BaseTimeSeriesFoundationModel):
     """TTM (TinyTimeMixer) forecaster implementation.
 

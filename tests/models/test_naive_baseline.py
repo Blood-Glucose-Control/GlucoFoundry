@@ -12,7 +12,6 @@ import pytest
 
 pytest.importorskip("autogluon.timeseries")
 
-from src.models.base.registry import ModelRegistry  # noqa: E402
 from src.models.naive_baseline import (  # noqa: E402
     NaiveBaselineConfig,
     NaiveBaselineForecaster,
@@ -49,11 +48,6 @@ class TestNaiveBaselineConfig:
 
 
 class TestNaiveBaselineForecaster:
-    def test_registry_registration(self):
-        """NaiveBaselineForecaster must be registered under 'naive_baseline'."""
-        cls = ModelRegistry.get("naive_baseline")
-        assert cls is NaiveBaselineForecaster
-
     def test_config_class(self):
         assert NaiveBaselineForecaster.config_class is NaiveBaselineConfig
 

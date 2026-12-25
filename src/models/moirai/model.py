@@ -26,7 +26,6 @@ from ...utils.logging_helper import info_print
 
 # Local imports
 from ..base import BaseTimeSeriesFoundationModel, TrainingBackend
-from ..base.registry import ModelRegistry
 from .config import MoiraiConfig
 
 
@@ -66,7 +65,6 @@ class _MoiraiPatchedDataset(Dataset):
         }
 
 
-@ModelRegistry.register("moirai")
 class MoiraiForecaster(BaseTimeSeriesFoundationModel):
     """Moirai forecaster implementation using the base TSFM framework.
 
@@ -557,13 +555,11 @@ class MoiraiForecaster(BaseTimeSeriesFoundationModel):
     def _load_checkpoint(self, model_dir: str) -> None:
         """Reload the model from ``model_dir``.
 
-        Loading priority:
-
-        1. ``moirai_finetuned.pt`` — fine-tuned weights saved by
-           ``_save_checkpoint()``.
-        2. ``config.checkpoint_path`` — external ``.ckpt`` Lightning
-           checkpoint (e.g. from the ``uni2ts`` CLI).
-        3. Pretrained HuggingFace weights (zero-shot fallback).
+        The saved config is restored as this class's config class, and the
+        model is built from it the way ``_initialize_model()`` builds a new
+        one (pretrained weights, or ``config.checkpoint_path``). Fine-tuned
+        weights saved by ``_save_checkpoint()`` (``moirai_finetuned.pt``) are
+        then loaded over it.
 
         Args:
             model_dir: Directory containing ``config.json`` (and optionally
@@ -576,29 +572,14 @@ class MoiraiForecaster(BaseTimeSeriesFoundationModel):
         with open(config_path) as f:
             config_dict = json.load(f)
 
-        self.config = cast(MoiraiConfig, MoiraiConfig.from_dict(config_dict))
+        self.config = cast(MoiraiConfig, type(self).config_class.from_dict(config_dict))
+        self.model = self._initialize_model()
 
         weights_path = os.path.join(model_dir, "moirai_finetuned.pt")
         if os.path.exists(weights_path):
             info_print(f"Loading fine-tuned Moirai weights: {weights_path}")
-            # Start from pretrained architecture, override with saved weights
-            module = MoiraiModule.from_pretrained(self.config.model_path)
             state_dict = torch.load(weights_path, map_location="cpu")
-            module.load_state_dict(state_dict)
-
-            self.model = MoiraiForecast(
-                module=module,
-                prediction_length=self.config.forecast_length,
-                context_length=self.config.context_length,
-                patch_size=self.config.patch_size,
-                num_samples=self.config.num_samples,
-                target_dim=1,
-                feat_dynamic_real_dim=self.config.known_covariate_dim,
-                past_feat_dynamic_real_dim=self.config.past_covariate_dim,
-            )
-        else:
-            # Fall back to _initialize_model (handles .ckpt and pretrained)
-            self.model = self._initialize_model()
+            cast(Any, self.model).module.load_state_dict(state_dict)
 
         self.predictor = None
         self.is_fitted = True

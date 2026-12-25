@@ -32,7 +32,7 @@ from torch.utils.data import DataLoader, TensorDataset
 
 from ...data.models import ColumnNames
 from ...utils.logging_helper import info_print
-from ..base import BaseTimeSeriesFoundationModel, ModelRegistry, TrainingBackend
+from ..base import BaseTimeSeriesFoundationModel, TrainingBackend
 from .config import MGDL_PER_MMOL, CgmJepaConfig
 from .encoder import CgmJepaEncoder
 
@@ -188,7 +188,6 @@ def make_windows(
     return x_arr, y_arr
 
 
-@ModelRegistry.register("cgm_jepa")
 class CgmJepaForecaster(BaseTimeSeriesFoundationModel):
     """CGM-JEPA encoder + quantile head (see module docstring)."""
 

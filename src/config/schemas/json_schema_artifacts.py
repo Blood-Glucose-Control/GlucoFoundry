@@ -8,28 +8,7 @@ from typing import Any, NamedTuple
 
 from .base import BaseConfigSchema
 from .data_configs import HoldoutConfigSchema
-from .model_configs import (
-    BaselinesModelConfigSchema,
-    CgmJepaModelConfigSchema,
-    Chronos2ModelConfigSchema,
-    DeepARModelConfigSchema,
-    GBMModelConfigSchema,
-    Moirai2ModelConfigSchema,
-    MoiraiModelConfigSchema,
-    MomentModelConfigSchema,
-    NaiveBaselineModelConfigSchema,
-    PatchTSTModelConfigSchema,
-    StatisticalModelConfigSchema,
-    SundialModelConfigSchema,
-    TFTModelConfigSchema,
-    TiDEModelConfigSchema,
-    TimeGradModelConfigSchema,
-    TimesFM3ModelConfigSchema,
-    TimesFMModelConfigSchema,
-    TotoModelConfigSchema,
-    TSMixerModelConfigSchema,
-    TTMModelConfigSchema,
-)
+from .model_configs import MODEL_REGISTRY
 from .workflow_configs import (
     ForecastingWorkflowRequestSchema,
 )
@@ -43,116 +22,29 @@ class SchemaArtifactSpec(NamedTuple):
     source_symbol: str
 
 
+def _source_symbol(schema_type: type[BaseConfigSchema]) -> str:
+    return f"{schema_type.__module__}.{schema_type.__name__}"
+
+
+#: One artifact per model type in the registry, then the other schemas.
 SCHEMA_ARTIFACT_SPECS: tuple[SchemaArtifactSpec, ...] = (
-    SchemaArtifactSpec(
-        filename="model_configs.baselines.schema.json",
-        schema_type=BaselinesModelConfigSchema,
-        source_symbol="src.config.schemas.model_configs.BaselinesModelConfigSchema",
-    ),
-    SchemaArtifactSpec(
-        filename="model_configs.cgm_jepa.schema.json",
-        schema_type=CgmJepaModelConfigSchema,
-        source_symbol="src.config.schemas.model_configs.CgmJepaModelConfigSchema",
-    ),
-    SchemaArtifactSpec(
-        filename="model_configs.chronos2.schema.json",
-        schema_type=Chronos2ModelConfigSchema,
-        source_symbol="src.config.schemas.model_configs.Chronos2ModelConfigSchema",
-    ),
-    SchemaArtifactSpec(
-        filename="model_configs.deepar.schema.json",
-        schema_type=DeepARModelConfigSchema,
-        source_symbol="src.config.schemas.model_configs.DeepARModelConfigSchema",
-    ),
-    SchemaArtifactSpec(
-        filename="model_configs.gbm.schema.json",
-        schema_type=GBMModelConfigSchema,
-        source_symbol="src.config.schemas.model_configs.GBMModelConfigSchema",
-    ),
-    SchemaArtifactSpec(
-        filename="model_configs.moirai.schema.json",
-        schema_type=MoiraiModelConfigSchema,
-        source_symbol="src.config.schemas.model_configs.MoiraiModelConfigSchema",
-    ),
-    SchemaArtifactSpec(
-        filename="model_configs.moirai2.schema.json",
-        schema_type=Moirai2ModelConfigSchema,
-        source_symbol="src.config.schemas.model_configs.Moirai2ModelConfigSchema",
-    ),
-    SchemaArtifactSpec(
-        filename="model_configs.moment.schema.json",
-        schema_type=MomentModelConfigSchema,
-        source_symbol="src.config.schemas.model_configs.MomentModelConfigSchema",
-    ),
-    SchemaArtifactSpec(
-        filename="model_configs.naive_baseline.schema.json",
-        schema_type=NaiveBaselineModelConfigSchema,
-        source_symbol="src.config.schemas.model_configs.NaiveBaselineModelConfigSchema",
-    ),
-    SchemaArtifactSpec(
-        filename="model_configs.patchtst.schema.json",
-        schema_type=PatchTSTModelConfigSchema,
-        source_symbol="src.config.schemas.model_configs.PatchTSTModelConfigSchema",
-    ),
-    SchemaArtifactSpec(
-        filename="model_configs.statistical.schema.json",
-        schema_type=StatisticalModelConfigSchema,
-        source_symbol="src.config.schemas.model_configs.StatisticalModelConfigSchema",
-    ),
-    SchemaArtifactSpec(
-        filename="model_configs.sundial.schema.json",
-        schema_type=SundialModelConfigSchema,
-        source_symbol="src.config.schemas.model_configs.SundialModelConfigSchema",
-    ),
-    SchemaArtifactSpec(
-        filename="model_configs.tft.schema.json",
-        schema_type=TFTModelConfigSchema,
-        source_symbol="src.config.schemas.model_configs.TFTModelConfigSchema",
-    ),
-    SchemaArtifactSpec(
-        filename="model_configs.tide.schema.json",
-        schema_type=TiDEModelConfigSchema,
-        source_symbol="src.config.schemas.model_configs.TiDEModelConfigSchema",
-    ),
-    SchemaArtifactSpec(
-        filename="model_configs.timegrad.schema.json",
-        schema_type=TimeGradModelConfigSchema,
-        source_symbol="src.config.schemas.model_configs.TimeGradModelConfigSchema",
-    ),
-    SchemaArtifactSpec(
-        filename="model_configs.timesfm.schema.json",
-        schema_type=TimesFMModelConfigSchema,
-        source_symbol="src.config.schemas.model_configs.TimesFMModelConfigSchema",
-    ),
-    SchemaArtifactSpec(
-        filename="model_configs.timesfm3.schema.json",
-        schema_type=TimesFM3ModelConfigSchema,
-        source_symbol="src.config.schemas.model_configs.TimesFM3ModelConfigSchema",
-    ),
-    SchemaArtifactSpec(
-        filename="model_configs.toto.schema.json",
-        schema_type=TotoModelConfigSchema,
-        source_symbol="src.config.schemas.model_configs.TotoModelConfigSchema",
-    ),
-    SchemaArtifactSpec(
-        filename="model_configs.ttm.schema.json",
-        schema_type=TTMModelConfigSchema,
-        source_symbol="src.config.schemas.model_configs.TTMModelConfigSchema",
-    ),
-    SchemaArtifactSpec(
-        filename="model_configs.tsmixer.schema.json",
-        schema_type=TSMixerModelConfigSchema,
-        source_symbol="src.config.schemas.model_configs.TSMixerModelConfigSchema",
+    *(
+        SchemaArtifactSpec(
+            filename=f"model_configs.{model_type}.schema.json",
+            schema_type=entry.schema_type,
+            source_symbol=_source_symbol(entry.schema_type),
+        )
+        for model_type, entry in sorted(MODEL_REGISTRY.items())
     ),
     SchemaArtifactSpec(
         filename="data_configs.holdout.schema.json",
         schema_type=HoldoutConfigSchema,
-        source_symbol="src.config.schemas.data_configs.HoldoutConfigSchema",
+        source_symbol=_source_symbol(HoldoutConfigSchema),
     ),
     SchemaArtifactSpec(
         filename="workflow_configs.forecasting_request.schema.json",
         schema_type=ForecastingWorkflowRequestSchema,
-        source_symbol="src.config.schemas.workflow_configs.ForecastingWorkflowRequestSchema",
+        source_symbol=_source_symbol(ForecastingWorkflowRequestSchema),
     ),
 )
 

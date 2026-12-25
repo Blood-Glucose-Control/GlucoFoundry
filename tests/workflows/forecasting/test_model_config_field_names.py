@@ -4,49 +4,26 @@ Covariates are ``covariate_cols`` and the target is ``target_col`` for every
 model, in both the YAML schema and the runtime config class. The older
 ``input_features`` / ``target_features`` names are gone, without aliases.
 
-Config classes are imported from their model packages. A model whose package
-is not installed in the running venv is skipped, so run this file in each
-model venv as well as the main one to check every model.
+Config classes are imported without the models' own packages, so every model
+is checked in any venv.
 """
 
 from __future__ import annotations
 
 import dataclasses
 import enum
-import importlib
-import sys
 from typing import Any
 
 import pytest
 from pydantic import BaseModel
 
 from experiments.nocturnal.covariates import MODEL_PROPERTIES
-from src.config.schemas.model_configs import MODEL_CONFIG_ROUTES
+from src.config.schemas.model_configs import (
+    MODEL_REGISTRY,
+    build_model_runtime_config,
+)
 from src.data.models import ColumnNames
-
-#: Runtime config class of each model type: (module, class name).
-CONFIG_CLASSES: dict[str, tuple[str, str]] = {
-    "baselines": ("src.models.baselines.config", "BaselinesConfig"),
-    "cgm_jepa": ("src.models.cgm_jepa.config", "CgmJepaConfig"),
-    "chronos2": ("src.models.chronos2.config", "Chronos2Config"),
-    "deepar": ("src.models.deepar.config", "DeepARConfig"),
-    "gbm": ("src.models.gbm.config", "GBMConfig"),
-    "moirai": ("src.models.moirai.config", "MoiraiConfig"),
-    "moirai2": ("src.models.moirai2.model", "Moirai2Config"),
-    "moment": ("src.models.moment.config", "MomentConfig"),
-    "naive_baseline": ("src.models.naive_baseline.config", "NaiveBaselineConfig"),
-    "patchtst": ("src.models.patchtst.config", "PatchTSTConfig"),
-    "statistical": ("src.models.statistical.config", "StatisticalConfig"),
-    "sundial": ("src.models.sundial.config", "SundialConfig"),
-    "tft": ("src.models.tft.config", "TFTConfig"),
-    "tide": ("src.models.tide.config", "TiDEConfig"),
-    "timegrad": ("src.models.timegrad.config", "TimeGradConfig"),
-    "timesfm": ("src.models.timesfm.config", "TimesFMConfig"),
-    "timesfm3": ("src.models.timesfm3.config", "TimesFM3Config"),
-    "toto": ("src.models.toto.config", "TotoConfig"),
-    "tsmixer": ("src.models.tsmixer.config", "TSMixerConfig"),
-    "ttm": ("src.models.ttm.config", "TTMConfig"),
-}
+from tests.stand_in_models import config_class
 
 #: Models that consume past covariates.
 COVARIATE_MODELS = sorted(
@@ -56,39 +33,20 @@ COVARIATE_MODELS = sorted(
 )
 
 
-def config_class(model_type: str) -> type:
-    """The model's runtime config class, or skip if its package is missing."""
-    module_name, class_name = CONFIG_CLASSES[model_type]
-    try:
-        module = importlib.import_module(module_name)
-    except ImportError as exc:
-        # A model package's __init__ also imports the model, which may need a
-        # package this venv lacks. The config module itself was still
-        # imported, and is usable, when only the model import failed.
-        module = sys.modules.get(module_name)
-        if module is None:
-            pytest.skip(f"{model_type} config needs a package this venv lacks: {exc}")
-    return getattr(module, class_name)
-
-
 def _schema_fields(model_type: str) -> dict[str, Any]:
-    return MODEL_CONFIG_ROUTES[model_type].schema_type.model_fields
-
-
-def test_every_schema_route_has_a_config_class() -> None:
-    assert set(CONFIG_CLASSES) == set(MODEL_CONFIG_ROUTES)
+    return MODEL_REGISTRY[model_type].schema_type.model_fields
 
 
 def test_every_covariate_model_has_a_schema() -> None:
-    assert set(COVARIATE_MODELS) <= set(MODEL_CONFIG_ROUTES)
+    assert set(COVARIATE_MODELS) <= set(MODEL_REGISTRY)
 
 
-@pytest.mark.parametrize("model_type", sorted(MODEL_CONFIG_ROUTES))
+@pytest.mark.parametrize("model_type", sorted(MODEL_REGISTRY))
 def test_every_schema_rejects_settings_it_does_not_declare(model_type: str) -> None:
     """An unknown setting fails; it is never ignored or translated."""
-    assert MODEL_CONFIG_ROUTES[model_type].schema_type.model_config["extra"] == "forbid"
+    assert MODEL_REGISTRY[model_type].schema_type.model_config["extra"] == "forbid"
     with pytest.raises(ValueError, match="not_a_setting"):
-        MODEL_CONFIG_ROUTES[model_type].runtime_adapter({"not_a_setting": 1})
+        build_model_runtime_config(model_type, {"not_a_setting": 1})
 
 
 @pytest.mark.parametrize("model_type", COVARIATE_MODELS)
@@ -104,7 +62,7 @@ def test_ttm_names_its_target_target_col() -> None:
     assert config_class("ttm")().target_col == ColumnNames.BG.value
 
 
-@pytest.mark.parametrize("model_type", sorted(MODEL_CONFIG_ROUTES))
+@pytest.mark.parametrize("model_type", sorted(MODEL_REGISTRY))
 def test_default_covariates_are_known_columns(model_type: str) -> None:
     """A default covariate the data never has is dropped without a word."""
     field = _schema_fields(model_type).get("covariate_cols")
@@ -118,7 +76,7 @@ def test_default_covariates_are_known_columns(model_type: str) -> None:
 # --- Glucose-only by default (#243) -----------------------------------------
 
 
-@pytest.mark.parametrize("model_type", sorted(MODEL_CONFIG_ROUTES))
+@pytest.mark.parametrize("model_type", sorted(MODEL_REGISTRY))
 def test_every_schema_defaults_to_no_covariates(model_type: str) -> None:
     field = _schema_fields(model_type).get("covariate_cols")
     if field is None:
@@ -126,7 +84,7 @@ def test_every_schema_defaults_to_no_covariates(model_type: str) -> None:
     assert field.get_default(call_default_factory=True) == []
 
 
-@pytest.mark.parametrize("model_type", sorted(CONFIG_CLASSES))
+@pytest.mark.parametrize("model_type", sorted(MODEL_REGISTRY))
 def test_every_config_class_defaults_to_no_covariates(model_type: str) -> None:
     config = config_class(model_type)()
     if not hasattr(config, "covariate_cols"):
@@ -137,7 +95,7 @@ def test_every_config_class_defaults_to_no_covariates(model_type: str) -> None:
 # --- One name and one default per setting (#244) ----------------------------
 
 
-@pytest.mark.parametrize("model_type", sorted(MODEL_CONFIG_ROUTES))
+@pytest.mark.parametrize("model_type", sorted(MODEL_REGISTRY))
 def test_no_schema_field_has_an_alias(model_type: str) -> None:
     aliased = {
         name: field.validation_alias
@@ -159,18 +117,16 @@ def _comparable(value: Any) -> Any:
     return value
 
 
-@pytest.mark.parametrize("model_type", sorted(CONFIG_CLASSES))
+@pytest.mark.parametrize("model_type", sorted(MODEL_REGISTRY))
 def test_yaml_and_code_defaults_match(model_type: str) -> None:
     """A model built from an empty YAML equals one built in code.
 
     The YAML path validates through the schema and builds the config class
     from the result, so every schema default must equal the class default.
-    Settings the schema leaves as ``None`` are left to the class, which may
-    derive them (e.g. ``min_segment_length``).
     """
     cls = config_class(model_type)
     from_code = cls()
-    from_yaml = cls(**MODEL_CONFIG_ROUTES[model_type].runtime_adapter({}))
+    from_yaml = cls(**build_model_runtime_config(model_type, {}))
     differ = {
         name: (
             _comparable(getattr(from_yaml, name, "<missing>")),
@@ -179,3 +135,45 @@ def test_yaml_and_code_defaults_match(model_type: str) -> None:
         for name in _schema_fields(model_type)
     }
     assert {k: v for k, v in differ.items() if v[0] != v[1]} == {}
+
+
+#: Settings a config class works out from other settings when they are not
+#: given, so the schema has no default for them.
+DERIVED_BY_THE_CONFIG_CLASS = {
+    ("cgm_jepa", "pretrained_repo_id"),  # model_path
+    ("moment", "data_config"),  # a nested config with defaults of its own
+    ("moment", "training_config"),  # likewise
+    ("toto", "max_steps"),  # 3000 unless num_epochs is given
+}
+
+
+def _derived(model_type: str, field: str) -> bool:
+    # min_segment_length is context_length + forecast_length for every model.
+    return (
+        field == "min_segment_length"
+        or (model_type, field) in DERIVED_BY_THE_CONFIG_CLASS
+    )
+
+
+@pytest.mark.parametrize("model_type", sorted(MODEL_REGISTRY))
+def test_no_default_is_written_in_the_config_class_alone(model_type: str) -> None:
+    """Where the schema has no default, the class has none either.
+
+    Otherwise the default is invisible to the schema, and the test above
+    cannot see it drift.
+    """
+    from_code = config_class(model_type)()
+    from_schema = build_model_runtime_config(model_type, {})
+    class_only = {
+        name: _comparable(getattr(from_code, name, None))
+        for name in _schema_fields(model_type)
+        if name not in from_schema and not _derived(model_type, name)
+    }
+    assert {name: v for name, v in class_only.items() if v is not None} == {}
+
+
+def test_toto_trains_for_3000_steps_unless_epochs_are_given() -> None:
+    toto = config_class("toto")
+    assert toto().max_steps == 3000
+    assert toto(num_epochs=2).max_steps is None
+    assert toto(num_epochs=2, max_steps=50).max_steps == 50

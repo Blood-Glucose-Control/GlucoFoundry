@@ -26,13 +26,11 @@ import logging
 
 from ...utils.logging_helper import info_print
 from ..autogluon_base import AutoGluonBaseModel
-from ..base.registry import ModelRegistry
 from .config import StatisticalConfig
 
 logger = logging.getLogger(__name__)
 
 
-@ModelRegistry.register("statistical")
 class StatisticalForecaster(AutoGluonBaseModel):
     """Statistical baseline forecaster (AutoARIMA / Theta / NPTS) via AutoGluon.
 

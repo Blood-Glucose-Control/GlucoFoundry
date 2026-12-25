@@ -16,13 +16,11 @@ import logging
 
 from ...utils.logging_helper import info_print
 from ..autogluon_base import AutoGluonBaseModel
-from ..base.registry import ModelRegistry
 from .config import PatchTSTConfig
 
 logger = logging.getLogger(__name__)
 
 
-@ModelRegistry.register("patchtst")
 class PatchTSTForecaster(AutoGluonBaseModel):
     """PatchTST time series forecaster using AutoGluon backend.
 
