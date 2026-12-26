@@ -23,10 +23,6 @@ from .config import MomentConfig
 # MOMENT sequence length limit (from notebook)
 MOMENT_MAX_LEN = 512
 
-# Minimum scale for optional wrapper-side per-window normalization.
-# Applied only when config.use_wrapper_normalization=True.
-NORMALIZATION_SCALE_FLOOR = 0.1
-
 
 def _optional_moment_import():
     """Import MOMENTPipeline if momentfm is installed."""
@@ -133,10 +129,6 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
         """Return whether this model supports probabilistic forecasts."""
         return False
 
-    @property
-    def _use_wrapper_normalization(self) -> bool:
-        return bool(getattr(self.config, "use_wrapper_normalization", False))
-
     def _predict(
         self,
         data: pd.DataFrame,
@@ -204,8 +196,9 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
         """Batch forecasts in a single MOMENT forward pass when possible.
 
         Contexts are packed into a shared tensor with per-sample masks so
-        patient/episode boundaries remain independent within the batch. Optional
-        wrapper-side normalization can be enabled via config.
+        patient/episode boundaries remain independent within the batch. Values
+        go to MOMENT as they are, and it normalizes them itself; a missing
+        reading is filled with its channel's mean over the context.
         """
         if self.model is None:
             raise ValueError("Model not initialized")
@@ -246,8 +239,6 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
 
         input_seq = np.zeros((batch_size, n_channels, full_len), dtype=np.float32)
         input_mask = np.zeros((batch_size, full_len), dtype=np.int64)
-        locs = np.zeros(batch_size, dtype=np.float32)
-        scales = np.ones(batch_size, dtype=np.float32)
 
         for i in range(batch_size):
             raw_len = int(context_lengths_arr[i])
@@ -256,28 +247,10 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
             if keep_len < raw_len:
                 ctx = ctx[-keep_len:, :]
 
-            if self._use_wrapper_normalization:
-                loc_vec = np.nanmean(ctx, axis=0)
-                scale_vec = np.nanstd(ctx, axis=0)
-                loc_vec = np.where(np.isnan(loc_vec), 0.0, loc_vec)
-                scale_vec = np.where(
-                    np.isnan(scale_vec) | (scale_vec < NORMALIZATION_SCALE_FLOOR),
-                    NORMALIZATION_SCALE_FLOOR,
-                    scale_vec,
-                )
-                ctx_model = ((ctx - loc_vec[None, :]) / scale_vec[None, :]).astype(
-                    np.float32
-                )
-                ctx_model = np.nan_to_num(ctx_model, nan=0.0, posinf=0.0, neginf=0.0)
-                loc = float(loc_vec[0])
-                scale = float(scale_vec[0])
-            else:
-                loc = 0.0
-                scale = 1.0
-                fill_vec = np.nanmean(ctx, axis=0)
-                fill_vec = np.where(np.isnan(fill_vec), 0.0, fill_vec)
-                finite = np.isfinite(ctx)
-                ctx_model = np.where(finite, ctx, fill_vec[None, :]).astype(np.float32)
+            fill_vec = np.nanmean(ctx, axis=0)
+            fill_vec = np.where(np.isnan(fill_vec), 0.0, fill_vec)
+            finite = np.isfinite(ctx)
+            ctx_model = np.where(finite, ctx, fill_vec[None, :]).astype(np.float32)
 
             seq_len = min(ctx_model.shape[0], max_effective_ctx)
             if seq_len <= 0:
@@ -285,8 +258,6 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
 
             input_seq[i, :, :seq_len] = ctx_model[-seq_len:, :].T
             input_mask[i, :seq_len] = 1
-            locs[i] = np.float32(loc)
-            scales[i] = np.float32(scale)
 
         x_enc = torch.tensor(input_seq, dtype=torch.float32, device=self._device)
         mask = torch.tensor(input_mask, dtype=torch.long, device=self._device)
@@ -302,8 +273,7 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
                 f"Model returned {forecast_out.shape[1]} forecast steps; expected at least {prediction_length}."
             )
 
-        preds = forecast_out * scales[:, None] + locs[:, None]
-        return preds.astype(np.float32)
+        return forecast_out.astype(np.float32)
 
     # --- Data: context/target pairs ---
     def _get_target_column(self, df: pd.DataFrame) -> str:
@@ -814,7 +784,8 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
         contexts: torch.Tensor,
         context_lens: torch.Tensor,
         targets: torch.Tensor,
-    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, int]:
+    ) -> Tuple[torch.Tensor, torch.Tensor, int]:
+        """Pack contexts for MOMENT: ``(x_enc, input_mask, forecast_len)``."""
         batch_size = contexts.shape[0]
         forecast_len = targets.shape[1]
         n_channels = contexts.shape[2]
@@ -842,20 +813,14 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
             dtype=torch.long,
             device=self._device,
         )
-        normalized_targets = targets.clone()
 
         for i in range(batch_size):
             context_len = int(effective_context_lens[i])
             context = contexts[i, -context_len:, :].float()
-            if self._use_wrapper_normalization:
-                loc = context.mean(dim=0)
-                scale = context.std(dim=0).clamp(min=NORMALIZATION_SCALE_FLOOR)
-                context = (context - loc[None, :]) / scale[None, :]
-                normalized_targets[i] = (targets[i] - loc[0]) / scale[0]
             x_enc[i, :, :context_len] = context.transpose(0, 1)
             input_mask[i, :context_len] = 1
 
-        return x_enc, input_mask, normalized_targets, forecast_len
+        return x_enc, input_mask, forecast_len
 
     def _compute_validation_loss(
         self,
@@ -872,16 +837,14 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
                 val_contexts = val_batch["context"].to(self._device)
                 val_targets = val_batch["target"].to(self._device)
                 val_context_lens = val_batch["context_len"]
-                vx_enc, v_mask, val_targets_normed, forecast_len = (
-                    self._build_forecast_inputs(
-                        val_contexts,
-                        val_context_lens,
-                        val_targets,
-                    )
+                vx_enc, v_mask, forecast_len = self._build_forecast_inputs(
+                    val_contexts,
+                    val_context_lens,
+                    val_targets,
                 )
                 val_output = self.model.forecast(x_enc=vx_enc, input_mask=v_mask)  # type: ignore[call-overload]
                 val_preds = val_output.forecast[:, 0, -forecast_len:]  # type: ignore[union-attr]
-                val_losses.append(loss_fn(val_preds, val_targets_normed).item())
+                val_losses.append(loss_fn(val_preds, val_targets).item())
         return float(np.mean(val_losses)) if val_losses else None
 
     # --- Training ---
@@ -932,12 +895,6 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
         if val_loader:
             val_dataset = cast(_ContextTargetDataset, val_loader.dataset)
             info_print(f"Validation samples: {len(val_dataset)}")
-        if self._use_wrapper_normalization:
-            info_print("Using wrapper-side per-window normalization during training")
-        else:
-            info_print(
-                "Using MOMENT internal normalization (wrapper normalization disabled)"
-            )
 
         # Set model to training mode
         self.model.train()
@@ -979,17 +936,15 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
                 context_lens = batch["context_len"]  # [B]
 
                 optimizer.zero_grad()
-                x_enc, input_mask, targets_normed, forecast_len = (
-                    self._build_forecast_inputs(
-                        contexts,
-                        context_lens,
-                        targets,
-                    )
+                x_enc, input_mask, forecast_len = self._build_forecast_inputs(
+                    contexts,
+                    context_lens,
+                    targets,
                 )
                 output = self.model.forecast(x_enc=x_enc, input_mask=input_mask)  # type: ignore[call-overload]
                 # output.forecast: [B, C, full_len] — take channel 0, last forecast_len steps
                 preds = output.forecast[:, 0, -forecast_len:]  # type: ignore[union-attr] # [B, forecast_len]
-                batch_loss = loss_fn(preds, targets_normed)
+                batch_loss = loss_fn(preds, targets)
 
                 # Backward pass
                 batch_loss.backward()
