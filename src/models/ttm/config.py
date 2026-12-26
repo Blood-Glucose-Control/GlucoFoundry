@@ -72,7 +72,7 @@ class TTMConfig(ModelConfig):
     # set. Fitting fails if the training data lacks one of them.
     covariate_cols: List[str] = field(default_factory=list)
     target_col: str = "bg_mM"
-    resolution_min: int = 5
+    interval_mins: int = 5
 
     # --- Data splitting ---
     split_config: Dict[str, float] = field(
@@ -103,8 +103,8 @@ class TTMConfig(ModelConfig):
             errors.append("batch_size must be positive")
         if self.num_epochs < 0:
             errors.append("num_epochs must be >= 0")
-        if self.resolution_min <= 0:
-            errors.append("resolution_min must be positive")
+        if self.interval_mins <= 0:
+            errors.append("interval_mins must be positive")
         if not (0 <= self.fewshot_percent <= 100):
             errors.append("fewshot_percent must be between 0 and 100")
         if self.covariate_cols is None:

@@ -119,6 +119,12 @@
       "title": "Greater Is Better",
       "type": "boolean"
     },
+    "interval_mins": {
+      "default": 5,
+      "exclusiveMinimum": 0,
+      "title": "Interval Mins",
+      "type": "integer"
+    },
     "learning_rate": {
       "default": 0.0001,
       "exclusiveMinimum": 0.0,
@@ -190,12 +196,6 @@
       ],
       "default": null,
       "title": "Prediction Filter Length"
-    },
-    "resolution_min": {
-      "default": 5,
-      "exclusiveMinimum": 0,
-      "title": "Resolution Min",
-      "type": "integer"
     },
     "save_steps": {
       "default": 2000,

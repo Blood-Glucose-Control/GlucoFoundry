@@ -63,19 +63,6 @@
       "title": "Freeze Backbone",
       "type": "boolean"
     },
-    "interval_mins": {
-      "anyOf": [
-        {
-          "exclusiveMinimum": 0,
-          "type": "integer"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": 5,
-      "title": "Interval Mins"
-    },
     "learning_rate": {
       "default": 0.0001,
       "exclusiveMinimum": 0.0,

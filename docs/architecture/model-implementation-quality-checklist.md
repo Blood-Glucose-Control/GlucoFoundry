@@ -42,7 +42,9 @@ from the base model framework unless there is a documented, necessary exception.
   and a model never adds ones its config does not list.
 - Each setting has one name in the config class, the YAML schema and the
   workflow factory: `learning_rate` (never `lr`), `forecast_length`,
-  `model_path`. Translate to a backend's own name (e.g. AutoGluon's `lr`)
+  `model_path`, `interval_mins` (the sampling interval in minutes, never
+  `resolution_min`). A model that does not read a setting does not declare
+  it. Translate to a backend's own name (e.g. AutoGluon's `lr`)
   only where the config hands it to that backend. Exception: Chronos-2 keeps
   AutoGluon's `fine_tune_lr`, `fine_tune_steps` and `fine_tune_batch_size`,
   and rejects `learning_rate` (#267).

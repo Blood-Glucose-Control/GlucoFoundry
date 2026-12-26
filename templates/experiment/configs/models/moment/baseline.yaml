@@ -14,4 +14,3 @@ num_epochs: 5
 window_stride: 96
 max_train_windows: 4096
 target_col: bg_mM
-interval_mins: 5
