@@ -5,7 +5,6 @@ from __future__ import annotations
 import ast
 import fcntl
 import json
-import logging
 import multiprocessing
 import os
 import time
@@ -182,19 +181,12 @@ def test_successive_saves_publish_new_snapshots(manager: CacheManager) -> None:
     assert first.path.is_dir()  # superseded snapshots stay until garbage collection
 
 
-def test_pre_snapshot_cache_reads_as_missing(
-    manager: CacheManager, caplog: pytest.LogCaptureFixture
-) -> None:
+def test_files_outside_a_snapshot_read_as_missing(manager: CacheManager) -> None:
     root = _root(manager)
     root.mkdir(parents=True)
     _frame(5.0).to_csv(root / "p1_full.csv")
-    cache_module._warned_legacy_roots.discard(root)
 
-    with caplog.at_level(logging.WARNING, logger=cache_module.__name__):
-        assert manager.load_processed_data(DATASET) is None
-        assert manager.load_processed_data(DATASET) is None
-    warnings = [r for r in caplog.records if "before processed snapshots" in r.message]
-    assert len(warnings) == 1  # warned once per directory
+    assert manager.load_processed_data(DATASET) is None
     assert (root / "p1_full.csv").exists()  # ignored, never deleted
 
 
