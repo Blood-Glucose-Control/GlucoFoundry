@@ -18,6 +18,7 @@ from torch.utils.data import DataLoader, Dataset
 from ...data.models import ColumnNames
 from ...utils.logging_helper import error_print, info_print
 from ..base import BaseTimeSeriesFoundationModel, TrainingBackend
+from ..base.checkpoint_helpers import CHECKPOINT_FILENAME_POLICY
 from .config import MomentConfig
 
 # MOMENT sequence length limit (from notebook)
@@ -708,9 +709,18 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
 
     # --- Checkpoints ---
     def _save_checkpoint(self, output_dir: str) -> None:
+        """Save MOMENT's own files under ``hf_model/``.
+
+        ``save_pretrained`` writes a ``config.json`` of its own and deletes any
+        that is already there, so it gets a directory to itself: ``output_dir``'s
+        ``config.json`` is this wrapper's.
+        """
         if self.model is not None and hasattr(self.model, "save_pretrained"):
-            self.model.save_pretrained(output_dir)  # type: ignore[call-overload]
-            info_print(f"Moment checkpoint saved to {output_dir}")
+            hf_model_dir = os.path.join(
+                output_dir, CHECKPOINT_FILENAME_POLICY.moment_hf_model_dir
+            )
+            self.model.save_pretrained(hf_model_dir)  # type: ignore[call-overload]
+            info_print(f"Moment checkpoint saved to {hf_model_dir}")
 
     def _load_checkpoint(self, model_dir: str) -> None:
         MOMENTPipeline = _optional_moment_import()
@@ -741,8 +751,17 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
             model.load_state_dict(state, strict=True)
             self.model = model
         else:
-            # HuggingFace-style directory
-            self.model = cast(Any, MOMENTPipeline.from_pretrained(model_dir))
+            # Saved by save(): MOMENT's own files are under hf_model/
+            hf_model_dir = os.path.join(
+                model_dir, CHECKPOINT_FILENAME_POLICY.moment_hf_model_dir
+            )
+            if not os.path.isdir(hf_model_dir):
+                # from_pretrained would take a missing path for a model id.
+                raise FileNotFoundError(
+                    f"No MOMENT checkpoint in {model_dir}: expected "
+                    f"best_model.pt, final_model.pt or {hf_model_dir}"
+                )
+            self.model = cast(Any, MOMENTPipeline.from_pretrained(hf_model_dir))
 
         model = cast(Any, self.model)
         model.init()
