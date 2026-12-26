@@ -212,7 +212,6 @@ class MomentModelConfigSchema(BaseConfigSchema):
     dropout: float = Field(default=0.1, ge=0.0, le=1.0)
     mask_ratio: float = Field(default=0.15, ge=0.0, le=1.0)
     covariate_cols: list[str] = Field(default_factory=list)
-    use_wrapper_normalization: bool = Field(default=False)
     target_col: Optional[str] = Field(default="bg_mM")
     window_stride: Optional[int] = Field(default=None, gt=0)
     max_train_windows: int = Field(default=2048, gt=0)

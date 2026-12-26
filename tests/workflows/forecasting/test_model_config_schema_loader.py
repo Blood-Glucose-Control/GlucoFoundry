@@ -278,7 +278,6 @@ def test_moment_model_config_validates_via_schema_loader() -> None:
 
     assert loaded["model_type"] == "moment"
     assert loaded["model_path"] == "AutonLab/MOMENT-1-small"
-    assert loaded["use_wrapper_normalization"] is False
     assert loaded["covariate_cols"] == []
 
 

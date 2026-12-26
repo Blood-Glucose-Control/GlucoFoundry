@@ -3,7 +3,6 @@ model_path: "AutonLab/MOMENT-1-small"
 training_mode: "fine_tune"
 context_length: 512
 forecast_length: 96
-use_wrapper_normalization: false
 covariate_cols: []
 
 learning_rate: 1.0e-4

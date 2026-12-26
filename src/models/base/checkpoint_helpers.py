@@ -43,6 +43,7 @@ class CheckpointFilenamePolicy:
         "model.pt/preprocessor.pkl",
     )
     timesfm_artifacts: tuple[str, str] = ("hf_model", "timesfm_config.json")
+    moment_hf_model_dir: str = "hf_model"
     toto_artifacts: tuple[str, str] = ("toto_backbone.pt", "toto_checkpoint.json")
 
 
