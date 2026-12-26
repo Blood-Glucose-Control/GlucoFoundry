@@ -99,9 +99,6 @@ Writers:
 - `save_full_processed_data(dataset, data)` writes the `patient_parquet`
   layout (below). It raises on empty data, and it rejects patient ids that
   cannot be file names.
-- `layout="patient_csv"` writes one CSV per patient (`<patient_id>_full.csv`),
-  the format used before #196. It is kept for benchmark comparisons, and
-  `load_processed_data` reads either layout.
 - `save_patient_tables(snapshot, key, ...)` and `load_patient_tables(snapshot,
   key)` store the derived demographics and attribute tables under
   `<snapshot>/patient_tables/<key>/`. Tables live with the snapshot they were
@@ -129,11 +126,10 @@ frame per patient, so:
   (`Int8`, `boolean`, `Float64`, ...), which Arrow reads back as NumPy ones;
 - text columns come back in the running pandas version's string dtype
   (`object` under pandas 2, `str` under pandas 3);
-- the index is a `DatetimeIndex` named `datetime`, normalised as the CSV cache
-  did it;
-- patients come back in the same order as from the CSV cache, which sorted by
-  `<patient_id>_full.csv`. Patient holdout selection samples from this order,
-  so cached splits do not change.
+- the index is a `DatetimeIndex` named `datetime`;
+- patients come back sorted by `<patient_id>_full.csv`, so `p10` comes before
+  `p1`. Patient holdout selection samples from this order, and every dataset's
+  holdout patients were drawn from it.
 
 Two patients whose shared column has incompatible types (numbers in one, text
 in the other) go into separate files. The writer rejects frames it cannot store
@@ -143,8 +139,8 @@ names above, and `object` columns that mix numbers and text.
 With `keep_columns`, only those columns (plus the index) are read from disk.
 
 At 100k synthetic patients (`scripts/data_processing/bench_loader_scaling.py`),
-the batched layout saves in 37 s instead of 137 s and loads in 23 s instead
-of 218 s. It uses 30 files (248 MB) instead of 100,001 (1.8 GB).
+a save takes 37 s and a load 23 s, in 30 files (248 MB). The one-CSV-per-patient
+layout this replaced (#240) took 137 s and 218 s, in 100,001 files (1.8 GB).
 
 No code outside `CacheManager` builds a processed path;
 `tests/cache_manager/test_processed_snapshots.py` scans `src/`, `experiments/`
