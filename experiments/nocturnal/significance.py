@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
 import numpy as np
 
+from experiments.nocturnal._old_runs import refuse_old_run
 from experiments.nocturnal.covariates import run_model_label
 from src.data.demographics import (
     CANONICAL_DEMOGRAPHICS,
@@ -146,7 +147,8 @@ def load_episode_metrics(
     ``model`` and ``dataset`` labels) and ``episodes.parquet`` (one row per episode
     with ``patient_id``, ``anchor`` and scalar metrics). Runs missing either file,
     the labels, or ``metric`` are skipped with a warning so one bad run never
-    breaks the analysis.
+    breaks the analysis. A run in an old format is not skipped: it stops the
+    load (see :mod:`experiments.nocturnal._old_runs`).
 
     With ``include_demographics=True``, each run's optional
     ``demographics.parquet`` is left-joined one-to-one on ``(patient_id, anchor)``.
@@ -158,6 +160,9 @@ def load_episode_metrics(
         A pandas DataFrame with columns ``model``, ``dataset``, ``patient_id``,
         ``anchor`` and the metric column (e.g. ``rmse``), plus any requested
         demographic columns available across the runs.
+
+    Raises:
+        OldRunError: When a run directory is in an old format.
     """
     frame, _ = _load_episode_metrics_with_skips(
         run_dirs, metric=metric, include_demographics=include_demographics
@@ -184,6 +189,7 @@ def _load_episode_metrics_with_skips(
 
     for run_dir in run_dirs:
         run_dir = Path(run_dir)
+        refuse_old_run(run_dir)
         summary_path = run_dir / _SUMMARY_FILENAME
         episodes_path = run_dir / _EPISODES_FILENAME
         if not summary_path.is_file() or not episodes_path.is_file():
@@ -214,7 +220,7 @@ def _load_episode_metrics_with_skips(
         model, dataset = run_model_label(summary), summary.get("dataset")
         if model is None or dataset is None:
             log.warning(
-                "skipping %s: results_summary.json lacks model/dataset", run_dir
+                "skipping %s: results_summary.json lacks model or dataset", run_dir
             )
             skip(run_dir, "missing_labels")
             continue

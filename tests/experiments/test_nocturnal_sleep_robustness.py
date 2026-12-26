@@ -186,7 +186,7 @@ def test_load_sleep_metrics_reads_and_skips(tmp_path) -> None:
         rd = tmp_path / name
         rd.mkdir()
         (rd / "results_summary.json").write_text(
-            json.dumps({"model": "A", "dataset": "d1"})
+            json.dumps({"model": "A", "dataset": "d1", "input_set": "glucose"})
         )
         pd.DataFrame(
             {
@@ -200,7 +200,7 @@ def test_load_sleep_metrics_reads_and_skips(tmp_path) -> None:
     legacy = tmp_path / "run_legacy"
     legacy.mkdir()
     (legacy / "results_summary.json").write_text(
-        json.dumps({"model": "A", "dataset": "d1"})
+        json.dumps({"model": "A", "dataset": "d1", "input_set": "glucose"})
     )
     pd.DataFrame({"patient_id": ["p1"], "rmse": [9.0]}).to_parquet(
         legacy / "episodes.parquet"
@@ -226,7 +226,7 @@ def test_load_sleep_metrics_preserves_missing_quiet(tmp_path) -> None:
     rd = tmp_path / "run_na"
     rd.mkdir()
     (rd / "results_summary.json").write_text(
-        json.dumps({"model": "A", "dataset": "d1"})
+        json.dumps({"model": "A", "dataset": "d1", "input_set": "glucose"})
     )
     pd.DataFrame(
         {
