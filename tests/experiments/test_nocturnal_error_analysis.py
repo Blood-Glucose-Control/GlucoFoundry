@@ -49,7 +49,8 @@ def _write_run(
     run_dir = tmp_path / name
     run_dir.mkdir()
     (run_dir / "results_summary.json").write_text(
-        json.dumps({"model": model, "dataset": dataset}), encoding="utf-8"
+        json.dumps({"model": model, "dataset": dataset, "input_set": "glucose"}),
+        encoding="utf-8",
     )
     if policy is not None:
         (run_dir / "run_manifest.json").write_text(

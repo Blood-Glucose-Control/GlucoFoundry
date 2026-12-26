@@ -18,8 +18,7 @@ import optuna
 
 from experiments.example.data import TARGET_COL
 from experiments.example.eval import evaluate
-from src.models.base.registry import ModelRegistry
-from src.models.baselines import BaselinesConfig
+from src.models.baselines import BaselinesConfig, BaselinesForecaster
 
 
 def build_objective(
@@ -41,7 +40,7 @@ def build_objective(
 
     def objective(trial: optuna.Trial) -> float:
         params = bounds.suggest(trial)
-        model = ModelRegistry.get("baselines")(
+        model = BaselinesForecaster(
             BaselinesConfig(
                 model_name="linear",
                 context_length=context_length,

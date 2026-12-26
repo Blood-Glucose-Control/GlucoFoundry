@@ -129,6 +129,26 @@ experiment cleanly.
 - **Configure Pylance via `pyrightconfig.json`**, not VS Code
   `diagnosticSeverityOverrides`.
 
+### No backward compatibility before 1.0
+
+GlucoFoundry has no 1.0 release, so there are no old configs, checkpoints,
+caches or run outputs to keep working.
+
+- **Change the pattern everywhere.** When a name, format or interface changes,
+  update every use of it in the same pull request: code, configs, tests and
+  docs.
+- **Don't support the old one.** No aliases, deprecated wrappers, fallbacks for
+  older files, or code that translates the old form into the new one.
+- **Old inputs fail with a clear message.** A config, cache or run written
+  before the change should raise an error that names what to change or rebuild,
+  not be partly read.
+- **Wrong results are fixed, not preserved.** If a change shows that earlier
+  output was wrong, correct it and say in the pull request what has to be
+  rebuilt.
+
+This does not cover shims for third-party packages, or checks that reject bad
+input.
+
 ## Running CI checks locally
 
 Every pull request to `main` must pass the **"You shall not pass"** workflow

@@ -17,12 +17,12 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 from pathlib import Path
 from typing import Any, Sequence
 
 import numpy as np
 
+from experiments.nocturnal._old_runs import refuse_old_run
 from experiments.nocturnal.covariates import run_model_label
 from src.evaluation.stats import spearman_rank_corr
 
@@ -56,18 +56,25 @@ def load_anchor_metrics(run_dirs: Sequence[str | Path], *, metric: str = "rmse")
 
     Each run directory must hold ``results_summary.json`` (providing ``model``,
     ``dataset`` and the sweep ``anchor`` label, e.g. ``"2230"``/``"meal"``) and
-    ``episodes.parquet`` (``patient_id`` + the metric). Runs missing files/labels,
-    the metric, or with unreadable artifacts are skipped with a warning.
+    ``episodes.parquet`` (``patient_id`` + the metric). Runs missing files, the
+    model or dataset label, the metric, or with unreadable artifacts are skipped
+    with a warning. A run whose summary has no ``anchor`` or no ``input_set``
+    was written before the evaluation recorded them. It is not skipped and the
+    anchor is not guessed from the run directory's name: it stops the load.
 
     Returns:
         A pandas DataFrame with columns ``model``, ``dataset``, ``anchor``,
         ``patient_id`` and the metric column.
+
+    Raises:
+        OldRunError: When a run directory is in an old format.
     """
     import pandas as pd
 
     frames: list[Any] = []
     for run_dir in run_dirs:
         run_dir = Path(run_dir)
+        refuse_old_run(run_dir, fields=("input_set", "anchor"))
         summary_path = run_dir / _SUMMARY_FILENAME
         episodes_path = run_dir / _EPISODES_FILENAME
         if not summary_path.is_file() or not episodes_path.is_file():
@@ -94,16 +101,9 @@ def load_anchor_metrics(run_dirs: Sequence[str | Path], *, metric: str = "rmse")
             summary.get("dataset"),
             summary.get("anchor"),
         )
-        if anchor is None:
-            # Fallback: infer the label from the run-dir name (``..._a2230`` /
-            # ``..._ameal``), so the loader also works for runs that predate the
-            # anchor metadata field or whose key is missing.
-            match = re.search(r"_a([A-Za-z0-9]+)$", run_dir.name)
-            if match:
-                anchor = match.group(1)
         if model is None or dataset is None or anchor is None:
             log.warning(
-                "skipping %s: results_summary.json lacks model/dataset/anchor", run_dir
+                "skipping %s: results_summary.json lacks model or dataset", run_dir
             )
             continue
         if "patient_id" not in episodes.columns or metric not in episodes.columns:

@@ -241,7 +241,8 @@ def test_bucket_from_covariates(mode: str, cov_cols, expected: str) -> None:
 @pytest.mark.parametrize(
     ("summary", "expected"),
     [
-        ({"model": "tft"}, "tft"),  # older run without input_set
+        # A run from before input_set has no label: its arm is unknown.
+        ({"model": "tft"}, None),
         ({"model": "tft", "input_set": "glucose"}, "tft"),
         ({"model": "tft", "input_set": "iob_cob"}, "tft+iob_cob"),
         ({"model": "chronos2", "input_set": "iob"}, "chronos2+iob"),

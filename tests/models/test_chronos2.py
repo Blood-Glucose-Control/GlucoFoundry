@@ -14,7 +14,6 @@ Run:
 """
 # pyright: reportMissingImports=false
 
-import json
 import os
 import tempfile
 
@@ -117,17 +116,6 @@ class TestChronos2:
         cfg_no_ckpt = Chronos2Config(training_mode="fine_tune")
         hp_no_ckpt = cfg_no_ckpt.get_autogluon_hyperparameters()
         assert "fine_tune_trainer_kwargs" not in hp_no_ckpt["Chronos2"]
-
-        # Factory routing — pipeline depends on this
-        from src.models.base.base_model import create_model_from_config
-
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
-            json.dump({"model_type": "chronos2"}, f)
-            tmp = f.name
-        try:
-            assert isinstance(create_model_from_config(tmp), Chronos2Forecaster)
-        finally:
-            os.unlink(tmp)
 
     def test_flat_df_to_patient_dict(self):
         """Registry flat df → patient dict. Regression: float 1.0 → key "1" not "1.0"."""

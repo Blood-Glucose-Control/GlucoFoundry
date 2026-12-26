@@ -11,7 +11,6 @@ import pytest
 
 pytest.importorskip("autogluon.timeseries")
 
-from src.models.base.registry import ModelRegistry  # noqa: E402
 from src.models.patchtst import PatchTSTConfig, PatchTSTForecaster  # noqa: E402
 
 
@@ -51,10 +50,6 @@ class TestPatchTSTConfig:
 
 
 class TestPatchTSTForecaster:
-    def test_registry_registration(self):
-        cls = ModelRegistry.get("patchtst")
-        assert cls is PatchTSTForecaster
-
     def test_config_class(self):
         assert PatchTSTForecaster.config_class is PatchTSTConfig
 

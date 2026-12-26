@@ -23,6 +23,7 @@ import copy
 import json
 import logging
 import os
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -42,6 +43,8 @@ from src.workflows.hpo.budget import (
 
 logger = logging.getLogger(__name__)
 
+# "sqlite://", "postgresql+psycopg2://", ...: what an RDB storage URL starts with.
+_URL_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
 
 # A family-provided objective factory:
 #   (config, data, bounds, gpu_label, metric_names, is_multi) -> objective callable
@@ -147,14 +150,25 @@ def _ensure_storage_dir(storage: str) -> None:
 def _resolve_journal_path(storage: str) -> Path:
     """Map the configured ``storage`` location to a JournalStorage log file path.
 
-    Accepts a plain filesystem path, a ``journal:///`` URL, or a legacy
-    ``sqlite:///foo.db`` URL (mapped to a sibling ``foo.journal`` so existing
-    configs keep working under the journal default).
+    Accepts a plain filesystem path or a ``journal:///`` URL.
+
+    Raises:
+        ValueError: When ``storage`` is a URL of another scheme, such as
+            ``sqlite:///foo.db``. A database URL belongs to the ``rdb`` backend
+            and is not rewritten to a journal path.
     """
-    if storage.startswith("sqlite:///"):
-        return Path(storage[len("sqlite:///") :]).with_suffix(".journal")
     if storage.startswith("journal:///"):
         return Path(storage[len("journal:///") :])
+    scheme = _URL_SCHEME_RE.match(storage)
+    if scheme:
+        # Name the scheme only: a database URL can carry a password.
+        raise ValueError(
+            f"storage is a {scheme.group(0)!r} URL, but storage_backend is "
+            "'journal', which takes a file path (for example "
+            "results/optuna/study.journal). Give a journal path, or set "
+            "storage_backend to 'rdb' (--storage-backend rdb) if the URL is a "
+            "database."
+        )
     return Path(storage)
 
 
@@ -209,8 +223,8 @@ def _build_storage(config: Dict[str, Any]):
     ``storage_backend`` is ``"journal"`` by default (parallel-safe file lock);
     set it to ``"rdb"`` for the heartbeat/auto-retry RDB backend. ``storage``
     is the location: an RDB URL for ``rdb`` (e.g. ``sqlite:///x.db``), or a
-    journal log path for ``journal`` (a ``sqlite:///x.db`` URL maps to
-    ``x.journal``).
+    journal log path for ``journal``. A database URL given to ``journal`` is an
+    error.
     """
     backend = str(config.get("storage_backend", "journal")).lower()
     if backend in ("journal", "file"):

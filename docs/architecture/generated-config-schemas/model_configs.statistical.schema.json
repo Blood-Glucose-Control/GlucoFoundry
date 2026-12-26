@@ -154,17 +154,10 @@
       "type": "string"
     },
     "time_limit": {
-      "anyOf": [
-        {
-          "exclusiveMinimum": 0,
-          "type": "integer"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "title": "Time Limit"
+      "default": 7200,
+      "exclusiveMinimum": 0,
+      "title": "Time Limit",
+      "type": "integer"
     },
     "training_mode": {
       "default": "from_scratch",

@@ -33,7 +33,8 @@ def _write_run(
     run_dir = tmp_path / name
     run_dir.mkdir()
     (run_dir / "results_summary.json").write_text(
-        json.dumps({"model": model, "dataset": dataset}), encoding="utf-8"
+        json.dumps({"model": model, "dataset": dataset, "input_set": "glucose"}),
+        encoding="utf-8",
     )
     if predictions is None:
         predictions = np.array([[3.7, 4.2], [3.85, 4.3], [3.95, 4.2], [4.0, 4.5]])

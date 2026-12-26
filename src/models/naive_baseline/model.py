@@ -21,13 +21,11 @@ import logging
 
 from ...utils.logging_helper import info_print
 from ..autogluon_base import AutoGluonBaseModel
-from ..base.registry import ModelRegistry
 from .config import NaiveBaselineConfig
 
 logger = logging.getLogger(__name__)
 
 
-@ModelRegistry.register("naive_baseline")
 class NaiveBaselineForecaster(AutoGluonBaseModel):
     """Naive / Average baseline forecaster using AutoGluon backend.
 
