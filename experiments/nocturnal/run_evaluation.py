@@ -64,6 +64,7 @@ from experiments.nocturnal.storage import (
     write_episode_demographics,
     write_nocturnal_results,
 )
+from src.config.schemas import MODEL_REGISTRY
 from src.data.utils import get_patient_column
 from src.data.versioning.dataset_registry import DatasetRegistry
 from src.experiments.registry import get_experiment_paths
@@ -179,26 +180,7 @@ def parse_arguments() -> argparse.Namespace:
         "--model",
         type=str,
         default="ttm",
-        choices=[
-            "sundial",
-            "ttm",
-            "chronos2",
-            "moirai",
-            "moment",
-            "timegrad",
-            "timesfm",
-            "tide",
-            "toto",
-            "naive_baseline",
-            "statistical",
-            "deepar",
-            "patchtst",
-            "tft",
-            "tsmixer",
-            "gbm",
-            "moirai2",
-            "timesfm3",
-        ],
+        choices=sorted(MODEL_REGISTRY),
         help="Model type to use for evaluation",
     )
     parser.add_argument(
@@ -495,15 +477,16 @@ def main() -> int:
     )
     log_file = setup_file_logging(output_path, "nocturnal_evaluation.log")
 
-    # Load config from file if provided
+    # explicit_config holds only the settings the YAML writes, and is what the
+    # model is built or loaded with: the factory fills in the rest for a new
+    # model, and a checkpoint keeps its own config. config_dict is the run's
+    # record, with the schema's defaults when a new model is built.
     config_dict: Dict[str, Any] = {}
     explicit_config: Dict[str, Any] = {}
     if args.model_config:
         explicit_config = load_model_config_from_yaml(
             args.model_config, model_type=args.model, explicit_only=True
         )
-        # A checkpoint already has a config: only settings the YAML makes may
-        # override it, never the schema's defaults.
         config_dict = (
             explicit_config
             if args.checkpoint
@@ -511,14 +494,11 @@ def main() -> int:
         )
 
     try:
-        # Prepare model kwargs — pop model_type to avoid collision with the
-        # positional argument in create_model_and_config()
         model_kwargs = {
-            **config_dict,
+            **explicit_config,
             "context_length": args.context_length,
             "forecast_length": args.forecast_length,
         }
-        model_kwargs.pop("model_type", None)
 
         requested_covariates = resolve_requested_covariates(
             args.covariate_cols,

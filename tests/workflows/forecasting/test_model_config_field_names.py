@@ -4,8 +4,8 @@ Covariates are ``covariate_cols`` and the target is ``target_col`` for every
 model, in both the YAML schema and the runtime config class. The older
 ``input_features`` / ``target_features`` names are gone, without aliases.
 
-Config classes come from the model registry, which imports them without the
-models' own packages, so every model is checked in any venv.
+Config classes are imported without the models' own packages, so every model
+is checked in any venv.
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ from src.config.schemas.model_configs import (
     build_model_runtime_config,
 )
 from src.data.models import ColumnNames
+from tests.stand_in_models import config_class
 
 #: Models that consume past covariates.
 COVARIATE_MODELS = sorted(
@@ -30,10 +31,6 @@ COVARIATE_MODELS = sorted(
     for name, props in MODEL_PROPERTIES.items()
     if props["supports_past_covariates"]
 )
-
-
-def config_class(model_type: str) -> type:
-    return MODEL_REGISTRY[model_type].config_class()
 
 
 def _schema_fields(model_type: str) -> dict[str, Any]:
@@ -126,8 +123,6 @@ def test_yaml_and_code_defaults_match(model_type: str) -> None:
 
     The YAML path validates through the schema and builds the config class
     from the result, so every schema default must equal the class default.
-    Settings the schema leaves as ``None`` are left to the class, which may
-    derive them (e.g. ``min_segment_length``).
     """
     cls = config_class(model_type)
     from_code = cls()
@@ -140,6 +135,48 @@ def test_yaml_and_code_defaults_match(model_type: str) -> None:
         for name in _schema_fields(model_type)
     }
     assert {k: v for k, v in differ.items() if v[0] != v[1]} == {}
+
+
+#: Settings a config class works out from other settings when they are not
+#: given, so the schema has no default for them.
+DERIVED_BY_THE_CONFIG_CLASS = {
+    ("cgm_jepa", "pretrained_repo_id"),  # model_path
+    ("moment", "data_config"),  # a nested config with defaults of its own
+    ("moment", "training_config"),  # likewise
+    ("toto", "max_steps"),  # 3000 unless num_epochs is given
+}
+
+
+def _derived(model_type: str, field: str) -> bool:
+    # min_segment_length is context_length + forecast_length for every model.
+    return (
+        field == "min_segment_length"
+        or (model_type, field) in DERIVED_BY_THE_CONFIG_CLASS
+    )
+
+
+@pytest.mark.parametrize("model_type", sorted(MODEL_REGISTRY))
+def test_no_default_is_written_in_the_config_class_alone(model_type: str) -> None:
+    """Where the schema has no default, the class has none either.
+
+    Otherwise the default is invisible to the schema, and the test above
+    cannot see it drift.
+    """
+    from_code = config_class(model_type)()
+    from_schema = build_model_runtime_config(model_type, {})
+    class_only = {
+        name: _comparable(getattr(from_code, name, None))
+        for name in _schema_fields(model_type)
+        if name not in from_schema and not _derived(model_type, name)
+    }
+    assert {name: v for name, v in class_only.items() if v is not None} == {}
+
+
+def test_toto_trains_for_3000_steps_unless_epochs_are_given() -> None:
+    toto = config_class("toto")
+    assert toto().max_steps == 3000
+    assert toto(num_epochs=2).max_steps is None
+    assert toto(num_epochs=2, max_steps=50).max_steps == 50
 
 
 # --- One name for the sampling interval (#267) ------------------------------

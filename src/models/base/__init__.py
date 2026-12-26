@@ -9,7 +9,6 @@ from .base_model import (
     BaseTimeSeriesFoundationModel,
     ModelConfig,
     TrainingBackend,
-    create_model_from_config,
 )
 
 __all__ = [
@@ -17,6 +16,4 @@ __all__ = [
     "BaseTimeSeriesFoundationModel",
     "ModelConfig",
     "TrainingBackend",
-    # Factory functions
-    "create_model_from_config",
 ]

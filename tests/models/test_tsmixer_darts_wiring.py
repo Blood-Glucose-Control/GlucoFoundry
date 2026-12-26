@@ -5,10 +5,11 @@ from pathlib import Path
 
 def test_tsmixer_is_registered() -> None:
     from src.config.schemas.model_configs import MODEL_REGISTRY
+    from tests.stand_in_models import config_class
 
     entry = MODEL_REGISTRY["tsmixer"]
     assert entry.forecaster == "src.models.tsmixer.model:TSMixerForecaster"
-    assert entry.config == "src.models.tsmixer.config:TSMixerConfig"
+    assert config_class("tsmixer").__name__ == "TSMixerConfig"
 
 
 def test_tsmixer_covariate_capability() -> None:

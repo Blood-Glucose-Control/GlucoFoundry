@@ -11,10 +11,7 @@ class TimeGradConfig(ModelConfig):
     (not a foundation model) and requires the pytorchts library.
     """
 
-    # Parameters specific to TimeGrad that should not be passed to the parent
-    # ModelConfig dataclass. This includes both TimeGrad-specific params and
-    # data/feature config keys that are handled at the pipeline level (not stored
-    # in ModelConfig) but may arrive via config.extra_config from a YAML file.
+    # TimeGrad's own settings, which the parent ModelConfig does not take.
     TIMEGRAD_PARAMS = {
         # TimeGrad-specific
         "diff_steps",

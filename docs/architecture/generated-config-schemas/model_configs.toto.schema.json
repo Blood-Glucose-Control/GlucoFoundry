@@ -94,17 +94,10 @@
       "type": "string"
     },
     "num_epochs": {
-      "anyOf": [
-        {
-          "minimum": 0,
-          "type": "integer"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "title": "Num Epochs"
+      "default": 0,
+      "minimum": 0,
+      "title": "Num Epochs",
+      "type": "integer"
     },
     "num_samples": {
       "anyOf": [
