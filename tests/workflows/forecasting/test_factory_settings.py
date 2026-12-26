@@ -33,6 +33,7 @@ from src.workflows.forecasting.modeling import (
     load_model,
     load_model_config_from_yaml,
 )
+from tests.stand_in_models import StandInForecaster, use_stand_in_forecasters
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 MODEL_TYPES = sorted(MODEL_REGISTRY)
@@ -40,6 +41,21 @@ MODEL_TYPES = sorted(MODEL_REGISTRY)
 _MOIRAI_PAST = {"covariate_cols": ["iob"], "past_covariate_dim": 1}
 _MOIRAI_KNOWN = {"known_covariate_cols": ["iob"], "known_covariate_dim": 1}
 _TIDE_HIDDEN = {"encoder_hidden_dim": 128, "decoder_hidden_dim": 128}
+
+#: Every key of MOMENT's two nested configs, each changed from its default.
+MOMENT_TRAINING = {
+    "freeze_backbone": True,
+    "use_tracking_callback": False,
+    "find_optimal_lr": True,
+    "loss_function": "mae",
+    "scaler_type": "minmax",
+}
+MOMENT_DATA = {
+    "split_config": {"train": 0.8, "val": 0.1, "test": 0.1},
+    "num_input_channels": 3,
+    "num_output_channels": 2,
+    "prediction_filter_length": 48,
+}
 
 #: Settings for the fields whose value cannot be changed on its own.
 EXAMPLES: dict[tuple[str, str], dict[str, Any]] = {
@@ -54,8 +70,8 @@ EXAMPLES: dict[tuple[str, str], dict[str, Any]] = {
             ("known_covariate_dim", _MOIRAI_KNOWN),
         )
     },
-    ("moment", "training_config"): {"training_config": {"scaler_type": "minmax"}},
-    ("moment", "data_config"): {"data_config": {"num_input_channels": 3}},
+    ("moment", "training_config"): {"training_config": MOMENT_TRAINING},
+    ("moment", "data_config"): {"data_config": MOMENT_DATA},
     ("tide", "encoder_hidden_dim"): _TIDE_HIDDEN,
     ("tide", "decoder_hidden_dim"): _TIDE_HIDDEN,
     ("ttm", "split_config"): {"split_config": {"train": 0.8, "val": 0.1, "test": 0.1}},
@@ -77,28 +93,9 @@ SETTINGS = [
 ]
 
 
-class StandInForecaster:
-    """Takes the place of a model class, which needs the model's packages."""
-
-    def __init__(self, config: Any) -> None:
-        self.config = config
-        self.checkpoint: str | None = None
-
-    @classmethod
-    def load(cls, checkpoint: str, config: Any = None) -> "StandInForecaster":
-        loaded = cls(config)
-        loaded.checkpoint = checkpoint
-        return loaded
-
-
 @pytest.fixture(autouse=True)
 def _stand_in_forecasters(monkeypatch: pytest.MonkeyPatch) -> None:
-    for model_type, entry in MODEL_REGISTRY.items():
-        monkeypatch.setitem(
-            MODEL_REGISTRY,
-            model_type,
-            entry._replace(forecaster=f"{__name__}:StandInForecaster"),
-        )
+    use_stand_in_forecasters(monkeypatch)
 
 
 def _schema_fields(model_type: str) -> dict[str, Any]:
@@ -125,7 +122,13 @@ def _candidates(annotation: Any, default: Any) -> Iterator[Any]:
     elif annotation is str:
         yield from ("iob", "from_scratch", "fine_tune")
     elif origin is list:
-        yield {str: ["iob"], int: [3], float: [0.25, 0.5, 0.75]}[args[0]]
+        # Several elements, the strings out of order: a list kept sorted or cut
+        # to its first element is a setting lost.
+        yield from {
+            str: (["iob", "cob"], ["iob"]),
+            int: ([5, 3], [3]),
+            float: ([0.25, 0.5, 0.75],),
+        }[args[0]]
     elif origin is dict:
         yield {"x": 1}
 
@@ -179,11 +182,10 @@ def _kept(config: Any, field: str) -> Any:
 def test_a_given_setting_reaches_the_model(model_type: str, field: str) -> None:
     """No schema field is accepted and then ignored."""
     settings = _changed_settings(model_type, field)
-    expected = build_model_runtime_config(model_type, settings)[field]
 
     config = create_model(model_type, settings).config
 
-    assert _holds(_kept(config, field), expected), _kept(config, field)
+    assert _holds(_kept(config, field), settings[field]), _kept(config, field)
 
 
 @pytest.mark.parametrize("model_type", MODEL_TYPES)
@@ -206,12 +208,26 @@ def test_a_setting_given_as_none_counts_as_not_given(model_type: str) -> None:
     config = create_model(model_type, {"context_length": None}).config
     assert config.context_length == default
 
+    _, config = create_model_and_config(model_type, context_length=None)
+    assert config.context_length == default
+
 
 @pytest.mark.parametrize("model_type", MODEL_TYPES)
 def test_an_undeclared_setting_is_an_error(model_type: str) -> None:
     """An unknown setting fails; it is never ignored or translated."""
     with pytest.raises(ValueError, match="not_a_setting"):
         create_model(model_type, {"not_a_setting": 1})
+
+
+@pytest.mark.parametrize("model_type", MODEL_TYPES)
+def test_settings_given_with_a_checkpoint_are_validated(model_type: str) -> None:
+    """Also for a model that keeps the config saved with its checkpoint."""
+    with pytest.raises(ValueError, match="not_a_setting"):
+        create_model_and_config(model_type, checkpoint="/a/checkpoint", not_a_setting=1)
+    with pytest.raises(ValueError, match="context_length"):
+        create_model_and_config(
+            model_type, checkpoint="/a/checkpoint", context_length="long"
+        )
 
 
 def test_an_unknown_model_type_names_the_known_ones() -> None:
@@ -261,11 +277,14 @@ def test_every_model_yaml_builds_its_model(yaml_path: Path) -> None:
 def test_load_model_passes_a_config_only_where_the_model_takes_one(
     model_type: str,
 ) -> None:
-    model = load_model(model_type, "/a/checkpoint", {"context_length": 144})
+    settings = {"context_length": 144, "forecast_length": 48}
+
+    model = load_model(model_type, "/a/checkpoint", settings)
 
     assert model.checkpoint == "/a/checkpoint"
     if MODEL_REGISTRY[model_type].load_with_config:
-        assert model.config.context_length == 144
+        assert vars(model.config) == vars(create_model(model_type, settings).config)
+        assert model.config.forecast_length == 48
     else:
         assert model.config is None
 
@@ -290,6 +309,21 @@ def test_a_pretrained_model_is_built_zero_shot(model_type: str) -> None:
 
 
 @pytest.mark.parametrize("model_type", ZERO_SHOT_MODELS)
+@pytest.mark.parametrize("field", ["learning_rate", "use_cpu", "fp16"])
+def test_a_zero_shot_model_keeps_its_other_settings(
+    model_type: str, field: str
+) -> None:
+    """Only the zero-shot settings are fixed; nothing else given is dropped."""
+    if field not in _schema_fields(model_type):
+        pytest.skip(f"{model_type} has no {field}")
+    settings = _changed_settings(model_type, field)
+
+    _, config = create_model_and_config(model_type, **settings)
+
+    assert _kept(config, field) == settings[field]
+
+
+@pytest.mark.parametrize("model_type", ZERO_SHOT_MODELS)
 def test_a_zero_shot_model_predicts_in_large_batches(model_type: str) -> None:
     """Prediction, unlike training, has one batch size for every model."""
     if "batch_size" not in _schema_fields(model_type):
@@ -307,6 +341,26 @@ def test_a_model_to_be_trained_keeps_its_own_settings(model_type: str) -> None:
     for field in ("batch_size", "training_mode", "num_epochs"):
         if field in defaults:
             assert _kept(config, field) == defaults[field], field
+
+
+LOADED_WITH_A_CONFIG = [m for m in MODEL_TYPES if MODEL_REGISTRY[m].load_with_config]
+
+
+@pytest.mark.parametrize("model_type", LOADED_WITH_A_CONFIG)
+def test_a_checkpoint_is_loaded_with_the_given_settings(model_type: str) -> None:
+    """With the inference batch size unless one is given."""
+    _, config = create_model_and_config(
+        model_type, checkpoint="/a/checkpoint", context_length=144
+    )
+    assert config.context_length == 144
+    if "batch_size" not in _schema_fields(model_type):
+        return
+    assert config.batch_size == INFERENCE_BATCH_SIZE
+
+    _, config = create_model_and_config(
+        model_type, checkpoint="/a/checkpoint", batch_size=16
+    )
+    assert config.batch_size == 16
 
 
 def test_a_checkpoint_keeps_its_trained_lengths(
@@ -340,6 +394,11 @@ def test_a_checkpoint_keeps_its_trained_lengths(
     )
     assert config.forecast_length == 72
 
+    _, config = create_model_and_config(
+        "chronos2", checkpoint="/a/checkpoint", batch_size=None
+    )
+    assert config.batch_size == 64
+
 
 # --- Nocturnal HPO -----------------------------------------------------------
 
@@ -355,34 +414,52 @@ def test_search_space_families_are_found() -> None:
     assert SEARCH_SPACE_FAMILIES
 
 
+def _bounds_class(family: str) -> type:
+    module = importlib.import_module(f"experiments.nocturnal.hpo.{family}.search_space")
+    return next(
+        getattr(module, name) for name in dir(module) if name.endswith("Bounds")
+    )
+
+
+def _trial_model(family: str, bounds: Any, seed: int) -> tuple[dict[str, Any], Any]:
+    """A point sampled from *bounds*, and the model a trial builds from it."""
+    from experiments.nocturnal.hpo._shared.objective import build_trial_model
+
+    fields = _schema_fields(family)
+    study = optuna.create_study(sampler=optuna.samplers.RandomSampler(seed=seed))
+    point = bounds.suggest(study.ask())
+    model_kwargs = {**point, "forecast_length": 96}
+    if "covariate_cols" in fields:
+        model_kwargs["covariate_cols"] = []
+    if "past_covariate_dim" in fields:
+        model_kwargs["past_covariate_dim"] = 0
+    model = build_trial_model(
+        family, model_kwargs, fine_tune=point.get("training_mode") == "fine_tune"
+    )
+    return point, model
+
+
 @pytest.mark.parametrize("family", SEARCH_SPACE_FAMILIES)
 def test_every_tuned_setting_reaches_the_model(family: str) -> None:
     """A sweep must not tune a value its model then ignores.
 
-    Sampled several times, because fine-tune and zero-shot points take
-    different routes through the factory.
+    Sampled several times, so that every choice a search space makes is
+    drawn. The pretrained families only sample fine-tune points.
     """
-    from experiments.nocturnal.hpo._shared.objective import build_trial_model
-
-    module = importlib.import_module(f"experiments.nocturnal.hpo.{family}.search_space")
-    bounds_cls = next(
-        getattr(module, name) for name in dir(module) if name.endswith("Bounds")
-    )
-    fields = _schema_fields(family)
     for seed in range(12):
-        study = optuna.create_study(sampler=optuna.samplers.RandomSampler(seed=seed))
-        point = bounds_cls().suggest(study.ask())
-        model_kwargs = {**point, "forecast_length": 96}
-        if "covariate_cols" in fields:
-            model_kwargs["covariate_cols"] = []
-        if "past_covariate_dim" in fields:
-            model_kwargs["past_covariate_dim"] = 0
-        model = build_trial_model(
-            family, model_kwargs, fine_tune=point.get("training_mode") == "fine_tune"
-        )
+        point, model = _trial_model(family, _bounds_class(family)(), seed)
         ignored = {
             name: (value, getattr(model.config, name, "<not passed>"))
             for name, value in point.items()
             if value is not None and getattr(model.config, name, None) != value
         }
         assert ignored == {}, f"seed {seed}"
+
+
+@pytest.mark.parametrize("family", SEARCH_SPACE_FAMILIES)
+def test_a_smoke_run_builds_a_valid_model(family: str) -> None:
+    """A family's smoke settings are valid bounds that give a valid model."""
+    study = importlib.import_module(f"experiments.nocturnal.hpo.{family}.study")
+    smoke = study.DEFAULT_CONFIG["smoke"]["search_space"]
+
+    _trial_model(family, _bounds_class(family)(**smoke), seed=0)

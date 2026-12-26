@@ -2,8 +2,8 @@
 
 A model is built from the settings the caller gives and, for the rest, the
 defaults in the model's schema. The factory holds no defaults of its own and
-no per-model code: the registry says which schema, config class and model
-class a model type uses.
+no per-model code: the registry says which schema and model class a model type
+uses, and the model class names its config class.
 """
 
 from __future__ import annotations
@@ -78,25 +78,25 @@ def zero_shot_settings(model_type: str) -> Dict[str, Any]:
     )
 
 
-def build_model_config(
-    model_type: str, settings: Optional[Mapping[str, Any]] = None
-) -> Any:
-    """The model's config: *settings* over the schema's defaults.
+def _validated(
+    model_type: str, settings: Optional[Mapping[str, Any]]
+) -> Dict[str, Any]:
+    """*settings* over the schema's defaults.
 
     A setting given as ``None`` counts as not given. A setting the schema does
-    not declare is an error.
+    not declare, or a value it does not allow, is an error.
     """
     given = {
         name: value for name, value in (settings or {}).items() if value is not None
     }
-    runtime_config = build_model_runtime_config(model_type, given)
-    return get_model_entry(model_type).config_class()(**runtime_config)
+    return build_model_runtime_config(model_type, given)
 
 
 def create_model(model_type: str, settings: Optional[Mapping[str, Any]] = None) -> Any:
     """Build a new model of *model_type* from *settings*."""
+    validated = _validated(model_type, settings)
     forecaster = get_model_entry(model_type).forecaster_class()
-    return forecaster(build_model_config(model_type, settings))
+    return forecaster(forecaster.config_class(**validated))
 
 
 def load_model(
@@ -106,13 +106,14 @@ def load_model(
 ) -> Any:
     """Load a saved model of *model_type* from *checkpoint*.
 
-    Whether *settings* are used depends on the model: see
-    ``ModelEntry.load_with_config``.
+    The *settings* are validated for every model. Whether they are then used
+    depends on the model: see ``ModelEntry.load_with_config``.
     """
     entry = get_model_entry(model_type)
+    validated = _validated(model_type, settings)
     forecaster = entry.forecaster_class()
     if entry.load_with_config:
-        return forecaster.load(checkpoint, build_model_config(model_type, settings))
+        return forecaster.load(checkpoint, forecaster.config_class(**validated))
     return forecaster.load(checkpoint)
 
 
@@ -163,6 +164,7 @@ def _apply_checkpoint_overrides(config: Any, overrides: Dict[str, Any]) -> None:
 
 def create_model_and_config(
     model_type: str,
+    /,
     checkpoint: Optional[str] = None,
     **settings: Any,
 ) -> Tuple[Any, Any]:
@@ -170,8 +172,16 @@ def create_model_and_config(
 
     With a *checkpoint* the saved model is loaded. Without one, a pretrained
     model is built for zero-shot prediction and any other model is built to be
-    trained. A loaded or zero-shot model only predicts, so it gets
-    ``INFERENCE_BATCH_SIZE`` unless a batch size is given.
+    trained.
+
+    A setting the model's schema does not declare is an error on every route.
+
+    A zero-shot model only predicts, so it gets ``INFERENCE_BATCH_SIZE`` unless
+    a batch size is given. So does a loaded model whose ``load()`` takes a
+    config (``ModelEntry.load_with_config``), except the Moirai models, which
+    restore their saved config all the same. Any other loaded model keeps the
+    config saved with it: the given settings are set on that config, and its
+    batch size stays as saved unless one is given.
     """
     given = {name: value for name, value in settings.items() if value is not None}
     for_inference = {

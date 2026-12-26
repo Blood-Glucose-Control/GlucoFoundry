@@ -98,6 +98,7 @@ def base_default_config(
     output_root: Optional[str] = None,
     search_space: Optional[Dict[str, Any]] = None,
     smoke_search_space: Optional[Dict[str, Any]] = None,
+    smoke_data: Optional[Dict[str, Any]] = None,
     overrides: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Build a family DEFAULT_CONFIG from the shared base + family specifics.
@@ -105,6 +106,8 @@ def base_default_config(
     Storage and per-trial model output both resolve under the nocturnal
     experiment's own artifact dirs (``experiments/nocturnal/{results,trained_models}/``).
     Pass *output_root* only to pin one directory regardless of study name.
+    *smoke_data* changes the data settings of a smoke run, for a model too slow
+    for the shared two patients.
     """
     config = copy.deepcopy(_BASE_CONFIG)
     config["study_name"] = study_name
@@ -116,6 +119,8 @@ def base_default_config(
         config["search_space"] = search_space
     if smoke_search_space is not None:
         config["smoke"]["search_space"] = smoke_search_space
+    if smoke_data:
+        config["smoke"]["data"].update(smoke_data)
     if overrides:
         config.update(overrides)
     return config

@@ -137,19 +137,11 @@
       "type": "string"
     },
     "quantile_levels": {
-      "anyOf": [
-        {
-          "items": {
-            "type": "number"
-          },
-          "type": "array"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "title": "Quantile Levels"
+      "items": {
+        "type": "number"
+      },
+      "title": "Quantile Levels",
+      "type": "array"
     },
     "random_state": {
       "default": 42,

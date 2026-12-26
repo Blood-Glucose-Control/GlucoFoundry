@@ -1,5 +1,5 @@
-# TimeGrad Sweep Config 00 — Baseline
-# Standard architecture, moderate training budget
+# TimeGrad baseline for the nocturnal experiment.
+# The sweep over its settings is experiments/nocturnal/hpo/timegrad.
 training_mode: "from_scratch"
 context_length: 512
 forecast_length: 96

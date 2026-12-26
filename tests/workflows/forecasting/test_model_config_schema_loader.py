@@ -67,7 +67,7 @@ TIMEGRAD_SMOKE_CONFIG_PATH = (
     / "configs"
     / "models"
     / "timegrad"
-    / "cgm_only.yaml"
+    / "00_baseline.yaml"
 )
 TOTO_SMOKE_CONFIG_PATH = (
     REPO_ROOT
@@ -290,7 +290,7 @@ def test_timegrad_model_config_validates_via_schema_loader() -> None:
 
     assert loaded["model_type"] == "timegrad"
     assert loaded["training_mode"] == "from_scratch"
-    assert loaded["diff_steps"] == 10
+    assert loaded["diff_steps"] == 100
 
 
 def test_toto_model_config_validates_via_schema_loader() -> None:
