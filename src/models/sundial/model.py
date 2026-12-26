@@ -15,7 +15,6 @@ from transformers import (
 
 from ...utils.logging_helper import error_print, info_print
 from ..base import BaseTimeSeriesFoundationModel, TrainingBackend
-from ..base.registry import ModelRegistry
 
 # Local imports
 from .config import SundialConfig
@@ -23,7 +22,6 @@ from .config import SundialConfig
 logger = logging.getLogger(__name__)
 
 
-@ModelRegistry.register("sundial")
 class SundialForecaster(BaseTimeSeriesFoundationModel):
     """Sundial forecaster implementation."""
 

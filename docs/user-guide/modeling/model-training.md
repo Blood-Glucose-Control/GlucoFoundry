@@ -16,7 +16,7 @@ The goal is to create a generic model that works as well as possible for all pat
 
 ### Model Type
 GlucoFoundry integrates every model through a common **`ModelAdapter`** layer
-(`src/models/`), built via `ModelFactory` / `create_model_and_config`, so the
+(`src/models/`), built via `create_model` / `create_model_and_config`, so the
 training and evaluation pipeline stays model-family-agnostic. New models plug in
 by implementing the `ModelAdapter` protocol. The shipped families span:
 
