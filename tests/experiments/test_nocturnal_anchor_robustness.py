@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from experiments.nocturnal._old_runs import OldRunError
 from experiments.nocturnal.anchor_robustness import (
     load_anchor_metrics,
     metric_by_anchor,
@@ -86,7 +87,14 @@ def test_load_anchor_metrics_reads_label_and_skips(tmp_path) -> None:
         rd = tmp_path / f"run_{anchor}"
         rd.mkdir()
         (rd / "results_summary.json").write_text(
-            json.dumps({"model": "A", "dataset": "d1", "anchor": anchor})
+            json.dumps(
+                {
+                    "model": "A",
+                    "dataset": "d1",
+                    "anchor": anchor,
+                    "input_set": "glucose",
+                }
+            )
         )
         # episodes.parquet has its own per-episode 'anchor' timestamp column, which
         # must be ignored in favour of the metadata label.
@@ -101,7 +109,7 @@ def test_load_anchor_metrics_reads_label_and_skips(tmp_path) -> None:
     bad = tmp_path / "run_bad"
     bad.mkdir()
     (bad / "results_summary.json").write_text(
-        json.dumps({"model": "A", "dataset": "d1"})
+        json.dumps({"dataset": "d1", "anchor": "0000", "input_set": "glucose"})
     )
     pd.DataFrame({"patient_id": ["p1"], "rmse": [9.0]}).to_parquet(
         bad / "episodes.parquet"
@@ -112,22 +120,23 @@ def test_load_anchor_metrics_reads_label_and_skips(tmp_path) -> None:
     )
     assert list(out.columns) == ["model", "dataset", "anchor", "patient_id", "rmse"]
     assert set(out["anchor"]) == {"0000", "2230"}  # metadata label, not the timestamp
-    assert len(out) == 4  # the no-anchor run is skipped
+    assert len(out) == 4  # the run without a model label is skipped
 
 
-def test_load_anchor_metrics_infers_label_from_dir_name(tmp_path) -> None:
-    # results_summary.json lacks 'anchor'; it must be inferred from '..._a2230'.
+@pytest.mark.parametrize("missing", ["anchor", "input_set"])
+def test_load_anchor_metrics_refuses_run_from_before_a_label(tmp_path, missing) -> None:
+    # The anchor is not guessed from '..._a2230', nor the arm from the model name.
     rd = tmp_path / "2026-01-01_120000_d1_zeroshot_a2230"
     rd.mkdir()
-    (rd / "results_summary.json").write_text(
-        json.dumps({"model": "A", "dataset": "d1"})
-    )
+    summary = {"model": "A", "dataset": "d1", "anchor": "2230", "input_set": "glucose"}
+    del summary[missing]
+    (rd / "results_summary.json").write_text(json.dumps(summary))
     pd.DataFrame({"patient_id": ["p1", "p2"], "rmse": [1.0, 1.1]}).to_parquet(
         rd / "episodes.parquet"
     )
-    out = load_anchor_metrics([rd], metric="rmse")
-    assert set(out["anchor"]) == {"2230"}
-    assert len(out) == 2
+    with pytest.raises(OldRunError, match=missing) as error:
+        load_anchor_metrics([rd], metric="rmse")
+    assert str(rd) in str(error.value)
 
 
 def test_ranking_stability_single_model_baseline_is_nan() -> None:

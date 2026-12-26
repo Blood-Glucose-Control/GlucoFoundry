@@ -12,7 +12,6 @@ import pytest
 
 pytest.importorskip("autogluon.timeseries")
 
-from src.models.base.registry import ModelRegistry  # noqa: E402
 from src.models.statistical import (  # noqa: E402
     StatisticalConfig,
     StatisticalForecaster,
@@ -91,10 +90,6 @@ class TestStatisticalConfig:
 
 
 class TestStatisticalForecaster:
-    def test_registry_registration(self):
-        cls = ModelRegistry.get("statistical")
-        assert cls is StatisticalForecaster
-
     def test_config_class(self):
         assert StatisticalForecaster.config_class is StatisticalConfig
 

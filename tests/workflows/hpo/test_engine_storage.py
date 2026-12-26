@@ -15,11 +15,31 @@ from src.workflows.hpo.engine import (  # noqa: E402
 )
 
 
-def test_resolve_journal_path_from_sqlite_url():
-    # Legacy sqlite URLs map to a sibling .journal so existing configs keep working.
-    assert str(_resolve_journal_path("sqlite:///results/optuna/x.db")) == (
-        "results/optuna/x.journal"
-    )
+@pytest.mark.parametrize(
+    "url",
+    [
+        "sqlite:///results/optuna/x.db",
+        "sqlite:////abs/results/optuna/x.db",
+        "postgresql://user@host/optuna",
+    ],
+)
+def test_journal_backend_rejects_a_database_url(url):
+    # A database URL is not rewritten to a journal path: the config has to say
+    # which backend it means.
+    with pytest.raises(ValueError, match="storage_backend") as excinfo:
+        _resolve_journal_path(url)
+    message = str(excinfo.value)
+    scheme = url.split("://")[0]
+    assert f"{scheme}://" in message and "rdb" in message and "journal" in message
+
+
+def test_journal_backend_error_does_not_print_the_url():
+    # A database URL can carry a password, and the message ends up in job logs.
+    with pytest.raises(ValueError) as excinfo:
+        _resolve_journal_path("postgresql://optuna:s3cret@db.example/hpo")
+    message = str(excinfo.value)
+    assert "postgresql://" in message
+    assert "s3cret" not in message and "db.example" not in message
 
 
 def test_resolve_journal_path_from_plain_and_scheme():
@@ -33,12 +53,17 @@ def test_resolve_journal_path_from_plain_and_scheme():
 
 
 def test_default_backend_is_journal(tmp_path):
-    db = tmp_path / "study.db"
-    storage = _build_storage({"storage": f"sqlite:///{db}"})
+    storage = _build_storage({"storage": str(tmp_path / "study.journal")})
     assert isinstance(storage, JournalStorage)
-    # The journal file is created alongside, with a .journal suffix.
     assert (tmp_path / "study.journal").exists()
-    assert not db.exists()
+
+
+def test_default_backend_does_not_rewrite_a_sqlite_url(tmp_path):
+    db = tmp_path / "study.db"
+    with pytest.raises(ValueError, match="storage_backend"):
+        _build_storage({"storage": f"sqlite:///{db}"})
+    # Nothing is created: neither the database nor a sibling journal.
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_journal_backend_round_trips(tmp_path):

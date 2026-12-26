@@ -29,7 +29,7 @@ python -m src.config.schemas.json_schema_artifacts
 - [`model_configs.timesfm.schema.json`](./model_configs.timesfm.schema.json) — `src.config.schemas.model_configs.TimesFMModelConfigSchema`
 - [`model_configs.timesfm3.schema.json`](./model_configs.timesfm3.schema.json) — `src.config.schemas.model_configs.TimesFM3ModelConfigSchema`
 - [`model_configs.toto.schema.json`](./model_configs.toto.schema.json) — `src.config.schemas.model_configs.TotoModelConfigSchema`
-- [`model_configs.ttm.schema.json`](./model_configs.ttm.schema.json) — `src.config.schemas.model_configs.TTMModelConfigSchema`
 - [`model_configs.tsmixer.schema.json`](./model_configs.tsmixer.schema.json) — `src.config.schemas.model_configs.TSMixerModelConfigSchema`
+- [`model_configs.ttm.schema.json`](./model_configs.ttm.schema.json) — `src.config.schemas.model_configs.TTMModelConfigSchema`
 - [`data_configs.holdout.schema.json`](./data_configs.holdout.schema.json) — `src.config.schemas.data_configs.HoldoutConfigSchema`
 - [`workflow_configs.forecasting_request.schema.json`](./workflow_configs.forecasting_request.schema.json) — `src.config.schemas.workflow_configs.ForecastingWorkflowRequestSchema`

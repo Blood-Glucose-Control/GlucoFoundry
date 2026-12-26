@@ -27,6 +27,7 @@ from typing import Any, Sequence
 
 import numpy as np
 
+from experiments.nocturnal._old_runs import refuse_old_run
 from experiments.nocturnal.covariates import run_model_label
 from src.evaluation.metrics import (
     AGGREGATIONS,
@@ -112,17 +113,21 @@ def load_episode_risk(
     aggregated under every method in ``aggregations``; the episode-level hypo
     indicator is ``any(BG_t < threshold)``. Non-probabilistic runs (empty
     ``quantile_forecasts``) and runs missing files/labels are skipped with a
-    warning.
+    warning. A run in an old format is not skipped: it stops the load.
 
     Returns:
         A pandas DataFrame with ``model``, ``dataset``, ``patient_id``,
         ``episode_id``, ``aggregation``, ``risk`` and ``indicator`` (0/1).
+
+    Raises:
+        OldRunError: When a run directory is in an old format.
     """
     import pandas as pd
 
     frames: list[Any] = []
     for run_dir in run_dirs:
         run_dir = Path(run_dir)
+        refuse_old_run(run_dir)
         summary_path = run_dir / _SUMMARY_FILENAME
         forecasts_path = run_dir / _FORECASTS_FILENAME
         if not summary_path.is_file() or not forecasts_path.is_file():
@@ -156,7 +161,8 @@ def load_episode_risk(
         model, dataset = run_model_label(summary), summary.get("dataset")
         if model is None or dataset is None:
             log.warning(
-                "skipping %s: results_summary.json lacks model/dataset", run_dir
+                "skipping %s: results_summary.json lacks model or dataset",
+                run_dir,
             )
             continue
         if (

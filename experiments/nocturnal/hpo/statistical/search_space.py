@@ -15,12 +15,7 @@ import optuna
 class StatisticalSearchSpaceBounds:
     """Tunable bounds for the Statistical search space."""
 
-    model_name_choices: Tuple[str, ...] = (
-        "AutoARIMA",
-        "AutoETS",
-        "Theta",
-        "SeasonalNaive",
-    )
+    model_name_choices: Tuple[str, ...] = ("AutoARIMA", "Theta", "NPTS")
     context_min: int = 128
     context_max: int = 512
     context_step: int = 128

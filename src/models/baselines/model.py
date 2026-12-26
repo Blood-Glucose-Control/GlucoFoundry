@@ -39,13 +39,11 @@ from sklearn.linear_model import Ridge
 
 from ...utils.logging_helper import info_print
 from ..base import BaseTimeSeriesFoundationModel, TrainingBackend
-from ..base.registry import ModelRegistry
 from .config import BaselinesConfig
 
 logger = logging.getLogger(__name__)
 
 
-@ModelRegistry.register("baselines")
 class BaselinesForecaster(BaseTimeSeriesFoundationModel):
     """Point-forecast baseline forecaster (numpy + scikit-learn only).
 
