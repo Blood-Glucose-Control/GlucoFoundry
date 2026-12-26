@@ -8,7 +8,7 @@ windowing, known-future covariate packing, validation scoring, pruning hook) and
 swaps only:
 
 * the model wrapper -> :class:`~src.models.moirai2.model.Moirai2LoraForecaster`
-  (+ :class:`~src.models.moirai2.model.Moirai2Config`), and
+  (+ :class:`~src.models.moirai2.config.Moirai2Config`), and
 * the sampled search point -> :func:`..search_space.suggest_moirai2_point`.
 """
 
@@ -26,8 +26,8 @@ class Moirai2Objective(MoiraiObjective):
 
     @staticmethod
     def _import_wrapper():
+        from src.models.moirai2.config import Moirai2Config
         from src.models.moirai2.model import (  # pyright: ignore[reportMissingImports]
-            Moirai2Config,
             Moirai2LoraForecaster,
         )
 

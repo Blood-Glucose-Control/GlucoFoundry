@@ -39,8 +39,7 @@ from experiments.example.summarize import _EXPERIMENT_TYPE, ExampleSummarizer
 from src.data.preprocessing.data_splitting import split_multipatient_dataframe
 from src.experiments.registry import get_experiment_paths
 from src.models.base.base_model import BaseTimeSeriesFoundationModel
-from src.models.base.registry import ModelRegistry
-from src.models.baselines import BaselinesConfig
+from src.models.baselines import BaselinesConfig, BaselinesForecaster
 
 _DATASET_NAME = "synthetic"
 
@@ -77,7 +76,7 @@ def _build_model(
     forecast_length: int,
     ridge_alpha: float,
 ) -> BaseTimeSeriesFoundationModel:
-    """Instantiate a ``baselines`` variant through the model registry."""
+    """Instantiate a ``baselines`` variant."""
     config = BaselinesConfig(
         model_name=model_name,
         context_length=context_length,
@@ -86,7 +85,7 @@ def _build_model(
         target_col=TARGET_COL,
         use_cpu=True,
     )
-    return ModelRegistry.get("baselines")(config)
+    return BaselinesForecaster(config)
 
 
 def _write_run(

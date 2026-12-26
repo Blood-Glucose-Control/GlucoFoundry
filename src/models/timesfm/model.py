@@ -23,7 +23,6 @@ from ..base.checkpoint_helpers import (
     read_checkpoint_config_payload,
     write_checkpoint_config_payload,
 )
-from ..base.registry import ModelRegistry
 from .config import TimesFMConfig
 
 logging.basicConfig(
@@ -482,7 +481,6 @@ class MidTrainingEvalCallback(_TrainerCallbackBase):
         )
 
 
-@ModelRegistry.register("timesfm")
 class TimesFMForecaster(BaseTimeSeriesFoundationModel):
     """TimesFM forecaster using HuggingFace Transformers.
 

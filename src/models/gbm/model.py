@@ -19,13 +19,11 @@ import logging
 
 from ...utils.logging_helper import info_print
 from ..autogluon_base import AutoGluonBaseModel
-from ..base.registry import ModelRegistry
 from .config import GBMConfig
 
 logger = logging.getLogger(__name__)
 
 
-@ModelRegistry.register("gbm")
 class GBMForecaster(AutoGluonBaseModel):
     """Gradient-boosted tree time series forecaster using AutoGluon backend.
 

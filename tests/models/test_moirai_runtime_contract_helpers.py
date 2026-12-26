@@ -262,3 +262,44 @@ def test_predict_impl_handles_quantile_native_forecasts(monkeypatch):
     assert quantiles.shape == (len(levels), 2)
     # Each requested level q maps to that forecast's .quantile(q) row.
     np.testing.assert_allclose(quantiles[:, 0], np.array(levels, dtype=np.float32))
+
+
+@pytest.mark.parametrize("fitted", [False, True], ids=["zero_shot", "fine_tuned"])
+@pytest.mark.parametrize(
+    ("package", "forecaster_name", "settings"),
+    [
+        ("moirai", "MoiraiForecaster", {"context_length": 288}),
+        ("moirai2", "Moirai2LoraForecaster", {"variant": "moirai_moe", "lora_r": 4}),
+    ],
+    ids=["moirai", "moirai2"],
+)
+def test_a_checkpoint_loads_as_its_own_model_class(
+    monkeypatch, tmp_path, package, forecaster_name, settings, fitted
+):
+    """The saved config and weights come back through the class that saved them."""
+    import importlib
+
+    forecaster = getattr(
+        importlib.import_module(f"src.models.{package}.model"), forecaster_name
+    )
+
+    def initialize(self):
+        self.model = SimpleNamespace(module=torch.nn.Linear(2, 1))
+        return self.model
+
+    monkeypatch.setattr(forecaster, "_initialize_model", initialize)
+    model = forecaster(forecaster.config_class(**settings))
+    if model.model is None:
+        model._initialize_model()
+    torch.nn.init.constant_(model.model.module.weight, 3.0)
+    model.is_fitted = fitted
+    model.save(str(tmp_path))
+
+    loaded = forecaster.load(str(tmp_path))
+
+    assert type(loaded.config) is forecaster.config_class
+    assert loaded.config.model_type == package
+    for name, value in settings.items():
+        assert getattr(loaded.config, name) == value
+    # Only a fine-tuned model saves weights; a zero-shot one is built afresh.
+    assert bool((loaded.model.module.weight == 3.0).all()) is fitted

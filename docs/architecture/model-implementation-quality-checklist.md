@@ -42,7 +42,9 @@ from the base model framework unless there is a documented, necessary exception.
   and a model never adds ones its config does not list.
 - Each setting has one name in the config class, the YAML schema and the
   workflow factory: `learning_rate` (never `lr`), `forecast_length`,
-  `model_path`. Translate to a backend's own name (e.g. AutoGluon's `lr`)
+  `model_path`, `interval_mins` (the sampling interval in minutes, never
+  `resolution_min`). A model that does not read a setting does not declare
+  it. Translate to a backend's own name (e.g. AutoGluon's `lr`)
   only where the config hands it to that backend. Exception: Chronos-2 keeps
   AutoGluon's `fine_tune_lr`, `fine_tune_steps` and `fine_tune_batch_size`,
   and rejects `learning_rate` (#267).
@@ -146,9 +148,11 @@ Each model family should have tests covering:
      (`tests/workflows/forecasting/test_model_config_field_names.py` checks
      every model).
 2. **Factory wiring**
-   - factory path routes through schema/runtime adapter;
-   - unknown/unsupported fields fail fast (no silent drops);
-   - every schema-routed family has at least one dedicated factory-path test.
+   - the family has an entry in `MODEL_REGISTRY`;
+   - every schema field given to the factory reaches the config class, and an
+     undeclared one fails
+     (`tests/workflows/forecasting/test_factory_settings.py` checks every
+     model and every model YAML in the repo).
 3. **Core public behavior**
    - required properties/method expectations are satisfied;
    - load/save/predict path assumptions tested where practical.
