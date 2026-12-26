@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from experiments.nocturnal._old_runs import OldRunError
 from experiments.nocturnal.significance import (
     SubgroupReport,
     clustered_metric_cis,
@@ -280,8 +281,9 @@ def test_load_episode_metrics_reads_and_skips(tmp_path) -> None:
     assert len(out) == 4
 
 
-def test_load_episode_metrics_skips_run_without_input_set(tmp_path, caplog) -> None:
-    """A run from before ``input_set`` is not pooled with the glucose arm."""
+def test_load_episode_metrics_refuses_run_without_input_set(tmp_path) -> None:
+    """A run from before ``input_set`` is not pooled with the glucose arm, and
+    is not left out either: it stops the load."""
     runs = []
     for name, summary in (
         ("new", {"model": "A", "dataset": "d1", "input_set": "glucose"}),
@@ -295,23 +297,20 @@ def test_load_episode_metrics_skips_run_without_input_set(tmp_path, caplog) -> N
         ).to_parquet(run / "episodes.parquet")
         runs.append(run)
 
-    with caplog.at_level("WARNING"):
-        out = load_episode_metrics(runs, metric="rmse")
+    with pytest.raises(OldRunError, match="input_set") as error:
+        load_episode_metrics(runs, metric="rmse")
 
-    assert len(out) == 1
-    assert str(runs[1]) in caplog.text and "input_set" in caplog.text
+    assert str(runs[1]) in str(error.value)
 
 
-def test_run_without_input_set_is_skipped_under_its_own_reason(tmp_path) -> None:
-    """Same reason as the forecast loader gives, so error analysis lists the
-    run once per cause; ``missing_labels`` stays for a run with no model or
-    dataset."""
+def test_run_without_model_or_dataset_is_skipped_as_missing_labels(tmp_path) -> None:
+    """Such a summary is damaged, not old, so the run is left out and listed."""
     from experiments.nocturnal.significance import _load_episode_metrics_with_skips
 
     runs = []
     for name, summary in (
-        ("old", {"model": "A", "dataset": "d1"}),
-        ("unlabelled", {"dataset": "d1", "input_set": "glucose"}),
+        ("no_dataset", {"model": "A"}),
+        ("no_model", {"dataset": "d1", "input_set": "glucose"}),
     ):
         run = tmp_path / name
         run.mkdir()
@@ -326,7 +325,7 @@ def test_run_without_input_set_is_skipped_under_its_own_reason(tmp_path) -> None
     )
 
     reasons = {Path(row["run_id"]).name: row["reason"] for row in skipped}
-    assert reasons == {"old": "no_input_set", "unlabelled": "missing_labels"}
+    assert reasons == {"no_dataset": "missing_labels", "no_model": "missing_labels"}
 
 
 def test_load_episode_metrics_skips_malformed_run(tmp_path) -> None:

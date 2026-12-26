@@ -40,6 +40,7 @@ from experiments.nocturnal._forecast_artifacts import (
     episode_metadata,
     read_forecast_run,
 )
+from experiments.nocturnal._old_runs import refuse_old_run
 from experiments.nocturnal.covariates import run_model_label
 from experiments.nocturnal.episodes import CONTEXT_ROC_WINDOW_MINUTES
 from experiments.nocturnal.significance import (
@@ -430,11 +431,18 @@ def _read_conversion_policy(run_dir: Path) -> str | None:
 def _policy_gate(
     run_dirs: Sequence[str | Path], conversion_policy: str | None
 ) -> tuple[list[Path], list[dict[str, str]]]:
-    """Keep runs whose manifest records ``conversion_policy`` (``None`` keeps all)."""
+    """Keep runs whose manifest records ``conversion_policy`` (``None`` keeps all).
+
+    Raises:
+        OldRunError: When a run directory is in an old format.
+    """
     eligible: list[Path] = []
     skipped: list[dict[str, str]] = []
     for raw in run_dirs:
         run_dir = Path(raw)
+        # Before the policy check: an old run has no manifest either, and
+        # would otherwise be left out here as "policy unknown".
+        refuse_old_run(run_dir)
         if conversion_policy is not None:
             policy = _read_conversion_policy(run_dir)
             if policy != conversion_policy:

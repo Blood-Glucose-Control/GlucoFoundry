@@ -630,8 +630,9 @@ def run_model_label(summary: Any) -> str | None:
 
     ``None`` when the summary has no ``model`` or no ``input_set``. A run
     without ``input_set`` was written before the evaluation recorded it, so its
-    arm is unknown: the caller leaves the run out, as it does a run without a
-    model, and never gives it the glucose-only label.
+    arm is unknown and it never gets the glucose-only label. The analyses
+    refuse such a run before they ask for its label
+    (:func:`experiments.nocturnal._old_runs.refuse_old_run`).
     """
     if not isinstance(summary, dict) or summary.get("model") is None:
         return None

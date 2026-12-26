@@ -33,6 +33,7 @@ from typing import Any, Sequence
 
 import numpy as np
 
+from experiments.nocturnal._old_runs import refuse_old_run
 from experiments.nocturnal.covariates import run_model_label
 from src.evaluation.stats import spearman_rank_corr
 
@@ -81,15 +82,22 @@ def load_sleep_metrics(run_dirs: Sequence[str | Path], *, metric: str = "rmse") 
     — crucially — the ``quiet_night`` column (runs that predate the Phase A sleep
     signal) are skipped with a warning so one old run never breaks the analysis.
 
+    A run in an old format (one without ``input_set``, or one that holds only
+    ``nocturnal_results.json``) is not skipped: it stops the load.
+
     Returns:
         A pandas DataFrame with columns ``model``, ``dataset``, ``patient_id``,
         ``quiet_night`` (bool) and the metric column.
+
+    Raises:
+        OldRunError: When a run directory is in an old format.
     """
     import pandas as pd
 
     frames: list[Any] = []
     for run_dir in run_dirs:
         run_dir = Path(run_dir)
+        refuse_old_run(run_dir)
         summary_path = run_dir / _SUMMARY_FILENAME
         episodes_path = run_dir / _EPISODES_FILENAME
         if not summary_path.is_file() or not episodes_path.is_file():
@@ -114,7 +122,7 @@ def load_sleep_metrics(run_dirs: Sequence[str | Path], *, metric: str = "rmse") 
         model, dataset = run_model_label(summary), summary.get("dataset")
         if model is None or dataset is None:
             log.warning(
-                "skipping %s: results_summary.json lacks model/dataset/input_set",
+                "skipping %s: results_summary.json lacks model or dataset",
                 run_dir,
             )
             continue

@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from experiments.nocturnal._old_runs import OldRunError
 from experiments.nocturnal.anchor_robustness import (
     load_anchor_metrics,
     metric_by_anchor,
@@ -123,9 +124,7 @@ def test_load_anchor_metrics_reads_label_and_skips(tmp_path) -> None:
 
 
 @pytest.mark.parametrize("missing", ["anchor", "input_set"])
-def test_load_anchor_metrics_skips_run_from_before_a_label(
-    tmp_path, caplog, missing
-) -> None:
+def test_load_anchor_metrics_refuses_run_from_before_a_label(tmp_path, missing) -> None:
     # The anchor is not guessed from '..._a2230', nor the arm from the model name.
     rd = tmp_path / "2026-01-01_120000_d1_zeroshot_a2230"
     rd.mkdir()
@@ -135,10 +134,9 @@ def test_load_anchor_metrics_skips_run_from_before_a_label(
     pd.DataFrame({"patient_id": ["p1", "p2"], "rmse": [1.0, 1.1]}).to_parquet(
         rd / "episodes.parquet"
     )
-    with caplog.at_level("WARNING"):
-        out = load_anchor_metrics([rd], metric="rmse")
-    assert out.empty
-    assert str(rd) in caplog.text and missing in caplog.text
+    with pytest.raises(OldRunError, match=missing) as error:
+        load_anchor_metrics([rd], metric="rmse")
+    assert str(rd) in str(error.value)
 
 
 def test_ranking_stability_single_model_baseline_is_nan() -> None:

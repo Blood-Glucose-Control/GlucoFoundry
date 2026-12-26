@@ -11,6 +11,8 @@ from typing import Sequence
 
 import numpy as np
 
+from experiments.nocturnal._old_runs import SINGLE_FILE_RESULTS_FILENAME, OldRunError
+
 SAMPLING_INTERVAL_MINUTES = 5
 DEFAULT_BOXPLOT_QUANTILES = (10.0, 25.0, 50.0, 75.0, 90.0)
 DEFAULT_IQR_QUANTILES = (25.0, 75.0)
@@ -18,8 +20,6 @@ DEFAULT_PROBABILISTIC_OUTER_INTERVAL = (0.10, 0.90)
 DEFAULT_PROBABILISTIC_INNER_INTERVAL = (0.25, 0.75)
 
 _FORECASTS_FILENAME = "forecasts.npz"
-#: The single-file results that runs wrote before the 3-tier storage. Not read.
-_SINGLE_FILE_RESULTS_FILENAME = "nocturnal_results.json"
 
 
 @dataclass(frozen=True)
@@ -164,29 +164,29 @@ def resolve_forecast_npz_path(path: str | Path) -> Path:
 
     Raises:
         FileNotFoundError: When a run directory holds no ``forecasts.npz``.
-        ValueError: When *path* is another kind of file. The message says so
-            when *path* is, or the run directory only holds, the single-file
-            ``nocturnal_results.json`` that runs wrote before the 3-tier
-            storage: that format is no longer read.
+        ValueError: When *path* is another kind of file.
+        OldRunError: When *path* is, or the run directory only holds, the
+            single-file ``nocturnal_results.json`` that runs wrote before the
+            3-tier storage: that format is no longer read.
     """
     candidate = Path(path)
     if candidate.is_dir():
         npz_path = candidate / _FORECASTS_FILENAME
         if npz_path.exists():
             return npz_path
-        if (candidate / _SINGLE_FILE_RESULTS_FILENAME).exists():
+        if (candidate / SINGLE_FILE_RESULTS_FILENAME).exists():
             raise _single_file_results_error(candidate)
         raise FileNotFoundError(f"{candidate!r} does not contain {_FORECASTS_FILENAME}")
-    if candidate.name == _SINGLE_FILE_RESULTS_FILENAME:
+    if candidate.name == SINGLE_FILE_RESULTS_FILENAME:
         raise _single_file_results_error(candidate)
     if candidate.suffix != ".npz":
         raise ValueError(f"Expected a run directory or .npz path, got: {candidate}")
     return candidate
 
 
-def _single_file_results_error(path: Path) -> ValueError:
-    return ValueError(
-        f"{path}: {_SINGLE_FILE_RESULTS_FILENAME} is the single-file results "
+def _single_file_results_error(path: Path) -> OldRunError:
+    return OldRunError(
+        f"{path}: {SINGLE_FILE_RESULTS_FILENAME} is the single-file results "
         f"format, which is no longer read (expected {_FORECASTS_FILENAME}). "
         "Re-run the evaluation."
     )

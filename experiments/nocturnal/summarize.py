@@ -28,14 +28,17 @@ from pathlib import Path
 from typing import Any
 
 # Local imports
+from experiments.nocturnal._old_runs import (
+    SINGLE_FILE_RESULTS_FILENAME,
+    missing_field_error,
+    single_file_run_error,
+)
 from src.experiments.base.experiment import ExperimentSummarizer
 from src.experiments.registry import get_experiment_paths
 
 log = logging.getLogger(__name__)
 
 _RESULTS_FILENAME = "results_summary.json"
-#: The single-file results that runs wrote before the 3-tier storage. Not read.
-_SINGLE_FILE_RESULTS_FILENAME = "nocturnal_results.json"
 _CONFIG_FILENAME = "experiment_config.json"  # singular — nocturnal convention
 _CONFIG_FILENAME_ALT = "experiment_configs.json"
 _EXPERIMENT_TYPE = "nocturnal_forecasting"
@@ -101,18 +104,13 @@ class NocturnalSummarizer(ExperimentSummarizer):
         malformed.
 
         Raises:
-            ValueError: For a run in a format that is no longer read (see the
-                class docstring).
+            OldRunError: For a run in a format that is no longer read (see
+                the class docstring).
         """
         results_path = run_dir / _RESULTS_FILENAME
         if not results_path.exists():
-            if (run_dir / _SINGLE_FILE_RESULTS_FILENAME).exists():
-                raise ValueError(
-                    f"{run_dir} holds {_SINGLE_FILE_RESULTS_FILENAME}, the "
-                    "single-file results format, which is no longer read "
-                    f"(expected {_RESULTS_FILENAME}). Re-run the evaluation, or "
-                    "move the run out of the results directory."
-                )
+            if (run_dir / SINGLE_FILE_RESULTS_FILENAME).exists():
+                raise single_file_run_error(run_dir)
             log.debug("No results file in %s — skipping", run_dir)
             return None
 
@@ -150,10 +148,10 @@ class NocturnalSummarizer(ExperimentSummarizer):
 
         cov_bucket = data.get("cov_bucket")
         if cov_bucket is None:
-            raise _old_run_error(run_dir, "cov_bucket")
+            raise missing_field_error(run_dir, "cov_bucket")
         input_set = data.get("input_set")
         if input_set is None:
-            raise _old_run_error(run_dir, "input_set")
+            raise missing_field_error(run_dir, "input_set")
 
         model_str = data.get("model", model)
         if model_str in _MULTI_VARIANT_MODELS:
@@ -217,19 +215,6 @@ class NocturnalSummarizer(ExperimentSummarizer):
 # ------------------------------------------------------------------
 # Private helpers
 # ------------------------------------------------------------------
-
-
-def _old_run_error(run_dir: Path, field: str) -> ValueError:
-    """Error for a run whose ``results_summary.json`` lacks a required *field*.
-
-    Such a run was written before the evaluation recorded the field. It is
-    refused: the field is not derived from the run's other files.
-    """
-    return ValueError(
-        f"{run_dir}: results_summary.json has no {field!r}. The run was written "
-        "by an older version of the nocturnal evaluation and is not read. "
-        "Re-run the evaluation, or move the run out of the results directory."
-    )
 
 
 def _as_float(value: Any) -> float:

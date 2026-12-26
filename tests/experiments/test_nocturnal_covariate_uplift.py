@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from experiments.nocturnal._old_runs import OldRunError
 from experiments.nocturnal.covariate_uplift import (
     covariate_coverage,
     covariate_uplift,
@@ -174,10 +175,10 @@ class TestUplift:
         assert report.skipped.iloc[0]["model"] == "a"
         assert not report.glucose_means["mae"].isna().any()
 
-    def test_runs_without_input_set_are_skipped(self, tmp_path):
-        runs = [_write_run(tmp_path, "old", input_set=None)]
-        report = _report(runs)
-        assert report.skipped.iloc[0]["reason"] == "no_input_set"
+    def test_a_run_without_input_set_stops_the_analysis(self, tmp_path):
+        runs = [_write_run(tmp_path, "g"), _write_run(tmp_path, "old", input_set=None)]
+        with pytest.raises(OldRunError, match="input_set"):
+            _report(runs)
 
     def test_duplicate_arms(self, tmp_path):
         runs = [

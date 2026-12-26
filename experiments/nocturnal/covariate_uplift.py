@@ -24,9 +24,10 @@ Policy:
   covariate observed in the model context (``covariates_present`` in
   ``episodes.parquet``). Datasets without the data (for example Brown 2019 has
   no COB) are listed in ``skipped`` as ``low_coverage`` instead.
-- Runs without a recorded ``input_set`` (from before covariate accounting)
-  can't be placed in an arm and are skipped, as are runs whose model expected
-  covariates the run did not pass (``input_set`` ``mismatch``).
+- A run without a recorded ``input_set`` (from before covariate accounting)
+  can't be placed in an arm. It is in an old format and stops the analysis
+  with an ``OldRunError``. Runs whose model expected covariates the run did
+  not pass (``input_set`` ``mismatch``) are skipped.
 
 Step-weighted MAE and RMSE come from ``forecasts.npz`` (each valid forecast
 step counts once); any per-episode metric in ``episodes.parquet`` (e.g.
