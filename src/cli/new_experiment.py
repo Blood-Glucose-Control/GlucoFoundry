@@ -74,9 +74,9 @@ def resolve_choices(source: str) -> list[str]:
 
         return sorted(list_available_datasets())
     if source == "supported_models":
-        from src.models.factory import SUPPORTED_MODEL_TYPES
+        from src.config.schemas.model_configs import MODEL_REGISTRY
 
-        return list(SUPPORTED_MODEL_TYPES)
+        return sorted(MODEL_REGISTRY)
     raise ValueError(f"unknown choices_source: {source!r}")
 
 

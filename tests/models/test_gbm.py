@@ -16,7 +16,6 @@ import pytest
 
 pytest.importorskip("autogluon.timeseries")
 
-from src.models.base.registry import ModelRegistry  # noqa: E402
 from src.models.gbm import (  # noqa: E402
     GBMConfig,
     GBMForecaster,
@@ -94,9 +93,6 @@ class TestGBMConfig:
 
 
 class TestGBMForecaster:
-    def test_registry_registration(self):
-        assert ModelRegistry.get("gbm") is GBMForecaster
-
     def test_config_class(self):
         assert GBMForecaster.config_class is GBMConfig
 

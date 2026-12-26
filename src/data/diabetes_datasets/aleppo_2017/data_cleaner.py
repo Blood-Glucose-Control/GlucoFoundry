@@ -63,7 +63,7 @@ def data_translation(df_raw: pd.DataFrame) -> pd.DataFrame:
             # "extendedBolus": ColumnNames.EXTENDED.value,
             # "expectedExtendedBolus": ColumnNames.EXPECTED_EXTENDED.value,
             # "bgInput": ColumnNames.BG.value, todo: Maybe tag the record type as bgInput
-            "foodG": ColumnNames.FOOD_G.value,
+            "foodG": ColumnNames.CARBOHYDRATE_G.value,
             "iob": ColumnNames.IOB.value,
             # "cr": ColumnNames.INSULIN_CARB_RATIO.value,
             # "isf": ColumnNames.ISF.value,

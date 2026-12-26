@@ -22,13 +22,12 @@ from experiments.example.data import TARGET_COL, make_synthetic_cgm
 from experiments.example.episodes import build_episodes
 from experiments.example.eval import evaluate
 from experiments.example.run import main as run_main
-from src.models.base.registry import ModelRegistry
-from src.models.baselines import BaselinesConfig
+from src.models.baselines import BaselinesConfig, BaselinesForecaster
 
 
 def _build_baseline(model_name: str) -> object:
-    """Build a ``baselines`` variant through the registry (CPU, base deps)."""
-    return ModelRegistry.get("baselines")(
+    """Build a ``baselines`` variant (CPU, base deps)."""
+    return BaselinesForecaster(
         BaselinesConfig(
             model_name=model_name,
             context_length=64,
