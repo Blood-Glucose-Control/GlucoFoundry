@@ -263,7 +263,7 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
                 "model_path": self.config.model_path,
                 "context_length": self.config.context_length,
                 "prediction_length": self.config.forecast_length,
-                "freq": f"{self.config.resolution_min}min",
+                "freq": f"{self.config.interval_mins}min",
                 "return_model_key": False,  # Ensure we get the model object, not a string
             }
 
@@ -581,7 +581,7 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
             "model_path": model_dir,
             "context_length": self.config.context_length,
             "prediction_length": self.config.forecast_length,
-            "freq": f"{self.config.resolution_min}min",
+            "freq": f"{self.config.interval_mins}min",
             "return_model_key": False,
         }
         if self.config.prediction_filter_length is not None:
@@ -675,7 +675,7 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
                 )
             reduced = reduce_features_multi_patient(
                 patients_dict=train_data,
-                resolution_min=self.config.resolution_min,
+                interval_mins=self.config.interval_mins,
                 x_features=list(self.config.covariate_cols),
                 y_feature=[self.config.target_col],
             )
@@ -929,7 +929,7 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
             target_columns=target_columns,
             observable_columns=column_specifiers.get("observable_columns", []),
             explode_forecasts=True,
-            freq=f"{self.config.resolution_min}min",
+            freq=f"{self.config.interval_mins}min",
         )
 
     def _create_column_specifiers(self, data: pd.DataFrame) -> ColumnSpecifiers:
