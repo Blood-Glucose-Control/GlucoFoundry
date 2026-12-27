@@ -50,13 +50,17 @@ def select(
 
 
 def print_status(study: Study, wanted: Mapping[str, Sequence[str]]) -> None:
-    """A line per stage, then every task that is not simply finished or left."""
+    """A line per stage, then every task that is not simply finished or left.
+
+    Work that is outdated only because what it needs is outdated is counted.
+    """
     inspect = Inspector()
     states = list(State)
     print(f"study {study.name}\n")
     header = "".join(state.value.rjust(13) for state in states)
     print("stage".ljust(12) + "tasks".rjust(7) + header)
     noteworthy: list[tuple[Task, Standing]] = []
+    built_on_outdated = 0
     following: Optional[str] = None
     for stage in study.stages:
         applicable = {
@@ -72,7 +76,13 @@ def print_status(study: Study, wanted: Mapping[str, Sequence[str]]) -> None:
             + str(len(tasks)).rjust(7)
             + "".join(str(counts[s] or "-").rjust(13) for s in states)
         )
-        noteworthy += [(t, s) for t, s in standings if s.state in _NOTEWORTHY]
+        for task, standing in standings:
+            if standing.state is State.OUTDATED and any(
+                inspect(needed).state is State.OUTDATED for needed in task.needs
+            ):
+                built_on_outdated += 1
+            elif standing.state in _NOTEWORTHY:
+                noteworthy.append((task, standing))
         if following is None and counts[State.FINISHED] < len(tasks):
             following = stage.name
     if noteworthy:
@@ -82,6 +92,8 @@ def print_status(study: Study, wanted: Mapping[str, Sequence[str]]) -> None:
         print(f"{standing.state.value}: {task}{reason}")
         if standing.state is not State.OUTDATED:
             print(f"    log: {task.folder / LOG}")
+    if built_on_outdated:
+        print(f"{built_on_outdated} more are outdated because they are built on these")
     print(f"\nnext stage: {following}" if following else "\nevery stage is finished")
 
 
