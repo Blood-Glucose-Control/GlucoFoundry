@@ -101,6 +101,18 @@ def test_load_episode_risk_shape_and_skips(tmp_path) -> None:
     ]
 
 
+def test_a_truncated_archive_is_skipped(tmp_path, caplog) -> None:
+    """A run stopped while it wrote ``forecasts.npz`` leaves half a zip file."""
+    whole = _write_run(tmp_path, "whole", "A", "d1")
+    cut = _write_run(tmp_path, "cut", "B", "d1")
+    archive = cut / "forecasts.npz"
+    archive.write_bytes(archive.read_bytes()[: archive.stat().st_size // 2])
+    with caplog.at_level("WARNING"):
+        df = load_episode_risk([cut, whole])
+    assert set(df["model"]) == {"A"}
+    assert f"skipping {cut}: could not read artifacts" in caplog.text
+
+
 def test_load_episode_risk_empty(tmp_path) -> None:
     out = load_episode_risk([tmp_path / "nope"])
     assert out.empty

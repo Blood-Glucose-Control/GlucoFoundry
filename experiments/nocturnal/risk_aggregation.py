@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import logging
+import zipfile
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -151,7 +152,7 @@ def load_episode_risk(
                 actuals = npz["actuals"] if "actuals" in names else None
                 episode_ids = npz["episode_ids"] if "episode_ids" in names else None
                 levels = npz["quantile_levels"] if "quantile_levels" in names else None
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, zipfile.BadZipFile) as exc:
             log.warning("skipping %s: could not read artifacts (%s)", run_dir, exc)
             continue
         if not isinstance(summary, dict):

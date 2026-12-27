@@ -311,6 +311,8 @@ when:
 
 - its summary has no `input_set`, or it holds only the single-file
   `nocturnal_results.json`;
+- its summary has no `anchor` (anchor-robustness analysis) or no
+  `configured_covariates` (covariate uplift report);
 - its `forecasts.npz` has no `episode_ids`;
 - its `episodes.parquet` lacks a column the analysis reads and the evaluation
   always writes: `episode_id` wherever anchors or demographics are attached
