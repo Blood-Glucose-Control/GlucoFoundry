@@ -10,7 +10,9 @@ downloaded once), on CPU, with a few short made-up series. They skip only when
 ``momentfm`` is not installed. Run them with ``make test-moment``.
 """
 
+import shutil
 from pathlib import Path
+from typing import Iterator
 
 import numpy as np
 import pandas as pd
@@ -29,6 +31,17 @@ FORECAST_LENGTH = 16
 #: The parameters of MOMENT's output layer, the only part momentfm leaves
 #: trainable unless it is told otherwise.
 HEAD = {"head.linear.weight", "head.linear.bias"}
+
+
+@pytest.fixture(autouse=True)
+def _remove_what_the_test_wrote(tmp_path: Path) -> Iterator[None]:
+    """A saved MOMENT-1-small is about 150 MB, and a test writes up to three.
+
+    pytest keeps the directories of its last three runs, which is too much to
+    leave in ``/tmp``.
+    """
+    yield
+    shutil.rmtree(tmp_path, ignore_errors=True)
 
 
 def _series(seed: int, steps: int = 200) -> pd.DataFrame:
