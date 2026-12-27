@@ -155,15 +155,19 @@ Things to know when choosing a model:
 
 - `insulin_availability` is plasma insulin, which only the Hovorka model has.
   With `bilinear`, `exponential` or `walsh` the column is NaN.
-- The curve models end exactly at the DIA (plus the delay). Their kernels keep
-  the invariant `activity[t] = iob[t-1] - iob[t]`, and activity adds up to the
-  whole dose.
+- The curve models end exactly at the DIA (plus the delay). In every kernel
+  `activity[t] = iob[t-1] - iob[t]`, and the activity of a curve model adds up
+  to the whole dose.
 - The bilinear and Walsh curves are used as their sources give them. They are
   not exact at the ends: the Walsh fits start between 0.993 and 0.9995 of the
   dose and still hold 0.1% to 0.7% when they are cut to 0 at the DIA, and the
-  bilinear IOB reaches 0 about 5 minutes before a 3-hour DIA.
+  bilinear IOB reaches 0 about 5 minutes before a 3-hour DIA. The 5- and 6-hour
+  Walsh fits also rise in their first 10 minutes, by up to 0.0025 of the dose.
+  Activity is never negative, so it is 0 while IOB rises and the kernel's
+  activity adds up to as much as 1.0025 instead of 1.
 - The Walsh fits exist for four DIAs only. Loop also scales them to other DIAs;
-  that is not implemented.
+  that is not implemented. Loop's Walsh model waits 10 minutes before the curve
+  starts and GlucoDyn's does not; pass `delay_min=10` for Loop's.
 - These curves are for rapid-acting insulin. `dose_units` holds bolus and
   rolled-over pump basal; long-acting basal injections need another curve.
 

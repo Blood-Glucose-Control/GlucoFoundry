@@ -3,7 +3,6 @@
 
 import functools
 import logging
-import math
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
@@ -13,6 +12,7 @@ import pandas as pd
 from ..kinetics import (
     action_window_min,
     activity_from_iob,
+    as_minutes,
     compartment_kernel,
     convolve_dose_series,
     curve_kernel,
@@ -83,7 +83,8 @@ class InsulinActivationModel:
       ``delay_min`` defaults to 0.
 
     ``delay_min`` holds the dose fully on board before the curve starts, as Loop
-    does (10 minutes in its presets). After construction the fields hold the
+    does (10 minutes in its presets and, by default, in its Walsh model).
+    OpenAPS and GlucoDyn have no delay. After construction the fields hold the
     values in use: a preset is expanded and defaults are filled in.
 
     Attributes:
@@ -125,7 +126,9 @@ class InsulinActivationModel:
                 f"{', '.join(unexpected)}; it takes {takes}."
             )
         values = {
-            key: _minutes(key, value) for key, value in given.items() if key != "preset"
+            key: as_minutes(key, value, zero_ok=key == "delay_min")
+            for key, value in given.items()
+            if key != "preset"
         }
         resolve = getattr(self, f"_resolve_{self.name}")
         for key, value in resolve(values).items():
@@ -194,18 +197,6 @@ class InsulinActivationModel:
             if value is not None:
                 identity[key] = value
         return identity
-
-
-def _minutes(key: str, value: object) -> float:
-    """``value`` as a finite number of minutes: positive, or zero for a delay."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise ValueError(f"{key} must be a number of minutes, got {value!r}")
-    minutes = float(value)
-    in_range = minutes >= 0 if key == "delay_min" else minutes > 0
-    if not math.isfinite(minutes) or not in_range:
-        what = "zero or more" if key == "delay_min" else "positive"
-        raise ValueError(f"{key} must be a {what} number of minutes, got {value!r}")
-    return minutes
 
 
 def as_insulin_model(model: str | InsulinActivationModel) -> InsulinActivationModel:

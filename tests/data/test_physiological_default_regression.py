@@ -265,13 +265,15 @@ FEATURE_FUNCTIONS = {
     "create_iob_and_ins_availability_cols": 2,
     "create_cob_and_carb_availability_cols": 2,
 }
-MODEL_KEYWORDS = {"model", "insulin_model", "carb_model"}
+#: ``None`` stands for ``**options``, which could hold a model the scan cannot see.
+MODEL_KEYWORDS = {"model", "insulin_model", "carb_model", None}
 
 
 def _feature_calls(tree: ast.AST):
     """Yield (function name, positional args, keyword names) of each feature call.
 
-    Covers a direct call and ``frame.pipe(function, ...)``.
+    Covers a direct call and ``frame.pipe(function, ...)``. An unpacked ``**``
+    argument gives the keyword name ``None``.
     """
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
@@ -293,10 +295,12 @@ def test_feature_call_scan_sees_direct_and_piped_calls():
         "a = preprocessing_pipeline(pid, df, insulin_model='walsh')\n"
         "b = df.pipe(create_iob_and_ins_availability_cols, 5, 'bilinear')\n"
         "c = module.create_cob_and_carb_availability_cols(df, 5)\n"
+        "d = create_physiological_features(df, **options)\n"
     )
     assert sorted(_feature_calls(tree)) == [
         ("create_cob_and_carb_availability_cols", 2, set()),
         ("create_iob_and_ins_availability_cols", 3, set()),
+        ("create_physiological_features", 1, {None}),
         ("preprocessing_pipeline", 2, {"insulin_model"}),
     ]
 

@@ -191,6 +191,13 @@ def test_parameters_are_filled_in_and_identify_the_curve():
     assert Model("exponential", peak_min=55, dia_min=360).delay_min == 0.0
 
 
+def test_numpy_numbers_are_numbers_of_minutes():
+    # HPO samplers and DataFrame cells hand over NumPy scalars.
+    from_numpy = Model("exponential", peak_min=np.int64(75), dia_min=np.float32(300))
+    assert from_numpy == Model("exponential", peak_min=75, dia_min=300)
+    assert type(from_numpy.peak_min) is float and type(from_numpy.dia_min) is float
+
+
 def test_exponential_presets_are_the_published_ones():
     # oref0 lib/iob/total.js curveDefaults and the OpenAPS IOB documentation;
     # LoopKit ExponentialInsulinModelPreset.swift. (peak, DIA, delay) in minutes.

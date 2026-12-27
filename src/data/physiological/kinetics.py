@@ -14,6 +14,7 @@ matrix or curve and builds its kernels next to it (see
 """
 
 import math
+from numbers import Real
 from typing import Callable
 
 import numpy as np
@@ -24,6 +25,24 @@ from scipy.linalg import expm
 ON_BOARD_TOLERANCE = 0.01
 #: The longest action window ``action_window_min`` searches, in minutes.
 MAX_ACTION_WINDOW_MIN = 7 * 24 * 60
+
+
+def as_minutes(name: str, value: object, *, zero_ok: bool = False) -> float:
+    """Return a model parameter given in minutes as a float, checked.
+
+    Raises:
+        ValueError: If ``value`` is not a finite number above zero (or, with
+            ``zero_ok``, zero or more). ``name`` is the parameter's name in the
+            message.
+    """
+    if isinstance(value, bool) or not isinstance(value, Real):
+        raise ValueError(f"{name} must be a number of minutes, got {value!r}")
+    minutes = float(value)
+    in_range = minutes >= 0 if zero_ok else minutes > 0
+    if not math.isfinite(minutes) or not in_range:
+        what = "zero or more" if zero_ok else "positive"
+        raise ValueError(f"{name} must be a {what} number of minutes, got {value!r}")
+    return minutes
 
 
 def compartment_kernel(rates: np.ndarray, ts_min: float, n_steps: int) -> np.ndarray:
