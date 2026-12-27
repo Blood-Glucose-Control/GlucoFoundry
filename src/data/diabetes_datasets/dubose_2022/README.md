@@ -46,7 +46,7 @@ The tables are pipe-delimited text with Windows line ends. A missing value is `.
 
 | File | Rows | Used for |
 |------|------|----------|
-| CGMNDDeviceCGM.txt | 117,130 sensor readings from 45 participants, in 57 uploads | Glucose |
+| CGMNDDeviceCGM.txt | 117,130 sensor readings from 45 participants, in 57 uploads: one for each of 56 wears, and a second one for the only wear of participant 26 | Glucose |
 | CGMNDScreening.txt | 65: a first visit for each of 54 screened children (45 enrolled, 9 screen failures) and a second visit for 11 | Age, sex, race, ethnicity, BMI; the sensor lot placed at each visit |
 | CGMNDTestResults.txt | 45, one per enrolled participant | Laboratory HbA1c; islet autoantibody status |
 | CGMNDSleepWakeLog.txt | 430 log days from 40 participants | Not read |
@@ -74,7 +74,7 @@ data = loader.processed_data  # dict[patient_id, DataFrame]
 | sex | Source `Gender`: `Female` or `Male`. The demographics tables give `F` or `M` |
 | bmi | Source `BMI` at the first visit (kg/m², one decimal). Missing for `dub_41`, aged 1, for whom the source gives none |
 | hba1c_pct | Laboratory HbA1c (%) at the first visit (`Hba1cValue`). The point-of-care value used for eligibility is not loaded |
-| ethnicity | Source `Race` and `Ethnicity` joined, for example `White, Not Hispanic or Latino` |
+| ethnicity | Source `Race` and `Ethnicity` joined, for example `White, Not Hispanic or Latino`. Labels are kept as written: one is `White, Unkown/Not reported` |
 | diabetes_type | `normoglycemic` for everyone (see below) |
 | device | `Dexcom G6 Pro` |
 | cob, carb_availability, iob, insulin_availability | Always NaN (no meals or insulin) |
@@ -106,7 +106,7 @@ The lot number is recorded per visit. An upload belongs to the latest visit on o
 
 Participants 1, 23, 27, 31 and 43 lose their first wear and are loaded with their second wear only.
 
-**Check.** The result matches the paper exactly where it can be compared. From the usable readings of the 39, with a reading counted as 5 minutes:
+**Check.** The result matches the paper wherever it can be compared. From the usable readings of the 39, with a reading counted as 5 minutes:
 
 | | Loader | Paper |
 |---|---|---|
@@ -115,11 +115,14 @@ Participants 1, 23, 27, 31 and 43 lose their first wear and are loaded with thei
 | Hours of CGM data, mean ± SD (range) | 205.6 ± 68.6 (79.5–425.1) | 205.6 ± 68.6 (79.5–425.1) |
 | Night hours | 69.4 ± 23.1 (24.0–144.0) | 69.4 ± 23.1 (24.0–144.0) |
 | Mean glucose, mean ± SD of participants | 103 ± 8 mg/dL | 103 ± 8 mg/dL |
+| Time below 70 mg/dL, median (quartiles) | 0.44% (0.13–1.02) | 0.44% (0.13–1.02) |
+| Time above 140 mg/dL, median (quartiles) | 3.35% (2.20–6.15) | 3.35% (2.20–6.15) |
 | Age, mean ± SD; aged 1–3 and 4–6 | 4.4 ± 1.4; 10 and 29 | 4.4 ± 1.4; 10 and 29 |
 | Sex | 20 female, 19 male | 20 female, 19 male |
+| Race and ethnicity | 33 White not Hispanic, 1 White with ethnicity not reported, 2 Black, 2 Hispanic, 1 more than one race | 34 White not Hispanic, 2 Black, 2 Hispanic, 1 more than one race |
 | Laboratory HbA1c, mean ± SD (range) | 5.0 ± 0.2 (4.6–5.4) | 5.0 ± 0.2 (4.6–5.4) |
 
-The paper's glucose figures count the out-of-range code 39 as a reading of 39 mg/dL; the loader makes it missing (see Notes).
+The quartiles use the default percentile definition of SAS, the program the paper used; pandas' default gives slightly different ones. The paper's glucose figures count the out-of-range code 39 as a reading of 39 mg/dL, and so does this table; the loader makes it missing (see Notes).
 
 ## Not loaded yet
 
@@ -140,20 +143,21 @@ The source has more than glucose. These need column or attribute names that the 
 About the log, for whoever loads it:
 
 - Days are dated with the same shifted dates as the sensor, and `Study_Day` restarts at 1 for a second wear.
+- 44 of the 410 log days belong to the excluded first wears of participants 1, 23, 27, 31 and 43, so no loaded glucose goes with them.
 - 326 of the 368 bedtimes are before 10 pm, and 4 are between midnight and 6 am, written on the row of the day that was ending. One wake time is after noon.
-- The log and the sensor do not always cover the same days. 9 log days have no sensor reading (participants 14, 25 and 49), and 15 sensor days have no log row (participants 14, 21, 26, 27, 43 and 54; participant 21 has no log for the second wear).
+- The log and the sensor do not always cover the same days. 9 more log days have no sensor reading (participants 14, 25 and 49), and 15 sensor days have no log row (participants 14, 21, 26, 27, 43 and 54; participant 21 has no log for the second wear).
 - The log is handwritten wall-clock time and the release has nothing to check it against the sensor's clock.
 
 ## Notes
 
 - **Dates are shifted.** The release says dates were de-identified with "a random offset of up to 365 days to each participant's set of treatment dates". Every date falls in 2000. The spacing between one participant's readings is real, including the months between two wears. Weekdays, seasons and the order of participants in time are not. Time of day looks real: every upload starts between 9 am and 8 pm, and 38 of the 39 participants have lower mean glucose between midnight and 6 am than between 8 am and 8 pm.
 - **Two wears stay in one series.** Six participants (7, 15, 21, 38, 41 and 49) have two usable wears 108 to 211 days apart. They keep one series, with missing glucose in between, as the Hall 2018 loader does: 272,792 of the 368,880 rows are these empty rows. Split on gaps before windowing. There is no other gap of more than a day; the longest is 22 hours.
-- **Clocks and days.** The sensor is the only device, so there is no second clock to compare, and no visit after the placement visit to compare day numbers with. What can be checked holds: within every upload the readings are in order and 5 minutes apart (one second more or less up to three times per upload), apart from gaps, and no upload runs past 10 days. Three placements do not start on the visit date:
+- **Clocks and days.** The sensor is the only device, so there is no second clock to compare, and no visit after the placement visit to compare day numbers with. What can be checked holds: within every upload the readings are in order and 5 minutes apart (at most one second more or less), apart from gaps, and no upload runs past 10 days. Participant 26's only wear is in two uploads with 22 hours between them; both have the lot number of the one visit. Three wears do not start on the visit date:
   - Participant 41: the first wear starts 62 days after the first visit. There is no log to compare. The paper kept this wear (its hours match only with it), so the loader does.
   - Participant 14: the readings start 4 days after the visit. The log starts on the visit date and is empty on its fourth day, so the sensor was probably replaced; the files do not say.
   - Participant 37: the readings and the log both start 3 days after the visit.
 - **Out-of-range code.** The sensor reports 40–400 mg/dL. The file stores readings below it as 39 (32 among the loaded participants); they become missing values, so the lowest glucose is slightly underrepresented. The Shah file also uses 401 for readings above the range; this file has none (its highest value is 372), and the loader would treat 401 the same way. The glossary does not describe the code. #282 is to settle one rule for the Jaeb loaders.
-- **Readings that share a 5-minute mark are averaged.** Readings are assigned to the nearest 5-minute mark. This affects one wear: the 2,192 readings of participant 38's second wear are stamped exactly half-way between two marks (`:02:30`, `:07:30`), and the shared resampling step rounds half-way times to the even mark, so they land two to a mark. On the grid that wear has 1,099 values, 1,095 of them the mean of two readings 5 minutes apart, and every second step is missing. The other 94,029 readings each have a step of their own. The Shah loader has the same effect on 0.2% of its readings. It is a fault of the shared step (`ensure_regular_time_intervals_with_aggregation`), not of the source, and this loader does not work around it; rebuild the cache when it is fixed.
+- **Readings that share a 5-minute mark are averaged.** Readings are assigned to the nearest 5-minute mark. This affects one wear: 2,192 of the 2,194 readings of participant 38's second wear are stamped exactly half-way between two marks (`:02:30`, `:07:30`), and the shared resampling step rounds half-way times to the even mark, so they land two to a mark. On the grid that wear has 1,099 values, 1,095 of them the mean of two readings 5 minutes apart, and every second step is missing. The other 94,029 readings each have a step of their own. The Shah loader has the same effect on 0.2% of its readings. It is a fault of the shared step (`ensure_regular_time_intervals_with_aggregation`), not of the source, and this loader does not work around it; rebuild the cache when it is fixed.
 - **Age bins.** Every participant falls in the first default `age_years` band (0–13), and in the first default `hba1c_pct` band. The default `bmi` bands are the adult ones: all 38 values (14.1–18.3) fall below 18.5, although every child was between the 10th and 90th BMI percentile for age and sex. Use the BMI percentile, not `bmi`, to group children.
 - **HbA1c.** The laboratory value is from the University of Colorado Hospital Clinical and Reference Laboratory, measured at the first visit.
 

@@ -292,6 +292,22 @@ def test_a_lot_belongs_to_the_wear_it_was_recorded_for(tmp_path: Path):
     assert set(load_raw_cgm(tmp_path)["dub_101"]["ParentRDeviceUploadsID"]) == {601}
 
 
+def test_a_second_upload_of_one_wear_has_the_same_lot(tmp_path: Path):
+    """A wear can be in two uploads, with one visit and so one lot number."""
+    _write_release(
+        tmp_path,
+        _enough(101, 601)
+        + _enough(102, 602)
+        + _enough(102, 603, start="3/14/2001 18:00:07"),
+        visits=[_visit(101), _visit(102, CGMLotNumber=EXCLUDED_CGM_LOT)],
+    )
+
+    readings, excluded = select_cohort(tmp_path)
+
+    assert list(readings) == ["dub_101"]
+    assert set(excluded) == {102}
+
+
 def test_the_wear_the_paper_left_out_is_dropped(tmp_path: Path):
     _write_release(
         tmp_path,
