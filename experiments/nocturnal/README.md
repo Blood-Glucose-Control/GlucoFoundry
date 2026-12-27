@@ -178,7 +178,8 @@ python -m experiments.nocturnal.study tune --config $STUDY --model tft --input-s
 | `--dry-run` | Only say what would run |
 
 Several commands can run at the same time, also for the same stage. A task that
-one is working on is skipped by the others.
+one is working on is skipped by the others. They count it as running when they
+end, so look at `status` afterwards to see whether everything is finished.
 
 **Logs.** Each task has a folder,
 `experiments/nocturnal/results/studies/<study>/<stage>/<task>/`, with everything
