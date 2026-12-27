@@ -22,7 +22,7 @@ from .data_cleaner import (
     read_dexcom_csv,
     read_food_log,
 )
-from .wristband import HEART_RATE, WristbandSignal, load_wristband
+from .wristband import ACCELEROMETER, HEART_RATE, WristbandSignal, load_wristband
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +46,7 @@ class BigIdeasDataLoader(DatasetBase):
         keep_columns: list[str] | None = None,
         use_cached: bool = True,
         heart_rate: bool = False,
+        accelerometer: bool = False,
     ):
         """Initialize the loader and load the data.
 
@@ -55,12 +56,21 @@ class BigIdeasDataLoader(DatasetBase):
             heart_rate: Add the wristband's heart rate (``hr_bpm``) on the
                 5-minute grid. The first time, this downloads 222 MB, 100 times
                 the glucose and food files. Off by default.
+            accelerometer: Add the movement measured by the wristband's
+                accelerometer (``activity``, mean amplitude deviation in milli-g)
+                on the 5-minute grid. The first time, this downloads 11.8 GB,
+                which takes PhysioNet many hours. Off by default.
         """
         super().__init__()
         self.keep_columns = keep_columns
         self.use_cached = use_cached
-        self.wristband_signals: tuple[WristbandSignal, ...] = (
-            (HEART_RATE,) if heart_rate else ()
+        self.wristband_signals: tuple[WristbandSignal, ...] = tuple(
+            signal
+            for signal, wanted in (
+                (HEART_RATE, heart_rate),
+                (ACCELEROMETER, accelerometer),
+            )
+            if wanted
         )
         self.cache_manager = get_cache_manager()
         self.dataset_config: DatasetConfig = get_dataset_config(self.dataset_name)
@@ -79,7 +89,7 @@ class BigIdeasDataLoader(DatasetBase):
             "(PhysioNet v1.1.3): 14 of 16 adults with HbA1c 5.2-6.4% (015 and 016 "
             "excluded), Dexcom G6 every "
             "5 minutes for 8-10 days, with food logs. Wristband heart rate is "
-            "loaded with heart_rate=True."
+            "loaded with heart_rate=True, movement with accelerometer=True."
         )
 
     def load_raw(self) -> dict[str, tuple[pd.Series, pd.Series]]:

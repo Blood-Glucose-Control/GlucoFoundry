@@ -108,7 +108,7 @@ These columns are included when the source records them:
 | `calories`   | `float` | Calories burned                          |
 | `step_count` | `float` | Number of steps taken                    |
 | `hr_bpm`     | `float` | Heart rate in beats per minute           |
-| `activity`   | `float` | Activity measure, as provided by source  |
+| `activity`   | `float` | Activity measure; the measure and its unit differ by dataset, see its README |
 
 ### Dataset-Specific Features
 

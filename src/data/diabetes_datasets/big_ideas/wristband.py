@@ -5,12 +5,15 @@
 Empatica E4 wristband signals of the BIG IDEAs dataset, on the 5-minute grid.
 
 The wristband files are large, so the loader reads a signal only when asked to
-(``BigIdeasDataLoader(heart_rate=True)``). Each signal is one CSV per participant
-``NNN`` with a time on every row:
+(``BigIdeasDataLoader(heart_rate=True, accelerometer=True)``). Each signal is one
+CSV per participant ``NNN`` with a time on every row:
 
 - ``NNN/HR_NNN.csv``: heart rate (beats per minute), one row per second. The
   header is ``datetime, hr``. Participant 001's times are ``M/D/YY H:MM``, cut
   to the minute; the others are ``YYYY-MM-DD HH:MM:SS``.
+- ``NNN/ACC_NNN.csv``: acceleration on three axes in 1/64 g, 32 rows per second.
+  The header is ``datetime, acc_x, acc_y, acc_z``. Times are
+  ``YYYY-MM-DD HH:MM:SS.ffffff`` for every participant.
 
 A signal is reduced to one value per 5-minute mark and stored under
 ``interim/<REDUCED_DIRNAME>/``. The raw file is read (and downloaded) only when
@@ -40,6 +43,13 @@ REDUCED_DIRNAME = "wristband_5min_v1"
 
 _MINUTE_STAMP_FORMAT = "%m/%d/%y %H:%M"
 _SECOND_STAMP_FORMAT = "%Y-%m-%d %H:%M:%S"
+_MICROSECOND_STAMP_FORMAT = "%Y-%m-%d %H:%M:%S.%f"
+
+#: Accelerometer samples per second, and units per g (the range is -2 g to 2 g).
+ACC_SAMPLES_PER_SECOND = 32
+ACC_UNITS_PER_G = 64
+#: Epoch of the mean amplitude deviation, as Bakrania et al. 2016 use at the wrist.
+MAD_EPOCH_SECONDS = 5
 
 
 def read_heart_rate_csv(path: Path) -> pd.Series:
@@ -70,6 +80,56 @@ def reduce_heart_rate(samples: pd.Series) -> pd.Series:
     """
     marks = nearest_marks(pd.DatetimeIndex(samples.index))
     return pd.Series(samples.groupby(marks).mean())
+
+
+def read_accelerometer_csv(path: Path) -> pd.DataFrame:
+    """Accelerometer samples (``acc_x``, ``acc_y``, ``acc_z`` in 1/64 g) by time."""
+    # A file has up to 23 million rows; the pyarrow engine reads one in seconds.
+    df = pd.read_csv(path, engine="pyarrow")
+    df.columns = df.columns.str.strip()
+    stamps = pd.to_datetime(df.pop("datetime"), format=_MICROSECOND_STAMP_FORMAT)
+    samples = df[["acc_x", "acc_y", "acc_z"]].astype("float32")
+    if samples.isna().to_numpy().any() or stamps.isna().any():
+        raise ValueError(f"{path} has rows without a time or an acceleration")
+    return samples.set_index(pd.DatetimeIndex(stamps))
+
+
+def mean_amplitude_deviation(samples: pd.DataFrame) -> pd.Series:
+    """Mean amplitude deviation (MAD) of each 5-second epoch, in milli-g.
+
+    The mean absolute difference between the size of the acceleration vector
+    and its mean over the epoch: ``MAD = mean(|r - mean(r)|)`` with
+    ``r = sqrt(x^2 + y^2 + z^2)`` (Vähä-Ypyä et al. 2015, PLoS ONE 10(8):
+    e0134813). Subtracting the epoch's mean removes gravity, so a wristband at
+    rest gives 0 in any position.
+
+    Args:
+        samples: Accelerometer samples in 1/64 g, indexed by time.
+
+    Returns:
+        MAD by the start of the epoch. An epoch that lacks samples, at the
+        start or end of a session, is left out.
+    """
+    size = np.sqrt(np.square(samples.to_numpy(dtype=float)).sum(axis=1))
+    epoch_starts = samples.index.to_series().dt.floor(f"{MAD_EPOCH_SECONDS}s")
+    epoch_of_sample, epochs = pd.factorize(epoch_starts.to_numpy())
+    count = np.bincount(epoch_of_sample)
+    mean_size = np.bincount(epoch_of_sample, weights=size) / count
+    deviation = np.abs(size - mean_size[epoch_of_sample])
+    mad = np.bincount(epoch_of_sample, weights=deviation) / count
+    complete = count == MAD_EPOCH_SECONDS * ACC_SAMPLES_PER_SECOND
+    return pd.Series(
+        1000 / ACC_UNITS_PER_G * mad[complete], index=pd.DatetimeIndex(epochs[complete])
+    )
+
+
+def reduce_accelerometer(samples: pd.DataFrame) -> pd.Series:
+    """Mean of the MAD of the epochs nearest to each 5-minute mark, in milli-g.
+
+    60 epochs make up a mark. A mark with no complete epoch is left out.
+    """
+    mad = mean_amplitude_deviation(samples)
+    return pd.Series(mad.groupby(nearest_marks(pd.DatetimeIndex(mad.index))).mean())
 
 
 @dataclass(frozen=True)
@@ -106,6 +166,11 @@ HEART_RATE = WristbandSignal(
     column=ColumnNames.HR_BPM.value,
     file_prefix="HR",
     reduce_file=lambda path: reduce_heart_rate(read_heart_rate_csv(path)),
+)
+ACCELEROMETER = WristbandSignal(
+    column=ColumnNames.ACTIVITY.value,
+    file_prefix="ACC",
+    reduce_file=lambda path: reduce_accelerometer(read_accelerometer_csv(path)),
 )
 
 
