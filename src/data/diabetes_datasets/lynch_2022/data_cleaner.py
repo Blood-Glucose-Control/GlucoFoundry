@@ -32,6 +32,7 @@ logger = logging.getLogger(__name__)
 _RAW_TXT_FILENAMES = {
     "ilet": "IOBP2DeviceiLet.txt",
     "demo": "IOBP2DiabScreening.txt",
+    "roster": "IOBP2PtRoster.txt",
 }
 
 # The iLet columns the cleaner uses; the file has 26 and 8.6M rows.
@@ -107,6 +108,12 @@ def load_lynch2022_raw_dataset(base_dir: Path) -> pd.DataFrame:
     )
     demo_data = pd.read_csv(
         base_dir / _RAW_TXT_FILENAMES["demo"], sep="|", low_memory=False
+    )
+
+    roster = pd.read_csv(
+        base_dir / _RAW_TXT_FILENAMES["roster"],
+        sep="|",
+        usecols=["PtID", "AgeAsofEnrollDt"],
     )
 
     logger.info("Loaded iLet data with shape %s", ilet_data.shape)
@@ -199,6 +206,14 @@ def load_lynch2022_raw_dataset(base_dir: Path) -> pd.DataFrame:
         demo_subset.rename(columns={"PtID": "id"}),
         on="id",
         how="left",
+    )
+
+    # Age at enrollment, in whole years
+    out = out.merge(
+        roster.rename(columns={"PtID": "id", "AgeAsofEnrollDt": "age_years"}),
+        on="id",
+        how="left",
+        validate="many_to_one",
     )
 
     rename_dict = {}
@@ -298,6 +313,7 @@ def clean_lynch2022_train_data(raw_data: pd.DataFrame) -> pd.DataFrame:
         "calories",
         "activity",
         "msg_type",
+        "age_years",
         "age_at_diagnosis",
         "sex",
         "insulinModality",
