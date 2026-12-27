@@ -3,8 +3,8 @@
 
 """Cross-anchor robustness analysis for the nocturnal recipe.
 
-Phase 2 of the episode-anchor sensitivity work: given per-anchor evaluation runs
-(produced by ``run_evaluation.py --anchor ...`` / ``run_anchor_sweep.sh``), assess
+Given per-anchor evaluation runs (``run_evaluation.py --anchor ...``, which the
+study's ``evaluate`` stage runs for every anchor in the study config), assess
 whether model scores and **rankings** are stable across the overnight wall-clock
 anchors and the meal-relative anchor, or whether conclusions are anchor-dependent.
 

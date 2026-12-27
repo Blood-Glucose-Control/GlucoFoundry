@@ -202,8 +202,8 @@ flowchart TD
   study and experiments never collide. Sampling uses the Optuna default **TPE**
   sampler.
 - The launcher starts **one worker per GPU / tmux pane**; each worker calls
-  `study.optimize` on the shared study. (Launcher ergonomics are
-  experiment-owned — e.g. `experiments/nocturnal/scripts/sweeps/optuna/`.)
+  `study.optimize` on the shared study. (Launchers are experiment-owned: the
+  `tune` stage of the nocturnal study, a tmux script for MetaboNet.)
 - `search_space.suggest(trial)` samples the model kwargs (and covariate columns);
   `create_model_and_config` + `model.fit` + `evaluate` is the **same inner loop**
   as the single-model workflow above.
@@ -228,7 +228,9 @@ An experiment provides one function that reads its study config and returns a
 - what its `work` is, usually a program to run,
 - by which `labels` the command line can select it, such as the model.
 
-The experiment's command hands that function to `src.workflows.study.cli.main`,
+The nocturnal study is the example
+([`experiments/nocturnal/study/`](/experiments/nocturnal/study)). The
+experiment's command hands that function to `src.workflows.study.cli.main`,
 which provides one subcommand per stage and `status`. A stage goes through its
 tasks in order. It skips a finished task, and it does not start a task whose
 needs are not finished; it says which ones. A failed task does not stop the ones

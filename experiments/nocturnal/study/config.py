@@ -246,7 +246,13 @@ def _bounds(model: str, search_space: dict[str, Any]) -> Any:
 
 def _sample_point(model: str, search_space: dict[str, Any]) -> dict[str, Any]:
     """One configuration as a trial of the family's sweep would draw it."""
-    trial = optuna.create_study(storage=InMemoryStorage()).ask()
+    verbosity = optuna.logging.get_verbosity()
+    # Optuna announces every new study, and this one is thrown away.
+    optuna.logging.set_verbosity(optuna.logging.WARNING)
+    try:
+        trial = optuna.create_study(storage=InMemoryStorage()).ask()
+    finally:
+        optuna.logging.set_verbosity(verbosity)
     return _bounds(model, search_space).suggest(trial)
 
 

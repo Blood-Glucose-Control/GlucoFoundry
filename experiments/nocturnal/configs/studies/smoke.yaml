@@ -61,11 +61,24 @@ models:
     search_space: {context_max: 128, num_epochs_choices: [1]}
   - model: tft
     input_sets: [glucose, iob, iob_cob]
-    search_space: {context_max: 128, hidden_dim_choices: [16], max_epochs_choices: [1]}
-    settings: {num_batches_per_epoch: 2}
+    # Enough training for its quantiles to come out in order: an evaluation
+    # refuses forecasts whose quantiles cross widely.
+    search_space:
+      context_max: 128
+      hidden_dim_choices: [16]
+      dropout_max: 0.1
+      lr_min: 0.005
+      max_epochs_choices: [2]
+    settings: {num_batches_per_epoch: 100}
   - model: tsmixer
     input_sets: [glucose, iob]
-    search_space: {context_max: 128, hidden_size_choices: [32], num_epochs_choices: [1]}
+    search_space:
+      context_max: 128
+      hidden_size_choices: [32]
+      num_blocks_max: 1
+      lr_min: 0.001
+      batch_size_choices: [2048]
+      num_epochs_choices: [1]
   - model: chronos2
     input_sets: [glucose, iob]
     search_space: {context_max: 128, fine_tune_steps_choices: [2]}

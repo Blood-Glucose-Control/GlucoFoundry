@@ -12,11 +12,25 @@ launchers and the canonical forecasting workflow.
 
 ## Running a sweep
 
-Sweeps are launched per family; workers cooperate on one shared Optuna study. For
-the shipped nocturnal recipe:
+Sweeps are run per family; workers cooperate on one shared Optuna study. In the
+nocturnal benchmark, the study's `tune` stage starts them, in the model's own
+environment, with one worker per GPU it is given:
 
 ```bash
-experiments/nocturnal/scripts/sweeps/optuna/launch_nocturnal_sweep.sh <family>
+python -m experiments.nocturnal.study tune \
+  --config experiments/nocturnal/configs/studies/nocturnal.yaml \
+  --model tft --input-set iob --gpu 0 1
+```
+
+The study config says which models and input sets there are, their trial budgets
+and their search spaces.
+
+A sweep outside a study is started with the family's own command, with the
+interpreter of its environment and a YAML file of overrides:
+
+```bash
+.venvs/autogluon/bin/python -m experiments.nocturnal.hpo.tft.study run \
+  --config overrides.yaml --max-trials 50 --n-trials 0
 ```
 
 Each family defines its `MODEL_TYPE`, a `DEFAULT_CONFIG`, and a search space under
@@ -93,13 +107,9 @@ Nocturnal sweeps choose hyperparameters without touching the final holdout
   training rows.
 - **Fixed input set.** Which covariates a model sees is a study setting,
   `input_set` (`glucose`, `iob` or `iob_cob`), not a tuned hyperparameter.
-  Tuning it would confound the covariate effect with the architecture. Run one
-  study per input set; the launcher names the study `<family>_<input_set>`:
-
-  ```bash
-  INPUT_SET=iob MAX_TRIALS=200 \
-    experiments/nocturnal/scripts/sweeps/optuna/launch_nocturnal_sweep.sh tft 50 0
-  ```
+  Tuning it would confound the covariate effect with the architecture. There is
+  one Optuna study per input set; the `tune` stage makes one for each of a
+  model's `input_sets`.
 
   A covariate input set for a model that drops past covariates (DeepAR,
   PatchTST, TiDE, GBM) fails at start-up. Brown 2019 has no COB data, so pooled
@@ -210,9 +220,8 @@ summarizer and every analysis stop with an error that names it. Re-run its
 evaluation.
 
 **Comparing arms.** To measure what covariates add, run each model's
-glucose-only and covariate arms on the same episodes (see
-`experiments/nocturnal/scripts/evaluation/covariate_matrix.py`) and analyse them
-with the [covariate uplift report](statistical-analysis.md#nocturnal-covariate-uplift).
+glucose-only and covariate arms on the same episodes, as the study's `evaluate`
+stage does, and analyse them with the [covariate uplift report](statistical-analysis.md#nocturnal-covariate-uplift).
 
 **Missing data is not the same as no covariate.** A model given a covariate that
 is all-NaN in an episode can still forecast differently from a glucose-only run
