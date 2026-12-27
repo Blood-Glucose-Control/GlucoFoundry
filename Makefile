@@ -9,7 +9,7 @@ BASE_REF ?= origin/main
 # Most models have their own venv; AutoGluon-backed models share .venvs/autogluon.
 # ─────────────────────────────────────────────────────────────────────────────
 
-.PHONY: test-ttm test-sundial test-timesfm test-timesfm3 test-cgm_jepa test-timegrad test-autogluon test-chronos2 test-models test lint ci help smoke smoke-hpo
+.PHONY: test-ttm test-sundial test-timesfm test-timesfm3 test-cgm_jepa test-timegrad test-moirai test-darts test-autogluon test-chronos2 test-models test lint ci help smoke smoke-hpo
 
 test-ttm:
 	$(VENVS_DIR)/ttm/bin/python -m pytest tests/models/ -v -k ttm
@@ -34,8 +34,18 @@ test-cgm_jepa:
 test-timegrad:
 	$(VENVS_DIR)/timegrad/bin/python -m pytest tests/models/ -v -k timegrad
 
+# Moirai, Moirai 2 and Moirai-MoE share .venvs/moirai. Only their own files are
+# collected: other model test files import the data loaders, which the scipy of
+# this environment cannot import until the fix for #296 is merged.
+test-moirai:
+	$(VENVS_DIR)/moirai/bin/python -m pytest tests/models/test_moirai*.py tests/models/test_model_registry.py -v -k moirai
+
+# TSMixer runs on Darts (.venvs/darts).
+test-darts:
+	$(VENVS_DIR)/darts/bin/python -m pytest tests/models/ -v -k "darts or tsmixer"
+
 test-autogluon:
-	$(VENVS_DIR)/autogluon/bin/python -m pytest tests/models/ -v -k "chronos2 or autogluon_base or deepar or patchtst or tft or naive_baseline or statistical"
+	$(VENVS_DIR)/autogluon/bin/python -m pytest tests/models/ -v -k "chronos2 or autogluon_base or deepar or patchtst or tft or naive_baseline or statistical or gbm or tide"
 
 test-chronos2: test-autogluon
 
@@ -86,6 +96,8 @@ help:
 	@echo "  test-timesfm   Run TimesFM tests using .venvs/timesfm"
 	@echo "  test-timesfm3  Run TimesFM 3.0 tests using .venvs/timesfm3"
 	@echo "  test-timegrad  Run TimeGrad tests using .venvs/timegrad"
+	@echo "  test-moirai    Run Moirai, Moirai 2 and Moirai-MoE tests using .venvs/moirai"
+	@echo "  test-darts     Run TSMixer (Darts) tests using .venvs/darts"
 	@echo "  test-autogluon Run AutoGluon-family tests using .venvs/autogluon"
 	@echo "  test-chronos2  Alias for test-autogluon (backward compatible)"
 	@echo "  test-models    Run all model tests (all venvs)"

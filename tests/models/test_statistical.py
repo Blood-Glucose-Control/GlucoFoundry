@@ -10,9 +10,7 @@ Run:
 
 import pytest
 
-pytest.importorskip("autogluon.timeseries")
-
-from src.models.statistical import (  # noqa: E402
+from src.models.statistical import (
     StatisticalConfig,
     StatisticalForecaster,
 )

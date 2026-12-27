@@ -10,9 +10,6 @@ import pandas as pd
 import pytest
 import torch
 
-pytest.importorskip("gluonts")
-pytest.importorskip("uni2ts")
-
 
 def _stub_initialize_model(self):
     self.model = SimpleNamespace(module=SimpleNamespace(patch_sizes=[4, 8]))

@@ -7,11 +7,7 @@ Run:
     .venvs/autogluon/bin/python -m pytest tests/models/test_deepar.py -v
 """
 
-import pytest
-
-pytest.importorskip("autogluon.timeseries")
-
-from src.models.deepar import DeepARConfig, DeepARForecaster  # noqa: E402
+from src.models.deepar import DeepARConfig, DeepARForecaster
 
 
 class TestDeepARConfig:

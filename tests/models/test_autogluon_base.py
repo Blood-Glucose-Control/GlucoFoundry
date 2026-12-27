@@ -14,12 +14,9 @@ import tempfile
 
 import numpy as np
 import pandas as pd
-import pytest
 
-pytest.importorskip("autogluon.timeseries")
-
-from src.models.base.checkpoint_helpers import CHECKPOINT_PATH_KEY  # noqa: E402
-from src.models.naive_baseline import (  # noqa: E402
+from src.models.base.checkpoint_helpers import CHECKPOINT_PATH_KEY
+from src.models.naive_baseline import (
     NaiveBaselineConfig,
     NaiveBaselineForecaster,
 )

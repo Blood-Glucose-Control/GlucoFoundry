@@ -221,9 +221,19 @@ when working from a fork).
   plain `pre-commit run --all-files` type-checks every one of those files, so
   it can report errors your change didn't introduce; use the two-step sequence
   above to match CI.
-- **Model-family tests (`tests/models`) are not run in CI.** If you change a
-  model family, run `make test-<family>` in its `.venvs/<family>` environment
-  (see [Environment Setup](#environment-setup)).
+- **Model-family tests (`tests/models`) run in their own workflow,**
+  `.github/workflows/model-tests.yml`, on pull requests that touch
+  `src/models/`, `src/config/schemas/`, `tests/models/` or what builds the
+  environments. It builds each environment with `scripts/setup_model_env.sh` and
+  runs `make test-<family>` without the tests marked `slow`, which download
+  large pretrained weights. If you change a model family, run
+  `make test-<family>` yourself: that includes the slow tests
+  (see [Environment Setup](#environment-setup)). Toto is the exception: its
+  environment does not resolve today, so nothing tests it.
+- **A model's config class imports without the model's packages,** so the core
+  suite checks it against its schema. If `model.py` imports those packages at
+  the top, the package's `__init__.py` imports the model class on first use, as
+  `src/models/ttm/__init__.py` does.
 
 ## Code quality standards
 

@@ -7,11 +7,7 @@ Run:
     .venvs/autogluon/bin/python -m pytest tests/models/test_patchtst.py -v
 """
 
-import pytest
-
-pytest.importorskip("autogluon.timeseries")
-
-from src.models.patchtst import PatchTSTConfig, PatchTSTForecaster  # noqa: E402
+from src.models.patchtst import PatchTSTConfig, PatchTSTForecaster
 
 
 class TestPatchTSTConfig:
