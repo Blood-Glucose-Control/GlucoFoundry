@@ -77,6 +77,19 @@
       "default": null,
       "title": "Output Dir"
     },
+    "patient_limit": {
+      "anyOf": [
+        {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Patient Limit"
+    },
     "skip_steps": {
       "items": {
         "type": "integer"

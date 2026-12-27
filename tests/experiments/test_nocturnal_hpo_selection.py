@@ -22,7 +22,6 @@ from experiments.nocturnal.hpo._shared.covariates import covariates_for_input_se
 from experiments.nocturnal.hpo._shared.data import (
     NocturnalData,
     ValidationSplitConfig,
-    _limit_patients,
     split_validation,
 )
 from experiments.nocturnal.hpo._shared.objective import (
@@ -161,16 +160,6 @@ class TestValidationSplit:
             ValidationSplitConfig.from_config({"seeed": 1})
         assert ValidationSplitConfig.from_config(None) == ValidationSplitConfig()
 
-    def test_limit_patients_spans_datasets(self):
-        frames = {
-            "d1": _train_frame({"a": 10}),
-            "d2": _train_frame({"b": 10, "c": 10}),
-            "d3": _train_frame({"d": 10}),
-        }
-        limited = _limit_patients(frames, 2)
-        assert list(limited) == ["d1", "d2"]
-        assert list(limited["d2"]["patient_id"].unique()) == ["b"]
-
 
 def test_build_data_loads_training_rows_only(monkeypatch):
     from experiments.nocturnal.hpo._shared import data as data_mod
@@ -189,6 +178,23 @@ def test_build_data_loads_training_rows_only(monkeypatch):
     data = data_mod.build_data({"data": {"datasets": ["a", "b"]}})
     assert data.datasets == ["a", "b"]
     assert not data.validation.empty and not data.train.empty
+
+
+def test_the_patient_limit_keeps_every_dataset(monkeypatch):
+    """A smoke run goes through every dataset, not only the first ones."""
+    from experiments.nocturnal.hpo._shared import data as data_mod
+
+    class _Registry:
+        def __init__(self, holdout_config_dir):
+            pass
+
+        def load_training_data_only(self, dataset):
+            return _train_frame({f"{dataset}_{i}": 2000 for i in range(4)})
+
+    monkeypatch.setattr(data_mod, "DatasetRegistry", _Registry)
+    data = data_mod.build_data({"data": {"datasets": ["d1", "d2"], "patient_limit": 2}})
+    rows = pd.concat([data.train, data.validation])
+    assert sorted(rows["patient_id"].unique()) == ["d1_0", "d1_1", "d2_0", "d2_1"]
 
 
 class TestInputSets:
@@ -355,6 +361,32 @@ class TestObjective:
             model_type="tft",
         )
         with pytest.raises(ValueError, match="input_set"):
+            objective(optuna.create_study().ask())
+
+    def test_model_settings_are_the_same_in_every_trial(self, tmp_path, fake_pipeline):
+        objective = self._objective(
+            tmp_path,
+            {"context_length": 64, "learning_rate": 0.01},
+            model_type="tide",
+            model_settings={"max_epochs": 1},
+        )
+        study = optuna.create_study()
+        study.optimize(objective, n_trials=1)
+        assert fake_pipeline["models"][0][1]["max_epochs"] == 1
+        # The export takes the model config from here.
+        assert study.trials[0].user_attrs["model_kwargs"]["max_epochs"] == 1
+
+    @pytest.mark.parametrize("name", ["learning_rate", "forecast_length"])
+    def test_rejects_model_settings_that_are_set_elsewhere(
+        self, tmp_path, fake_pipeline, name
+    ):
+        objective = self._objective(
+            tmp_path,
+            {"context_length": 64, "learning_rate": 0.01},
+            model_type="tide",
+            model_settings={name: 1},
+        )
+        with pytest.raises(ValueError, match=f"model_settings.*{name}"):
             objective(optuna.create_study().ask())
 
     def test_rejects_covariates_for_glucose_only_model(self, tmp_path):
@@ -527,6 +559,7 @@ class TestStudyCompatibility:
             ({"primary_metric": "rmse"}, "objectives"),
             ({"direction": "maximize"}, "objectives"),
             ({"objectives": [{"metric": "wql"}, {"metric": "rmse"}]}, "objectives"),
+            ({"model_settings": {"max_epochs": 1}}, "model_settings"),
             (
                 {"search_space": {"lr_max": 0.1}},
                 "search_space.lr_max: 0.01, this worker: 0.1",

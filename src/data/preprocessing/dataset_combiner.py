@@ -6,10 +6,11 @@ training set, handling column alignment and validation.
 """
 
 import logging
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import pandas as pd
 
+from ..utils.patient_id import limit_patients
 from ..versioning.dataset_registry import DatasetRegistry
 
 logger = logging.getLogger(__name__)
@@ -19,6 +20,7 @@ def combine_datasets_for_training(
     dataset_names: List[str],
     registry: DatasetRegistry,
     config_dir: str | None = None,
+    patient_limit: Optional[int] = None,
 ) -> Tuple[pd.DataFrame, Dict[str, List[str]]]:
     """
     Combine multiple datasets into a single training DataFrame.
@@ -31,6 +33,7 @@ def combine_datasets_for_training(
         dataset_names: List of dataset names to combine (e.g., ['lynch_2022', 'brown_2019'])
         registry: DatasetRegistry instance for loading data
         config_dir: Optional holdout config directory (if using holdout configs)
+        patient_limit: Keep only the first N patients of each dataset (smoke runs)
 
     Returns:
         Tuple of:
@@ -61,6 +64,7 @@ def combine_datasets_for_training(
                 # Load full dataset
                 data = registry.load_dataset(dataset_name)
 
+            data = limit_patients(data, patient_limit)
             datasets[dataset_name] = data
             column_info[dataset_name] = list(data.columns)
             logger.info(

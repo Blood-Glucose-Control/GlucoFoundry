@@ -24,6 +24,7 @@ class ForecastingWorkflowRequestSchema(BaseConfigSchema):
     batch_size: Optional[int] = Field(default=None, gt=0)
     model_config_path: Optional[str] = Field(default=None)
     experiment: str = Field(default="nocturnal", min_length=1)
+    patient_limit: Optional[int] = Field(default=None, gt=0)
 
     @field_validator("skip_steps")
     @classmethod

@@ -179,6 +179,7 @@ class NocturnalObjective:
         flop_probe_episodes: int = 8,
         input_set: str = DEFAULT_INPUT_SET,
         covariate_cols: Optional[Sequence[str]] = None,
+        model_settings: Optional[Dict[str, Any]] = None,
     ) -> None:
         self.data = data
         self.bounds = bounds
@@ -191,6 +192,7 @@ class NocturnalObjective:
         self.keep_models = bool(keep_models)
         self.flop_probe_episodes = int(flop_probe_episodes)
         self.input_set = input_set
+        self.model_settings = dict(model_settings or {})
         self.covariate_cols: List[str] = (
             list(covariate_cols)
             if covariate_cols is not None
@@ -221,6 +223,12 @@ class NocturnalObjective:
             model_kwargs["covariate_cols"] = covariate_cols
         if self.config_has_covariate_dim:
             model_kwargs["past_covariate_dim"] = len(covariate_cols)
+        taken = sorted(set(self.model_settings) & set(model_kwargs))
+        if taken:
+            raise ValueError(
+                f"model_settings {taken} are set by the search space or the study"
+            )
+        model_kwargs.update(self.model_settings)
 
         model = build_trial_model(
             self.model_type,
@@ -311,6 +319,7 @@ def build_objective(
         keep_models=bool(config.get("keep_models", False)),
         flop_probe_episodes=int(config.get("flop_probe_episodes", 8)),
         input_set=str(config.get("input_set", DEFAULT_INPUT_SET)),
+        model_settings=config.get("model_settings"),
     )
     warn_on_sparse_covariates(data.validation, objective.covariate_cols)
     return objective

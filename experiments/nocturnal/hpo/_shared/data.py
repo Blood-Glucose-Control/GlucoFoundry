@@ -25,6 +25,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 import pandas as pd
 
+from src.data.utils.patient_id import limit_patients
 from src.data.versioning.dataset_registry import DatasetRegistry
 
 logger = logging.getLogger(__name__)
@@ -209,22 +210,6 @@ def _concat(frames: List[pd.DataFrame]) -> pd.DataFrame:
     return combined.reset_index(drop=True)
 
 
-def _limit_patients(
-    frames: Dict[str, pd.DataFrame], patient_limit: int
-) -> Dict[str, pd.DataFrame]:
-    """Smoke mode: keep the first *patient_limit* patients across datasets."""
-    remaining = int(patient_limit)
-    limited: Dict[str, pd.DataFrame] = {}
-    for dataset, frame in frames.items():
-        if remaining <= 0:
-            break
-        ids = pd.Series(frame[PATIENT_COL])
-        keep = list(ids.drop_duplicates())[:remaining]
-        remaining -= len(keep)
-        limited[dataset] = frame.loc[ids.isin(keep).to_numpy()].copy()
-    return limited
-
-
 def build_data(config: Dict[str, Any]) -> NocturnalData:
     """Load training splits and carve the validation split for the sweep."""
     data_cfg: Dict[str, Any] = config.get("data", {}) or {}
@@ -242,8 +227,11 @@ def build_data(config: Dict[str, Any]) -> NocturnalData:
         train_frames[dataset] = registry.load_training_data_only(dataset)
 
     if patient_limit:
-        train_frames = _limit_patients(train_frames, int(patient_limit))
-        logger.info("patient_limit=%s (smoke mode)", patient_limit)
+        train_frames = {
+            dataset: limit_patients(frame, int(patient_limit))
+            for dataset, frame in train_frames.items()
+        }
+        logger.info("patient_limit=%s per dataset (smoke mode)", patient_limit)
 
     summary = ValidationSplitSummary()
     fit_frames: List[pd.DataFrame] = []

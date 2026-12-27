@@ -66,6 +66,7 @@ from experiments.nocturnal.storage import (
 )
 from src.config.schemas import MODEL_REGISTRY
 from src.data.utils import get_patient_column
+from src.data.utils.patient_id import limit_patients
 from src.data.versioning.dataset_registry import DatasetRegistry
 from src.experiments.registry import get_experiment_paths
 from src.models.parameters import ParameterCount, count_parameters
@@ -281,12 +282,19 @@ def parse_arguments() -> argparse.Namespace:
             "per-episode coverage for the uplift report to gate on."
         ),
     )
-    parser.add_argument(
+    which_patients = parser.add_mutually_exclusive_group()
+    which_patients.add_argument(
         "--patients",
         type=str,
         nargs="+",
         default=None,
         help="Subset of patient IDs to evaluate (default: all holdout patients)",
+    )
+    which_patients.add_argument(
+        "--patient-limit",
+        type=int,
+        default=None,
+        help="Evaluate only the first N holdout patients, for a smoke run",
     )
     parser.add_argument(
         "--cuda-device",
@@ -578,6 +586,7 @@ def main() -> int:
                     f"Requested patients not found in holdout data: {sorted(missing)}"
                 )
             holdout_data = holdout_data[holdout_data[patient_col].isin(args.patients)]
+        holdout_data = limit_patients(holdout_data, args.patient_limit)
         patients = holdout_data[patient_col].unique()
         if args.patients:
             logger.info(
@@ -771,6 +780,7 @@ def main() -> int:
                 "forecast_length": args.forecast_length,
                 "anchor": anchor_lbl,
                 "patients": args.patients or [],
+                "patient_limit": args.patient_limit,
                 "cuda_device": args.cuda_device,
                 "probabilistic": args.probabilistic,
                 "no_dilate": args.no_dilate,

@@ -71,6 +71,8 @@ def write_nocturnal_results(
 ) -> Dict[str, Path]:
     """Write evaluation results as 3-tier files.
 
+    Without a single valid episode, only Tier 1, whose ``total_episodes`` is 0.
+
     Args:
         results: Return dict from ``evaluate_nocturnal_forecasting()``.
         output_path: Run directory (must already exist).
@@ -84,6 +86,9 @@ def write_nocturnal_results(
     written: Dict[str, Path] = {}
 
     written["tier1"] = _write_tier1(results, metadata, output_path)
+    if not results["total_episodes"]:
+        logger.warning("No valid episode, so there are no scores or forecasts to write")
+        return written
     written["tier2"] = _write_tier2(results, output_path)
     written["tier3"] = _write_tier3(results, output_path)
 

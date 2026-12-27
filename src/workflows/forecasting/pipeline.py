@@ -194,9 +194,15 @@ def step2_validate_holdout_configs(datasets: list, config_dir: str) -> bool:
 
 
 def step3_load_training_data(
-    dataset_names: list, config_dir: str, output_dir: Optional[str] = None
+    dataset_names: list,
+    config_dir: str,
+    output_dir: Optional[str] = None,
+    patient_limit: Optional[int] = None,
 ):
-    """Step 3: Load and combine training data from multiple datasets."""
+    """Step 3: Load and combine training data from multiple datasets.
+
+    *patient_limit* keeps only the first N training patients of each dataset.
+    """
     logger.info(" ")
     logger.info("=" * 80)
     logger.info("STEP 3: Load Training Data")
@@ -206,7 +212,10 @@ def step3_load_training_data(
 
     # Combine multiple datasets
     combined_data, column_info = combine_datasets_for_training(
-        dataset_names=dataset_names, registry=registry, config_dir=config_dir
+        dataset_names=dataset_names,
+        registry=registry,
+        config_dir=config_dir,
+        patient_limit=patient_limit,
     )
 
     # Save split metadata (skipped/adjusted patients) to output dir
@@ -772,6 +781,7 @@ class ForecastingWorkflowRequest:
     batch_size: Optional[int] = None
     model_config: Optional[str] = None
     experiment: str = "nocturnal"
+    patient_limit: Optional[int] = None
 
 
 def _infer_run_id(output_dir: Path) -> str:
@@ -967,6 +977,12 @@ stored in separate subdirectories for comparison.
             "the experiment registry by name (default: nocturnal)."
         ),
     )
+    parser.add_argument(
+        "--patient-limit",
+        type=int,
+        default=None,
+        help="Train on only the first N patients of each dataset, for a smoke run",
+    )
 
     return parser
 
@@ -998,6 +1014,7 @@ def run_with_args(args: argparse.Namespace) -> int:
             "batch_size": args.batch_size,
             "model_config_path": args.model_config,
             "experiment": getattr(args, "experiment", "nocturnal"),
+            "patient_limit": getattr(args, "patient_limit", None),
         }
     )
     args.model_type = validated_request.model_type
@@ -1010,6 +1027,7 @@ def run_with_args(args: argparse.Namespace) -> int:
     args.batch_size = validated_request.batch_size
     args.model_config = validated_request.model_config_path
     args.experiment = validated_request.experiment
+    args.patient_limit = validated_request.patient_limit
 
     # Only the settings the YAML writes: the factory fills in the rest, and a
     # step can tell a setting the YAML makes from a default.
@@ -1112,7 +1130,10 @@ def run_with_args(args: argparse.Namespace) -> int:
         # =====================================================================
         if 3 not in skip_steps:
             combined_train_data = step3_load_training_data(
-                args.datasets, args.config_dir, args.output_dir
+                args.datasets,
+                args.config_dir,
+                args.output_dir,
+                patient_limit=args.patient_limit,
             )
             training_columns = list(combined_train_data.columns)
         else:
@@ -1306,6 +1327,7 @@ def run_with_args(args: argparse.Namespace) -> int:
                 "skip_steps": sorted(skip_steps),
                 "epochs": args.epochs,
                 "batch_size": args.batch_size,
+                "patient_limit": args.patient_limit,
                 # The YAML's settings with the schema's defaults filled in.
                 "model_config_overrides": (
                     build_model_runtime_config(args.model_type, model_config_overrides)
@@ -1342,6 +1364,7 @@ def run_workflow(request: ForecastingWorkflowRequest) -> int:
         batch_size=request.batch_size,
         model_config=request.model_config,
         experiment=request.experiment,
+        patient_limit=request.patient_limit,
     )
     return run_with_args(args)
 

@@ -3,6 +3,7 @@
 
 """Tests for patient ID formatting utilities."""
 
+import pandas as pd
 import pytest
 
 from src.data.loader_registry import (
@@ -11,7 +12,11 @@ from src.data.loader_registry import (
     register_dataset,
     reset_registry,
 )
-from src.data.utils.patient_id import format_patient_id, get_prefix_for_dataset
+from src.data.utils.patient_id import (
+    format_patient_id,
+    get_prefix_for_dataset,
+    limit_patients,
+)
 
 
 class TestRegisteredPrefix:
@@ -115,3 +120,16 @@ class TestGetPrefixForDataset:
         """Test that unknown dataset names raise ValueError."""
         with pytest.raises(ValueError, match="Unknown dataset"):
             get_prefix_for_dataset("unknown_dataset")
+
+
+class TestLimitPatients:
+    """Test limit_patients function."""
+
+    def test_keeps_all_rows_of_the_first_patients(self):
+        frame = pd.DataFrame({"patient_id": ["b", "b", "a", "c", "a"], "x": range(5)})
+        assert limit_patients(frame, 2)["x"].tolist() == [0, 1, 2, 4]
+
+    def test_no_limit_keeps_everything(self):
+        frame = pd.DataFrame({"patient_id": ["b", "a"]})
+        assert limit_patients(frame, None) is frame
+        assert len(limit_patients(frame, 5)) == 2

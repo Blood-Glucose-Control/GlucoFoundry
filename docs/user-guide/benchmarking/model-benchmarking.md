@@ -110,13 +110,19 @@ Nocturnal sweeps choose hyperparameters without touching the final holdout
 - **One selection setup per study.** The study records its model family,
   `input_set`, objectives (metric and direction), selection data (datasets,
   holdout config, forecast length, patient limit and the resolved
-  `data.validation` settings) and resolved `search_space` as `selection_config`.
+  `data.validation` settings), resolved `search_space` and any `model_settings`
+  as `selection_config`.
   A worker whose settings differ is refused, so every trial of a study is drawn
   from the same search space and scored with the same metric on the same
   validation population. To change any of them, such as widening a bound, use a
   new study name. A study that has trials but no recorded `selection_config` is
   refused too. So is a study recorded under another `search_space_revision` of
   its family: start it again under a new study name.
+- **Fixed model settings.** `model_settings` in a sweep config is given to the
+  model in every trial and is part of the exported config. Use it for a setting
+  the family's search space does not choose, for example
+  `model_settings: {max_epochs: 50}` for TiDE. A name that the search space or
+  the study already sets is refused.
 - **Fine-tuning foundation models.** A trial fits whenever the model is not
   zero-shot, or the family's point sets `training_mode: fine_tune` (Chronos-2,
   Moirai, Moirai 2, TimesFM). Those sweeps therefore fine-tune in every trial and
