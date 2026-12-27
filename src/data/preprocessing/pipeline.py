@@ -118,7 +118,9 @@ def preprocessing_pipeline(
                        a name ("hovorka", the default, "bilinear", "exponential" or
                        "walsh") or an InsulinActivationModel carrying parameters.
         carb_model: Carbohydrate activation model for COB and carb availability:
-                    a name ("hovorka", the default) or a CarbActivationModel.
+                    "hovorka" (the default), or a CarbActivationModel for the
+                    "linear", "piecewise_linear" and "parabolic" curves, which
+                    need an absorption time.
                     A loader that passes a model other than the default must
                     record it in its processed snapshot (see docs/cache-system.md).
 

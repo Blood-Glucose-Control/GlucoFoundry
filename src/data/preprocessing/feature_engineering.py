@@ -216,7 +216,10 @@ def create_physiological_features(
                        "walsh") or an InsulinActivationModel carrying parameters.
                        Insulin availability is NaN for every model but "hovorka".
         carb_model: Carbohydrate activation model for COB and carb availability:
-                    a name ("hovorka", the default) or a CarbActivationModel.
+                    "hovorka" (the default), or a CarbActivationModel for the
+                    "linear", "piecewise_linear" and "parabolic" curves, which
+                    need an absorption time. Carb availability is NaN for every
+                    model but "hovorka".
 
     Returns:
         pd.DataFrame: Enhanced DataFrame with original data plus derived physiological
