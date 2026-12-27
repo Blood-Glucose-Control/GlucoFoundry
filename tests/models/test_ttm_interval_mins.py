@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-import pandas as pd
 import pytest
 import torch
 
@@ -17,11 +16,6 @@ class _Weights(torch.nn.Linear):
         self.config = SimpleNamespace(context_length=context_length)
 
 
-def _patient(freq: str) -> pd.DataFrame:
-    index = pd.date_range("2024-01-01", periods=4, freq=freq, name="datetime")
-    return pd.DataFrame({"bg_mM": [5.0, 6.0, 7.0, 8.0]}, index=index)
-
-
 def _forecaster(monkeypatch: pytest.MonkeyPatch, **config_kwargs):
     from src.models.ttm.config import TTMConfig
     from src.models.ttm.model import TTMForecaster
@@ -31,18 +25,6 @@ def _forecaster(monkeypatch: pytest.MonkeyPatch, **config_kwargs):
 
     monkeypatch.setattr(TTMForecaster, "_initialize_model", _no_weights)
     return TTMForecaster(TTMConfig(**config_kwargs))
-
-
-def test_ttm_dict_input_keeps_the_patients_sampled_at_interval_mins(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    model = _forecaster(monkeypatch, interval_mins=15)
-
-    data = model._normalize_training_input(
-        {"five": _patient("5min"), "fifteen": _patient("15min")}
-    )
-
-    assert data["id"].unique().tolist() == ["fifteen"]
 
 
 def test_ttm_zero_shot_pipeline_uses_interval_mins_as_its_frequency(

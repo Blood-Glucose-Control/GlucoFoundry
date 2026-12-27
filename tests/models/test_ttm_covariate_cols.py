@@ -103,53 +103,51 @@ def test_ttm_fit_fails_on_a_listed_covariate_the_data_lacks(
     assert model.config.covariate_cols == ["iob", "step_count"]
 
 
-def test_ttm_fit_fails_clearly_for_dict_input_without_a_covariate(
+def test_ttm_fit_rejects_a_dict_of_patient_frames(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    model = _forecaster(monkeypatch, covariate_cols=["iob", "cob"])
+    """A dict was trained as one joined series, so it is not accepted (#280)."""
+    model = _forecaster(monkeypatch, covariate_cols=["iob"])
     patients = {
-        "p1": _panel(iob=[0.1, 0.2, 0.3, 0.4], cob=[1.0, 2.0, 3.0, 4.0]),
+        "p1": _panel(iob=[0.1, 0.2, 0.3, 0.4]),
         "p2": _panel(iob=[0.1, 0.2, 0.3, 0.4]),
     }
 
-    with pytest.raises(ValueError, match="cob.*p2"):
+    with pytest.raises(TypeError, match="one DataFrame.*'patient_id' column"):
         model._prepare_training_data(patients)
 
 
-def _patient(**covariates: list[float]) -> pd.DataFrame:
-    """One patient's frame as dict input carries it: indexed by time."""
-    return _panel(**covariates).set_index("datetime")
-
-
-def test_ttm_fit_fails_for_dict_input_with_an_all_nan_covariate(
+def test_ttm_training_windows_stay_inside_one_patient(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Combining the patients fills an empty step_count with zeros, so the
-    check has to read the frames as given."""
-    model = _forecaster(monkeypatch, covariate_cols=["step_count"])
-    _stub_dataset_building(monkeypatch)
-    patients = {
-        "p1": _patient(step_count=[np.nan] * 4),
-        "p2": _patient(step_count=[np.nan] * 4),
-    }
+    """One DataFrame with ``patient_id``: windows and splits are per patient."""
+    n = 100
+    data = pd.concat(
+        pd.DataFrame(
+            {
+                "patient_id": patient_id,
+                "datetime": pd.date_range("2024-01-01", periods=n, freq="5min"),
+                "bg_mM": np.linspace(5.0, 9.0, n),
+            }
+        )
+        for patient_id in ("p1", "p2")
+    )
+    model = _forecaster(
+        monkeypatch,
+        context_length=8,
+        forecast_length=2,
+        fewshot_percent=100,
+        split_config={"train": 0.8, "val": 0.1, "test": 0.1},
+    )
 
-    with pytest.raises(ValueError, match="step_count.*all-NaN"):
-        model._prepare_training_data(patients)
+    train_loader, _, _ = model._prepare_training_data(data)
 
-
-def test_ttm_dict_input_accepts_a_covariate_only_some_patients_recorded(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Same rule as one DataFrame: all-NaN means across the whole training set."""
-    model = _forecaster(monkeypatch, covariate_cols=["step_count"])
-    patients = {
-        "p1": _patient(step_count=[np.nan] * 4),
-        "p2": _patient(step_count=[1.0, 2.0, 3.0, 4.0]),
-    }
-
-    data = model._normalize_training_input(patients)
-
-    assert set(data["id"]) == {"p1", "p2"}
+    assert model.column_specifiers["id_columns"] == ["patient_id"]
+    windows = list(train_loader.dataset)
+    assert {window["id"] for window in windows} == {("p1",), ("p2",)}
+    # 80 training steps a patient give 80 - 8 - 2 + 1 = 71 windows each. One
+    # joined series of 160 training steps would give 151.
+    assert len(windows) == 2 * 71
 
 
 def test_ttm_fit_reads_its_columns_from_the_training_data(

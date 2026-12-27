@@ -26,9 +26,6 @@ from tsfm_public import (
 from tsfm_public.toolkit.get_model import get_model
 
 from ...data.models import ColumnNames
-from ...data.preprocessing.split_or_combine_patients import (
-    reduce_features_multi_patient,
-)
 from ...utils.logging_helper import debug_print, error_print, info_print
 
 # Local imports
@@ -288,17 +285,19 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
         Data splitting is controlled by self.config.split_config.
 
         Args:
-            train_data: Training data (DataFrame or dict of patient DataFrames)
+            train_data: One DataFrame. Its ``patient_id`` column, when it has
+                one, separates the patients: windows and splits are per patient.
 
         Returns:
             Tuple of train, validation, and test DataLoaders (split based on config)
 
         Raises:
-            ValueError: If train_data is not a DataFrame or dict
+            TypeError: If train_data is not a DataFrame
+            ValueError: If the data lacks a covariate the config lists
             Exception: If data preprocessing fails
         """
         info_print("Preparing data for TTM training...")
-        data = self._normalize_training_input(train_data)
+        data = self._require_training_frame(train_data)
         self._require_training_covariates(data)
         # Built from the training data, not kept from an earlier predict call.
         column_specifiers = self._create_column_specifiers(data)
@@ -673,43 +672,26 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
             f"in the input data. Available columns: {list(data.columns)}"
         )
 
-    def _normalize_training_input(self, train_data: Any) -> pd.DataFrame:
-        """Normalize supported training inputs to a DataFrame."""
+    def _require_training_frame(self, train_data: Any) -> pd.DataFrame:
+        """Return the training frame, or raise for any other input.
+
+        Raises:
+            TypeError: If ``train_data`` is not a DataFrame. A dict of patient
+                frames is not accepted: the patients were trained as one
+                joined series.
+        """
         if isinstance(train_data, pd.DataFrame):
             return train_data
+        patient_col = ColumnNames.P_NUM.value
         if isinstance(train_data, dict):
-            lacking = {
-                col: [pid for pid, df in train_data.items() if col not in df.columns]
-                for col in self.config.covariate_cols
-            }
-            lacking = {col: pids for col, pids in lacking.items() if pids}
-            if lacking:
-                raise ValueError(
-                    "TTM: covariate column(s) missing from the training data "
-                    f"(column: patients without it): {lacking}. Remove them from "
-                    "covariate_cols, or train on data that has them."
-                )
-            reduced = reduce_features_multi_patient(
-                patients_dict=train_data,
-                interval_mins=self.config.interval_mins,
-                x_features=list(self.config.covariate_cols),
-                y_feature=[self.config.target_col],
+            raise TypeError(
+                "TTM trains on one DataFrame, not a dict of patient frames. "
+                f"Combine the frames into one with a {patient_col!r} column that "
+                "names each row's patient."
             )
-            # Combining fills an empty step_count with zeros, so check the
-            # covariates as the kept patients gave them.
-            self._require_training_covariates(
-                pd.concat(
-                    train_data[patient_id][list(self.config.covariate_cols)]
-                    for patient_id in reduced["id"].unique()
-                )
-            )
-            info_print(
-                "Converted multi-patient dict to DataFrame\n"
-                f"dataset now has the following columns available: {reduced.columns}"
-            )
-            return reduced.reset_index()
-        raise ValueError(
-            f"train_data must be a DataFrame or dict, got {type(train_data)}"
+        raise TypeError(
+            f"TTM trains on one DataFrame with a {patient_col!r} column, got "
+            f"{type(train_data)}"
         )
 
     def _require_training_covariates(self, data: pd.DataFrame) -> None:
