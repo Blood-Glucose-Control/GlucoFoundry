@@ -154,7 +154,7 @@ def run_task(task: Task, gpus: Sequence[int]) -> tuple[State, str]:
         with task_lock(task.folder) as lock_fd:
             return _run_locked(task, gpus, lock_fd)
     except Busy:
-        return State.RUNNING, "another process is working on it"
+        return State.RUNNING, "in another process"
 
 
 def _run_locked(task: Task, gpus: Sequence[int], lock_fd: int) -> tuple[State, str]:
