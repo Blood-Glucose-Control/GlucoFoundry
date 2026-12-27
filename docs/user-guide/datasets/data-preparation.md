@@ -55,7 +55,7 @@ from src.data.dataset_configs import list_available_datasets
 list_available_datasets()
 # ['aleppo_2017', 'big_ideas', 'brown_2019', 'but_cgm', 'cgmacros',
 #  'colas_2019', 'hall_2018', 'lynch_2022', 'metabonet', 'shah_2019',
-#  'sugimoto_2025', 'tamborlane_2008']
+#  'sugimoto_2025', 'tamborlane_2008', 'wadwa_2023']
 ```
 
 For the cohorts without type 1 diabetes (type 2, prediabetes and no diabetes),

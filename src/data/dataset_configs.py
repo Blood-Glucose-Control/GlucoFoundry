@@ -36,6 +36,7 @@ __all__ = [
     "COLAS_2019_CONFIG",
     "SUGIMOTO_2025_CONFIG",
     "SHAH_2019_CONFIG",
+    "WADWA_2023_CONFIG",
     "get_dataset_config",
     "get_dataset_info",
     "list_available_datasets",
@@ -204,6 +205,28 @@ SHAH_2019_CONFIG: DatasetConfig = DatasetConfig(
     ],
     url="https://public.jaeb.org/dataset/559",
     cache_path="shah_2019",
+)
+
+# Wadwa 2023 dataset (PEDAP). The Jaeb Center releases it only through a form.
+WADWA_2023_CONFIG: DatasetConfig = DatasetConfig(
+    source=DatasetSourceType.MANUAL,
+    description="Wadwa 2023 (PEDAP): CGM, closed-loop pump insulin and carbohydrates from 102 children aged 2 to 5 with type 1 diabetes",
+    citation="Wadwa et al. 2023, N Engl J Med 388(11): 991-1001, doi:10.1056/NEJMoa2210834",
+    required_files=[
+        "Data Files/PtRoster.txt",
+        "Data Files/PEDAPDiabScreening.txt",
+        "Data Files/PEDAPDiabPhysExam.txt",
+        "Data Files/PEDAPFollowUpCTV.txt",
+        "Data Files/PEDAPVisitInfo.txt",
+        "Data Files/STASampleResults.txt",
+        "Data Files/PEDAPDexcomClarityCGM.txt",
+        "Data Files/PEDAPOtherCGM.txt",
+        "Data Files/PEDAPTandemCGMDATAGXB.txt",
+        "Data Files/PEDAPTandemBASALDELIVERY.txt",
+        "Data Files/PEDAPTandemBolusDelivered.txt",
+    ],
+    url="https://public.jaeb.org/dataset/599",
+    cache_path="wadwa_2023",
 )
 
 

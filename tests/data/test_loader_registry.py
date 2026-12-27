@@ -31,6 +31,7 @@ BUILTIN_DATASETS = {
     "shah_2019",
     "sugimoto_2025",
     "tamborlane_2008",
+    "wadwa_2023",
 }
 
 

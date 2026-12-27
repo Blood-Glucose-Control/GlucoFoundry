@@ -15,6 +15,8 @@ DCLP5 pump tables, and ``pump_cgm_mg_dl`` accepts the pump CGM tables of DCLP3
 and DCLP5 (checked on the raw files on 2026-12-27).
 """
 
+from datetime import timedelta
+
 import numpy as np
 import pandas as pd
 
@@ -41,14 +43,16 @@ def parse_jaeb_datetime(values: pd.Series) -> pd.Series:
     Raises:
         ValueError: If a value matches neither format.
     """
-    parsed = pd.to_datetime(values, format=JAEB_DATETIME_FORMAT, errors="coerce")
+    parsed = pd.Series(
+        pd.to_datetime(values, format=JAEB_DATETIME_FORMAT, errors="coerce")
+    )
     date_only = parsed.isna() & values.notna()
     parsed[date_only] = pd.to_datetime(
         values[date_only], format=JAEB_DATE_FORMAT, errors="coerce"
     )
     unparsed = parsed.isna() & values.notna()
     if unparsed.any():
-        examples = values[unparsed].unique()[:5].tolist()
+        examples = list(pd.Series(values[unparsed]).unique()[:5])
         raise ValueError(
             f"{int(unparsed.sum())} timestamp(s) match neither "
             f"{JAEB_DATETIME_FORMAT!r} nor {JAEB_DATE_FORMAT!r}: {examples}"
@@ -67,21 +71,31 @@ def pump_cgm_mg_dl(cgm_value: pd.Series, high_low_indicator: pd.Series) -> pd.Se
         ValueError: If an indicator is not 0, 1 or 2, or if a reading of 0 and
             an out-of-range indicator do not go together.
     """
-    value = pd.to_numeric(cgm_value)
-    flag = pd.to_numeric(high_low_indicator)
+    value = pd.Series(pd.to_numeric(cgm_value))
+    flag = pd.Series(pd.to_numeric(high_low_indicator))
     known = flag.isin([PUMP_CGM_IN_RANGE, PUMP_CGM_ABOVE_RANGE, PUMP_CGM_BELOW_RANGE])
     if not known.all():
         raise ValueError(
-            f"Unknown HighLowIndicator value(s): {sorted(flag[~known].unique())}"
+            f"Unknown HighLowIndicator value(s): {sorted(set(flag[~known]))}"
         )
-    out_of_range = flag != PUMP_CGM_IN_RANGE
-    mismatched = (value == 0) != out_of_range
+    out_of_range = flag.ne(PUMP_CGM_IN_RANGE)
+    mismatched = value.eq(0).ne(out_of_range)
     if mismatched.any():
         raise ValueError(
             f"{int(mismatched.sum())} pump CGM row(s) where a reading of 0 mg/dL "
             "and an out-of-range HighLowIndicator do not go together"
         )
     return value.where(~out_of_range).astype(float)
+
+
+def nearest_step(
+    times: "pd.Series | pd.DatetimeIndex", freq_mins: int
+) -> pd.DatetimeIndex:
+    """The grid step each time belongs to, as preprocessing/sampling.py rounds them.
+
+    A time exactly half-way between two steps goes to the even multiple.
+    """
+    return pd.DatetimeIndex(pd.Series(times).dt.round(f"{freq_mins}min"))
 
 
 def spread_over_steps(
@@ -122,14 +136,13 @@ def spread_over_steps(
         return pd.Series(dtype=float, index=pd.DatetimeIndex([]))
 
     steps = np.maximum(1, np.floor(durations / freq_mins)).astype(int)
-    # Same rounding as the resampling in preprocessing/sampling.py
-    first_step = starts.round(f"{freq_mins}min")
+    first_step = nearest_step(starts, freq_mins)
     step_number = np.concatenate([np.arange(n) for n in steps])
     times = np.repeat(first_step, steps) + pd.to_timedelta(
         step_number * freq_mins, unit="min"
     )
     shares = pd.Series(np.repeat(amounts / steps, steps), index=times)
-    return shares.groupby(level=0).sum()
+    return pd.Series(shares.groupby(level=0).sum())
 
 
 def bmi_from_weight_and_height(
@@ -154,7 +167,7 @@ def bmi_from_weight_and_height(
             )
     kg = pd.to_numeric(weight) * weight_units.map(_KG_PER_UNIT)
     metres = pd.to_numeric(height) * height_units.map(_CM_PER_UNIT) / 100
-    return (kg / metres**2).astype(float)
+    return pd.Series(kg / metres**2, dtype=float)
 
 
 def values_in_effect(
@@ -210,13 +223,13 @@ def rate_on_grid(
     """
     logged = pd.Series(np.asarray(rates, dtype=float), index=pd.DatetimeIndex(times))
     logged = logged.sort_index(kind="stable")
-    # Same rounding as the resampling in preprocessing/sampling.py
-    steps = pd.DatetimeIndex(logged.index).round(f"{freq_mins}min")
-    return logged.groupby(steps).last().reindex(grid).ffill(limit=hold_steps)
+    steps = nearest_step(pd.DatetimeIndex(logged.index), freq_mins)
+    last_in_step = pd.Series(logged.groupby(steps).last())
+    return last_in_step.reindex(grid).ffill(limit=hold_steps)
 
 
 def pump_is_worn(
-    times: pd.DatetimeIndex, signs_of_wear: pd.DatetimeIndex, max_gap: pd.Timedelta
+    times: pd.DatetimeIndex, signs_of_wear: pd.DatetimeIndex, max_gap: timedelta
 ) -> np.ndarray:
     """Whether the pump is worn at each time, judged by the records around it.
 
