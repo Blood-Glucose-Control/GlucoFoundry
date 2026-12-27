@@ -71,7 +71,7 @@ Issues = "https://github.com/Blood-Glucose-Control/GlucoFoundry/issues"
 
 [project.optional-dependencies]
 ttm = [
-    "granite-tsfm[notebooks] @ git+https://github.com/ibm-granite/granite-tsfm.git@v0.3.3",
+    "granite-tsfm[notebooks] @ git+https://github.com/ibm-granite/granite-tsfm.git@v0.3.4",
     "transformers[torch]==4.56.0",
 ]
 sundial = [
