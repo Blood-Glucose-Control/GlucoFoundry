@@ -8,7 +8,8 @@ Raw files used, per participant ``NNN``:
 - ``NNN/Dexcom_NNN.csv``: Dexcom Clarity export. Glucose readings are the rows
   with ``Event Type == "EGV"``; the others are metadata, alerts and exercise.
 - ``NNN/Food_Log_NNN.csv``: one row per logged food item.
-and ``Demographics.csv`` with sex and HbA1c.
+and ``Demographics.csv`` with sex and HbA1c. The optional wristband files are
+described in ``wristband.py``.
 
 Quirks in the source files:
 - Two food logs (007 and 013) name the time column ``time_of_day`` instead of
@@ -122,12 +123,19 @@ def _nearest_mark(series: pd.Series) -> pd.Series:
 
 
 def clean_participant_data(
-    glucose: pd.Series, carbs: pd.Series, patient_id: str
+    glucose: pd.Series,
+    carbs: pd.Series,
+    patient_id: str,
+    wristband: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """Combine one participant's glucose and food log on a regular 5-min grid.
 
     Readings and food items are assigned to the nearest 5-minute mark. Food
     logged outside the CGM recording is dropped.
+
+    ``wristband`` holds wristband signals already on 5-minute marks (see
+    ``wristband.py``). Its columns are added as they are; marks outside the
+    CGM recording are dropped.
     """
     glucose = pd.Series(glucose.groupby(_nearest_mark(glucose)).mean())
     grid = pd.date_range(
@@ -139,7 +147,7 @@ def clean_participant_data(
     carbs = pd.Series(carbs.groupby(_nearest_mark(carbs)).sum())
     carbs = carbs.reindex(grid)
     is_meal = carbs.notna()
-    return pd.DataFrame(
+    cleaned = pd.DataFrame(
         {
             ColumnNames.P_NUM.value: patient_id,
             ColumnNames.BG.value: mg_dl_to_mmol_l(glucose.reindex(grid)),
@@ -148,6 +156,15 @@ def clean_participant_data(
         },
         index=grid,
     )
+    if wristband is None:
+        return cleaned
+    on_grid = wristband.reindex(grid)
+    if on_grid.isna().all(axis=None):
+        raise ValueError(
+            f"The wristband recording of {patient_id} has no value inside the "
+            "glucose recording"
+        )
+    return cleaned.join(on_grid)
 
 
 def process_participant(
@@ -155,12 +172,13 @@ def process_participant(
     carbs: pd.Series,
     patient_id: str,
     demographics: dict[str, object],
+    wristband: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """Clean one participant, derive features and add demographics.
 
     Demographics are added after the pipeline, so they are never aggregated.
     """
     processed = preprocessing_pipeline(
-        patient_id, clean_participant_data(glucose, carbs, patient_id)
+        patient_id, clean_participant_data(glucose, carbs, patient_id, wristband)
     )
     return processed.assign(**demographics)

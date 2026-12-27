@@ -22,6 +22,7 @@ from .data_cleaner import (
     read_dexcom_csv,
     read_food_log,
 )
+from .wristband import WRISTBAND_COLUMNS, load_wristband
 
 logger = logging.getLogger(__name__)
 
@@ -34,18 +35,29 @@ class BigIdeasDataLoader(DatasetBase):
     Attributes:
         keep_columns: Specific columns to load from the dataset.
         use_cached: Whether to use cached processed data if available.
+        wristband: Whether the Empatica E4 wristband signals are included.
     """
 
-    def __init__(self, keep_columns: list[str] | None = None, use_cached: bool = True):
+    def __init__(
+        self,
+        keep_columns: list[str] | None = None,
+        use_cached: bool = True,
+        wristband: bool = False,
+    ):
         """Initialize the loader and load the data.
 
         Args:
             keep_columns: Optional list of columns to retain per patient.
             use_cached: Whether to load cached processed data when available.
+            wristband: Add the wristband signals (``WRISTBAND_COLUMNS`` in
+                ``wristband.py``) on the 5-minute grid. The first time, this
+                downloads the wristband files, which are far larger than the
+                glucose and food files (see the README). Off by default.
         """
         super().__init__()
         self.keep_columns = keep_columns
         self.use_cached = use_cached
+        self.wristband = wristband
         self.cache_manager = get_cache_manager()
         self.dataset_config: DatasetConfig = get_dataset_config(self.dataset_name)
         self.raw_data = None
@@ -62,7 +74,8 @@ class BigIdeasDataLoader(DatasetBase):
             "BIG IDEAs Lab Glycemic Variability and Wearable Device Data "
             "(PhysioNet v1.1.3): 14 of 16 adults with HbA1c 5.2-6.4% (015 and 016 "
             "excluded), Dexcom G6 every "
-            "5 minutes for 8-10 days, with food logs. Wearable signals are not loaded."
+            "5 minutes for 8-10 days, with food logs. Wristband heart rate is "
+            "loaded with wristband=True."
         )
 
     def load_raw(self) -> dict[str, tuple[pd.Series, pd.Series]]:
@@ -86,16 +99,49 @@ class BigIdeasDataLoader(DatasetBase):
         raw_path = self.cache_manager.get_absolute_path_by_type(
             self.dataset_name, "raw"
         )
+        interim_path = self.cache_manager.get_absolute_path_by_type(
+            self.dataset_name, "interim"
+        )
         demographics = load_demographics(raw_path / DEMOGRAPHICS_FILENAME)
 
         # The source files are fixed, so a failure is a bug: stop, don't drop anyone
-        processed: ProcessedPatientDataFrames = {
-            patient_id: process_participant(
-                glucose, carbs, patient_id, demographics[patient_id]
+        processed: ProcessedPatientDataFrames = {}
+        for participant in PARTICIPANTS:
+            patient_id = format_patient_id(DATASET_NAME, participant)
+            glucose, carbs = raw_by_patient[patient_id]
+            processed[patient_id] = process_participant(
+                glucose,
+                carbs,
+                patient_id,
+                demographics[patient_id],
+                load_wristband(participant, raw_path, interim_path)
+                if self.wristband
+                else None,
             )
-            for patient_id, (glucose, carbs) in raw_by_patient.items()
-        }
         self.processed_data = processed
-        self.cache_manager.save_full_processed_data(self.dataset_name, processed)
+        with self.cache_manager.write_snapshot(self.dataset_name) as writer:
+            writer.extra["wristband"] = self.wristband
+            writer.write_patients(processed)
         logger.info("Processed and cached %d BIG IDEAs patients", len(processed))
         return processed
+
+    def _load_cached_processed_data(self) -> ProcessedPatientDataFrames | None:
+        """Load the current snapshot if it has what this loader was asked for.
+
+        A snapshot without the wristband signals is a miss for
+        ``wristband=True``. A snapshot with them serves ``wristband=False``
+        once their columns are dropped: the other columns are the same.
+        """
+        cached = super()._load_cached_processed_data()
+        if cached is None or self._cache_snapshot is None:
+            return None
+        has_wristband = bool(self._cache_snapshot.extra.get("wristband"))
+        if self.wristband and not has_wristband:
+            self._cache_snapshot = None
+            return None
+        if has_wristband and not self.wristband:
+            return {
+                patient_id: frame.drop(columns=list(WRISTBAND_COLUMNS), errors="ignore")
+                for patient_id, frame in cached.items()
+            }
+        return cached

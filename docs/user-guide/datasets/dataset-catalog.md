@@ -43,7 +43,7 @@ holds, how to get it, and whether GlucoFoundry can load it yet.
 - **Other data collected:** HbA1c, sex; Physiological measurements collected via Empatica E4 wristband; Patient recorded food logs via provided template
 - **Licence or terms:** Open Data Commons Attribution License (ODC-By) v1.0
 - **Survey notes:** Determine feasibility and effectiveness of wearable devices to detect early physiological changes prior to pre-diabetes
-- **From the loader:** The loader reads glucose and the food log. The wristband data (heart rate, accelerometer) is not loaded yet: [#269](https://github.com/Blood-Glucose-Control/GlucoFoundry/issues/269).
+- **From the loader:** The loader reads glucose and the food log, and the wristband heart rate on request (`wristband=True`, a 222 MB download). The accelerometer is not loaded yet: [#269](https://github.com/Blood-Glucose-Control/GlucoFoundry/issues/269).
 
 ### BUT CGM
 
