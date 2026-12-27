@@ -102,21 +102,18 @@ def test_the_predict_batch_check_builds_from_only_what_the_yaml_writes(
     assert "batch_size" not in seen
 
 
-def test_the_patient_limit_reaches_the_evaluation_and_the_manifest(
-    tmp_path: Path, monkeypatch
-) -> None:
-    seen: dict = {}
+def _with_holdout(monkeypatch, holdout: pd.DataFrame) -> None:
+    """Let the evaluation run on *holdout*, with a model that loads nothing."""
 
     class _Registry:
         def __init__(self, **_kwargs):
             pass
 
         def load_holdout_data_only(self, _dataset):
-            return pd.DataFrame({"patient_id": ["b", "a", "b", "c"], "bg_mM": 6.0})
+            return holdout
 
-    def _evaluate(**kwargs):
-        seen.update(kwargs)
-        raise RuntimeError("stop here")
+        def get_patient_demographics(self, _dataset):
+            return pd.DataFrame(), pd.DataFrame()
 
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")  # main() sets it; restore after
     monkeypatch.setattr(
@@ -125,15 +122,47 @@ def test_the_patient_limit_reaches_the_evaluation_and_the_manifest(
         lambda *_a, **_k: (_Model(), _Model.config),
     )
     monkeypatch.setattr(run_evaluation, "DatasetRegistry", _Registry)
+
+
+def _run(monkeypatch, out: Path, *more: str) -> int:
+    argv = ["run_evaluation", "--model", "tft", "--output-dir", str(out), *more]
+    monkeypatch.setattr(sys, "argv", argv)
+    return run_evaluation.main()
+
+
+def test_the_patient_limit_reaches_the_evaluation_and_the_manifest(
+    tmp_path: Path, monkeypatch
+) -> None:
+    seen: dict = {}
+
+    def _evaluate(**kwargs):
+        seen.update(kwargs)
+        raise RuntimeError("stop here")
+
+    _with_holdout(
+        monkeypatch, pd.DataFrame({"patient_id": ["b", "a", "b", "c"], "bg_mM": 6.0})
+    )
     monkeypatch.setattr(run_evaluation, "evaluate_nocturnal_forecasting", _evaluate)
     out = tmp_path / "run"
-    monkeypatch.setattr(
-        sys,
-        "argv",
-        ["run_evaluation", "--model", "tft", "--output-dir", str(out)]
-        + ["--patient-limit", "2"],
-    )
-    assert run_evaluation.main() == 1
+    assert _run(monkeypatch, out, "--patient-limit", "2") == 1
     assert seen["holdout_data"]["patient_id"].tolist() == ["b", "a", "b"]
     manifest = json.loads((out / "run_manifest.json").read_text())
     assert manifest["resolved_runtime_config"]["patient_limit"] == 2
+
+
+def test_a_holdout_without_a_valid_night_is_recorded_as_that(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Such as the meal anchor for a dataset without carbohydrate data."""
+    times = pd.date_range("2024-01-01", periods=600, freq="5min")
+    holdout = pd.DataFrame({"datetime": times, "patient_id": "a", "bg_mM": 6.0})
+    _with_holdout(monkeypatch, holdout)
+    out = tmp_path / "run"
+    assert _run(monkeypatch, out, "--anchor", "meal", "--probabilistic") == 0
+    summary = json.loads((out / "results_summary.json").read_text())
+    assert (summary["total_episodes"], summary["anchor"]) == (0, "meal")
+    # Nothing to analyse, so nothing that looks as if there were.
+    assert not (out / "episodes.parquet").exists()
+    assert not (out / "forecasts.npz").exists()
+    manifest = json.loads((out / "run_manifest.json").read_text())
+    assert manifest["status"] == "success"
