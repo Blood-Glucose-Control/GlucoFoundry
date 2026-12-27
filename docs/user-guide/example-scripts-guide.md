@@ -53,8 +53,8 @@ sweep tree:
   [`experiments/nocturnal/hpo/`](/experiments/nocturnal/hpo): per-family studies
   that optimize WQL on midnight-anchored episodes of a validation split carved
   from the training data (RMSE/Brier@3.9/MACE logged per trial), with one study
-  per covariate input set, launched via
-  `experiments/nocturnal/scripts/sweeps/optuna/launch_nocturnal_sweep.sh <family>`.
+  per covariate input set. The nocturnal study's `tune` stage runs them:
+  `python -m experiments.nocturnal.study tune --config <study config>`.
   See [selection without the holdout](benchmarking/model-benchmarking.md#nocturnal-sweeps-selection-without-the-holdout).
 
 The earlier hand-rolled shell sweep harness was removed in favor of this

@@ -15,8 +15,6 @@ from experiments.nocturnal.covariate_uplift import (
     covariate_coverage,
     covariate_uplift,
 )
-from experiments.nocturnal.scripts.evaluation import covariate_matrix
-from experiments.nocturnal.scripts.evaluation.covariate_matrix import plan_matrix
 
 PATIENTS = ("p1", "p2", "p3", "p4")
 NIGHTS = ("2024-01-01T00:00:00", "2024-01-02T00:00:00", "2024-01-03T00:00:00")
@@ -346,91 +344,3 @@ def test_covariate_coverage():
     assert covariate_coverage(frame, ["iob"]) == 0.5
     assert covariate_coverage(frame, ["iob", "cob"]) == 0.25
     assert np.isnan(covariate_coverage(frame.iloc[:0], ["iob"]))
-
-
-SPEC: Dict[str, Any] = {
-    "episode_context_length": 512,
-    "forecast_length": 96,
-    "datasets": ["d1", "d2"],
-    "output_root": "out",
-    "extra_args": ["--no-dilate"],
-    "models": [
-        {
-            "model": "chronos2",
-            "context_length": 512,
-            "input_sets": ["glucose", "iob_cob"],
-            "python": "py",
-        },
-        {
-            "model": "tft",
-            "context_length": 256,
-            "input_sets": ["glucose", "iob"],
-            "checkpoints": {"glucose": "ck_g", "iob": "ck_i"},
-            "model_configs": {"iob": "cfg.yaml"},
-        },
-    ],
-}
-
-
-class TestMatrix:
-    def test_plans_every_arm_with_fixed_episode_context(self):
-        arms = plan_matrix(SPEC)
-        assert len(arms) == 8
-        first = arms[0]
-        assert first.output_dir == Path("out/chronos2/zero_shot/glucose/d1")
-        cmd = first.command
-        assert cmd[0] == "py"
-        assert cmd[cmd.index("--episode-context-length") + 1] == "512"
-        # Glucose arm passes the flag with no names: explicitly no covariates.
-        assert cmd[cmd.index("--covariate-cols") + 1] == "--strict-covariates"
-        assert "--probabilistic" in cmd
-        assert cmd[-1] == "--no-dilate"
-
-        cob = next(a for a in arms if a.input_set == "iob_cob")
-        cols = cob.command.index("--covariate-cols")
-        assert cob.command[cols + 1 : cols + 3] == ["iob", "cob"]
-
-        tft_iob = next(a for a in arms if a.model == "tft" and a.input_set == "iob")
-        assert tft_iob.regime == "trained"
-        assert tft_iob.command[tft_iob.command.index("--checkpoint") + 1] == "ck_i"
-        assert "cfg.yaml" in tft_iob.command
-        tft_g = next(a for a in arms if a.model == "tft" and a.input_set == "glucose")
-        assert "--model-config" not in tft_g.command
-
-    @pytest.mark.parametrize("suffix", ["", "_rerun01"])
-    def test_skip_existing_resolves_outputs_from_the_repo_root(
-        self, tmp_path, monkeypatch, suffix
-    ):
-        repo, elsewhere = tmp_path / "repo", tmp_path / "elsewhere"
-        elsewhere.mkdir()
-        spec = tmp_path / "spec.yaml"
-        spec.write_text(json.dumps(SPEC))
-        for arm in plan_matrix(SPEC):
-            out = repo / arm.output_dir
-            out.mkdir(parents=True)  # with a suffix: a failed first attempt
-            run_dir = out.with_name(out.name + suffix)
-            run_dir.mkdir(exist_ok=True)
-            (run_dir / "results_summary.json").write_text("{}")
-        monkeypatch.setattr(covariate_matrix, "REPO_ROOT", repo)
-        monkeypatch.chdir(elsewhere)
-
-        def _no_run(*_a, **_k):
-            raise AssertionError("an existing arm was rerun")
-
-        monkeypatch.setattr(covariate_matrix.subprocess, "run", _no_run)
-        assert covariate_matrix.main([str(spec), "--execute", "--skip-existing"]) == 0
-
-    def test_context_above_episode_context_rejected(self):
-        spec = {**SPEC, "episode_context_length": 256}
-        with pytest.raises(ValueError, match="episode_context_length"):
-            plan_matrix(spec)
-
-    def test_trained_models_need_a_checkpoint_per_arm(self):
-        model = {**SPEC["models"][1], "checkpoints": {"glucose": "ck"}}
-        with pytest.raises(ValueError, match="one checkpoint per input set"):
-            plan_matrix({**SPEC, "models": [model]})
-
-    def test_unknown_input_set(self):
-        model = {**SPEC["models"][0], "input_sets": ["insulin"]}
-        with pytest.raises(ValueError, match="unknown input sets"):
-            plan_matrix({**SPEC, "models": [model]})

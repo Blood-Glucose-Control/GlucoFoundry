@@ -452,14 +452,8 @@ an episode metric are left out of that metric, and its `n_paired` and
   unranked, with a note, when its models scored different episodes or horizons
   on a dataset.
 
-`experiments/nocturnal/scripts/evaluation/covariate_matrix.py` plans the runs
-from a YAML spec (models, input sets, datasets, and one checkpoint per arm for
-trained models). It prints one `run_evaluation` command per arm with a fixed
-`--episode-context-length`, explicit `--covariate-cols` and
-`--strict-covariates`; `--execute` runs them from the repository root, so
-relative paths in the spec are relative to it. `--skip-existing` skips arms
-that already have a `results_summary.json`, including one from a retry: an arm
-run again after a failed attempt writes to `<dataset>_rerunNN`. `--strict-covariates` stops a run
+The study's `evaluate` stage makes the runs: every arm with one
+`--episode-context-length`, and with `--strict-covariates`, which stops a run
 whose model would ignore a requested covariate. A covariate missing from a
 dataset does not stop the run; the coverage gate handles it.
 
