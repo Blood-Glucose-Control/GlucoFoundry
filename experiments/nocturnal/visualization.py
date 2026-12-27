@@ -11,7 +11,11 @@ from typing import Sequence
 
 import numpy as np
 
-from experiments.nocturnal._old_runs import SINGLE_FILE_RESULTS_FILENAME, OldRunError
+from experiments.nocturnal._old_runs import (
+    SINGLE_FILE_RESULTS_FILENAME,
+    OldRunError,
+    refuse_old_forecasts,
+)
 
 SAMPLING_INTERVAL_MINUTES = 5
 DEFAULT_BOXPLOT_QUANTILES = (10.0, 25.0, 50.0, 75.0, 90.0)
@@ -199,16 +203,18 @@ def load_probabilistic_forecast_arrays(
 
     Returns:
       ``(actuals, quantile_forecasts, quantile_levels, episode_ids)``
+
+    Raises:
+        OldRunError: When the archive has no ``episode_ids``. The episodes are
+            not numbered in their place.
     """
     npz_path = resolve_forecast_npz_path(path)
     with np.load(npz_path, allow_pickle=False) as data:
+        refuse_old_forecasts(npz_path.parent, data.files)
         actuals = np.asarray(data["actuals"], dtype=np.float64)
         quantile_forecasts = np.asarray(data["quantile_forecasts"], dtype=np.float64)
         quantile_levels = np.asarray(data["quantile_levels"], dtype=np.float64)
-        if "episode_ids" in data:
-            episode_ids = np.asarray(data["episode_ids"])
-        else:
-            episode_ids = np.arange(actuals.shape[0], dtype=np.int64)
+        episode_ids = np.asarray(data["episode_ids"])
 
     if actuals.ndim != 2:
         raise ValueError(f"{npz_path} actuals must be 2D, got shape {actuals.shape}")

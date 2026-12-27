@@ -108,8 +108,8 @@ class ArmRun:
 
     ``episodes`` has one row per evaluated episode (at least one valid step):
     ``patient_id``, ``anchor``, ``n_valid_steps``, ``sum_abs_err``,
-    ``sum_sq_err``, ``covariates_present`` (or missing) and any requested
-    per-episode metrics. ``covariates`` are the ones the model was configured
+    ``sum_sq_err``, ``covariates_present`` and any requested per-episode
+    metrics. ``covariates`` are the ones the model was configured
     with; ``horizon`` is the forecast length in steps.
     """
 
@@ -207,7 +207,11 @@ def load_arm_runs(
         errors = np.where(valid, run.predictions - run.actuals, 0.0)
         metadata = pd.DataFrame(
             episode_metadata(
-                run_dir, run.episode_ids, run.patient_ids, extra_columns=extra
+                run_dir,
+                run.episode_ids,
+                run.patient_ids,
+                extra_columns=extra,
+                required_columns=("covariates_present",),
             )
         )
         if "anchor" not in metadata.columns or metadata["anchor"].isna().any():
@@ -250,9 +254,10 @@ def load_arm_runs(
 def covariate_coverage(episodes: pd.DataFrame, covariates: Sequence[str]) -> float:
     """Share of episodes whose context had every covariate in *covariates*.
 
-    Returns ``nan`` when ``covariates_present`` was not recorded.
+    *episodes* needs the ``covariates_present`` column. ``nan`` when it has no
+    rows.
     """
-    if "covariates_present" not in episodes.columns or episodes.empty:
+    if episodes.empty:
         return float("nan")
     required = set(covariates)
 
@@ -496,15 +501,6 @@ def covariate_uplift(
                 continue
             paired = _paired(glucose.episodes, arm.episodes)
             coverage = covariate_coverage(arm.episodes, arm.covariates)
-            if not np.isfinite(coverage):
-                _skip(
-                    skipped,
-                    "no_coverage_record",
-                    run_id=arm.run_id,
-                    detail="episodes.parquet lacks covariates_present",
-                    **arm_keys,
-                )
-                continue
             if coverage < min_covariate_coverage:
                 _skip(
                     skipped,

@@ -19,7 +19,11 @@ from typing import Any, Sequence
 
 import numpy as np
 
-from experiments.nocturnal._old_runs import refuse_old_run
+from experiments.nocturnal._old_runs import (
+    refuse_old_episodes,
+    refuse_old_forecasts,
+    refuse_old_run,
+)
 from experiments.nocturnal.covariates import run_model_label
 
 log = logging.getLogger(__name__)
@@ -72,8 +76,9 @@ def read_forecast_run(
         ForecastArtifactError: When a file is missing or unreadable, the summary
             lacks ``model`` or ``dataset``, or the arrays have incompatible
             shapes or non-numeric dtypes. Callers leave such a run out.
-        OldRunError: When the run directory is in an old format. Callers do not
-            catch it, so it stops the analysis.
+        OldRunError: When the run directory is in an old format, or its
+            ``forecasts.npz`` has no ``episode_ids``. Callers do not catch it,
+            so it stops the analysis.
     """
     run_dir = Path(run_dir)
     refuse_old_run(run_dir)
@@ -109,10 +114,10 @@ def read_forecast_run(
     if summary.get("model") is None or summary.get("dataset") is None:
         raise ForecastArtifactError("missing_labels", "summary lacks model or dataset")
     model, dataset = run_model_label(summary), summary["dataset"]
+    refuse_old_forecasts(run_dir, names)
     if predictions is None or actuals is None or episode_ids is None:
         raise ForecastArtifactError(
-            "invalid_forecasts",
-            "forecasts lack predictions, actuals, or episode_ids",
+            "invalid_forecasts", "forecasts lack predictions or actuals"
         )
     if (
         predictions.ndim != 2
@@ -184,6 +189,7 @@ def episode_metadata(
     patient_ids: Sequence[str],
     *,
     extra_columns: Sequence[str] = (),
+    required_columns: Sequence[str] = (),
 ) -> list[dict[str, Any]]:
     """Join optional episode demographics, aligned to forecasts by ``episode_id``.
 
@@ -191,7 +197,19 @@ def episode_metadata(
     which forecast, so artifacts without a unique, matching ``episode_id`` column
     keep their forecast outcomes but get no anchors or demographics.
     ``extra_columns`` present in ``episodes.parquet`` are carried alongside the
-    anchor; absent ones are omitted.
+    anchor; absent ones are omitted (``wql`` on a deterministic run).
+
+    Args:
+        run_dir: The run directory.
+        episode_ids: Episode ids of the forecasts, in forecast order.
+        patient_ids: Patient id of each forecast, in the same order.
+        extra_columns: Columns of ``episodes.parquet`` to carry.
+        required_columns: Columns the caller needs that the current evaluation
+            always writes.
+
+    Raises:
+        OldRunError: When ``episodes.parquet`` lacks one of *required_columns*.
+            Callers do not catch it, so it stops the analysis.
     """
     import pandas as pd
 
@@ -212,6 +230,7 @@ def episode_metadata(
             exc,
         )
         return empty
+    refuse_old_episodes(run_dir, stored_episodes.columns, required=required_columns)
     required = {"episode_id", "patient_id", "anchor"}
     if not required.issubset(stored_episodes.columns):
         log.warning(

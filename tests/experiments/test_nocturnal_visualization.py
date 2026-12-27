@@ -6,6 +6,7 @@ import json
 import numpy as np
 import pytest
 
+from experiments.nocturnal._old_runs import OldRunError
 from experiments.nocturnal.visualization import (
     DEFAULT_BOXPLOT_QUANTILES,
     DEFAULT_IQR_QUANTILES,
@@ -161,3 +162,22 @@ def test_visualization_quantile_defaults_bundle_is_consistent():
         VISUALIZATION_QUANTILE_DEFAULTS.probabilistic_inner_interval
         == DEFAULT_PROBABILISTIC_INNER_INTERVAL
     )
+
+
+def test_load_probabilistic_forecast_arrays_rejects_archive_without_episode_ids(
+    tmp_path,
+):
+    """The episodes are not numbered 0..n-1 in place of the recorded ids."""
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    np.savez(
+        run_dir / "forecasts.npz",
+        actuals=np.array([[1.0, 2.0], [3.0, 4.0]]),
+        quantile_forecasts=np.zeros((2, 3, 2)),
+        quantile_levels=np.array([0.1, 0.5, 0.9]),
+    )
+
+    for path in (run_dir, run_dir / "forecasts.npz"):
+        with pytest.raises(OldRunError, match="episode_ids") as error:
+            load_probabilistic_forecast_arrays(path)
+        assert str(run_dir) in str(error.value)

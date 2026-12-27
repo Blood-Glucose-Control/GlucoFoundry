@@ -299,10 +299,25 @@ tolerance of an edge count as on the edge. By default only runs whose
 `run_manifest.json` records the current glucose conversion policy are used;
 others are listed in `skipped_runs` (`conversion_policy_unknown` or
 `conversion_policy_mismatch`). Pass `conversion_policy=None` to include every
-run, accepting mixed conversion provenance. A run in an old results format (no
-`input_set` in its summary, or only the single-file `nocturnal_results.json`) is
-never skipped: this and every other nocturnal analysis stops with an error that
-names the run. Re-run its evaluation or move it out of the results directory.
+run, accepting mixed conversion provenance.
+
+**Runs in an old results format.** Such a run is never skipped: this and every
+other nocturnal analysis stops with an error that names the run. Re-run its
+evaluation or move it out of the results directory. A run is in an old format
+when:
+
+- its summary has no `input_set`, or it holds only the single-file
+  `nocturnal_results.json`;
+- its `forecasts.npz` has no `episode_ids`;
+- its `episodes.parquet` lacks a column the analysis reads and the evaluation
+  always writes: `context_last_bg` and `context_roc` here, `quiet_night` in the
+  sleep-robustness analysis, `covariates_present` in the covariate uplift
+  report.
+
+A column that is present and empty is not missing. `quiet_night` is empty for
+data with no insulin, and those episodes are left out of the sleep strata. A
+run that scored no episode has an `episodes.parquet` with no columns and no
+`forecasts.npz`; it is skipped, not refused.
 
 **Regime axes.** `DEFAULT_AXES` defines:
 
@@ -319,9 +334,9 @@ A rate exactly on an edge belongs to the faster band. The first forecast step
 has no in-horizon rate. Steps where the prediction or observation is not
 finite are left out; the rest of the episode is kept. `context_roc` is the
 least-squares slope over the final 30 minutes of context, recorded by the
-nocturnal evaluation; it is `NaN` unless that whole window is present, and runs
-evaluated before it was recorded have no anchor-axis rows. Custom axes are built
-from `RegimeAxis` and `Band`.
+nocturnal evaluation; it is `NaN` unless that whole window is present. A run
+evaluated before the two columns were recorded is in an old format (see above).
+Custom axes are built from `RegimeAxis` and `Band`.
 
 These bands are analysis strata, not clinical targets, and differ from the
 alarm event rule above (strictly below a threshold). Observed-value axes
@@ -420,10 +435,10 @@ an episode metric are left out of that metric, and its `n_paired` and
   `no_finite_steps` (no forecast
   step has a finite prediction and actual), `duplicate_runs`,
   `no_glucose_arm`, `no_covariates`, `episode_mismatch`, `horizon_mismatch`,
-  `no_coverage_record`, `low_coverage` or `too_few_patients`, plus unreadable
-  artifacts. A run from before covariate accounting (no `input_set` or no
-  `configured_covariates`) is not listed here: it stops the analysis with an
-  error.
+  `low_coverage` or `too_few_patients`, plus unreadable artifacts. A run from
+  before covariate accounting (no `input_set` or `configured_covariates` in
+  its summary, or no `covariates_present` in `episodes.parquet`) is not listed
+  here: it stops the analysis with an error.
 - `glucose_means.csv` and `glucose_ranking_<regime>.csv`: glucose-only
   step-weighted MAE, and a critical-difference ranking per regime when at least
   three models ran on every one of at least two datasets. A regime is left
