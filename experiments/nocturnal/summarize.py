@@ -24,8 +24,11 @@ from __future__ import annotations
 import json
 import logging
 import math
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
+
+import pandas as pd
 
 # Local imports
 from experiments.nocturnal._old_runs import (
@@ -89,6 +92,24 @@ class NocturnalSummarizer(ExperimentSummarizer):
         if experiments_root is None:
             experiments_root = get_experiment_paths("nocturnal").results
         super().__init__(experiments_root, _EXPERIMENT_TYPE)
+
+    def summarize_runs(self, run_dirs: Sequence[str | Path]) -> pd.DataFrame:
+        """One row for each of *run_dirs*, wherever they are.
+
+        A run that :meth:`_parse_run_dir` leaves out is named in a warning.
+        """
+        rows: list[dict[str, Any]] = []
+        for run_dir in map(Path, run_dirs):
+            row = self._parse_run_dir("", "", run_dir)
+            if row is None:
+                log.warning("left out: %s has no scored episode", run_dir)
+                continue
+            rows.append(row)
+        table = pd.DataFrame(rows)
+        if rows:
+            table = table.drop(columns="ctx_fh")
+            table = table.sort_values(["dataset", "wql", "rmse"], ignore_index=True)
+        return table
 
     # ------------------------------------------------------------------
     # ExperimentSummarizer contract

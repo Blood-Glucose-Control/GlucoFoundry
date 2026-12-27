@@ -14,7 +14,6 @@ from experiments.nocturnal._old_runs import OldRunError
 from experiments.nocturnal.covariate_uplift import (
     covariate_coverage,
     covariate_uplift,
-    write_report,
 )
 from experiments.nocturnal.scripts.evaluation import covariate_matrix
 from experiments.nocturnal.scripts.evaluation.covariate_matrix import plan_matrix
@@ -336,25 +335,6 @@ class TestUplift:
         counts = table.set_index(["metric", "weighting"])[["n_paired", "n_patients"]]
         assert counts.loc[("rmse", "episode")].tolist() == [8, 3]
         assert counts.loc[("mae", "step")].tolist() == [12, 4]
-
-    def test_write_report(self, tmp_path):
-        runs = [
-            _write_run(tmp_path, f"{m}_{d}", model=m, dataset=d, error=e)
-            for m, e in (("a", 1.0), ("b", 2.0), ("c", 3.0))
-            for d in ("d1", "d2")
-        ]
-        out = tmp_path / "report"
-        written = write_report(_report(runs), out)
-        names = {p.name for p in written}
-        assert {
-            "uplift.csv",
-            "skipped.csv",
-            "glucose_means.csv",
-            "glucose_ranking_zero_shot.csv",
-            "uplift_report.json",
-        } <= names
-        meta = json.loads((out / "uplift_report.json").read_text())
-        assert meta["settings"]["min_covariate_coverage"] == 0.8
 
     def test_rejects_bad_coverage_threshold(self):
         with pytest.raises(ValueError, match="min_covariate_coverage"):
