@@ -155,6 +155,27 @@ patient files are missing, unreadable or don't match its patient count, also
 counts as missing. So does a batch file whose patient metadata is malformed or
 lists a different number of rows than the file holds.
 
+## Activation models and the processed cache
+
+`preprocessing_pipeline` computes IOB and COB with an activation model
+(`insulin_model` and `carb_model`, see
+[Data Preparation](user-guide/datasets/data-preparation.md#activation-models-for-iob-and-cob)).
+Every loader takes the default, `hovorka`, so the model is not part of a
+snapshot's identity and no snapshot records it.
+`tests/data/test_physiological_default_regression.py` fails if a loader under
+`src/data/diabetes_datasets/` passes a model.
+
+A loader that lets its caller choose a model must make the choice part of its
+snapshot, the way Metabonet does for `split_static_covariates`:
+
+- record `InsulinActivationModel.identity()` and
+  `CarbActivationModel.identity()` in `writer.extra` when it writes the
+  snapshot;
+- reprocess when the recorded values differ from the ones asked for.
+
+Without both, a load with `use_cached=True` returns IOB and COB computed with
+whichever model built the snapshot.
+
 ## How raw data is resolved
 
 `CacheManager.ensure_raw_data(dataset_name, dataset_config)` checks the cache and,
