@@ -4,21 +4,30 @@
 """
 Rules shared by loaders of the Jaeb Center's Tandem t:slim X2 trials.
 
-The Jaeb public releases of PEDAP (``wadwa_2023``), DCLP3 (``brown_2019``) and
-DCLP5 hold the same kinds of table: pump logs of CGM readings and insulin
-delivery, and case report forms with weight, height and laboratory results by
-visit. The functions here take columns, not file names, because the releases
-name their files and columns differently.
+The Jaeb public releases of PEDAP (``wadwa_2023``), DCLP5 (``breton_2020``) and
+DCLP3 (``brown_2019``) hold the same kinds of table: pump logs of CGM readings
+and insulin delivery, and case report forms with weight, height and laboratory
+results by visit. The functions here take columns, not file names, because the
+releases name their files and columns differently.
 
-Only ``wadwa_2023`` uses them so far. ``parse_jaeb_datetime`` also reads the
-DCLP5 pump tables, and ``pump_cgm_mg_dl`` accepts the pump CGM tables of DCLP3
-and DCLP5 (checked on the raw files on 2026-12-27).
+``wadwa_2023`` and ``breton_2020`` use them. The basal logs differ: PEDAP has a
+record every 5 minutes (``rate_on_grid``), DCLP5 and DCLP3 have one when the rate
+changes (``mean_rate_on_grid``). ``brown_2019`` is older than this module and
+does not use it; ``pump_cgm_mg_dl`` accepts its pump CGM table (checked on the
+raw files on 2026-12-27).
 """
 
+from collections.abc import Collection
 from datetime import timedelta
+from typing import Literal
 
 import numpy as np
 import pandas as pd
+
+from ..models import ColumnNames
+from ..physiological.carb_model.carb_model import CARB_ACTION_WINDOW_MIN
+from ..physiological.insulin_model.insulin_model import INSULIN_ACTION_WINDOW_MIN
+from ..physiological.kinetics import kernel_length
 
 #: Timestamps in the PEDAP tables and the DCLP5 pump tables, for example "11/7/2020 12:03:55 AM"
 JAEB_DATETIME_FORMAT = "%m/%d/%Y %I:%M:%S %p"
@@ -29,6 +38,9 @@ JAEB_DATE_FORMAT = "%m/%d/%Y"
 PUMP_CGM_IN_RANGE = 0
 PUMP_CGM_ABOVE_RANGE = 1
 PUMP_CGM_BELOW_RANGE = 2
+
+#: A value that applies to all of the record before its first visit starts here
+_BEFORE_ANY_RECORD = pd.Timestamp("1900-01-01")
 
 _KG_PER_UNIT = {"kg": 1.0, "lbs": 0.45359237}
 _CM_PER_UNIT = {"cm": 1.0, "in": 2.54}
@@ -89,13 +101,26 @@ def pump_cgm_mg_dl(cgm_value: pd.Series, high_low_indicator: pd.Series) -> pd.Se
 
 
 def nearest_step(
-    times: "pd.Series | pd.DatetimeIndex", freq_mins: int
+    times: "pd.Series | pd.DatetimeIndex",
+    freq_mins: int,
+    *,
+    ties: Literal["even", "up"] = "even",
 ) -> pd.DatetimeIndex:
-    """The grid step each time belongs to, as preprocessing/sampling.py rounds them.
+    """The grid step each time belongs to.
 
-    A time exactly half-way between two steps goes to the even multiple.
+    Args:
+        times: The times to place.
+        freq_mins: Grid step in minutes.
+        ties: Where a time exactly half-way between two steps goes. ``"even"``
+            is what preprocessing/sampling.py does, and pairs up the readings of
+            a sensor that reports half-way every time: every second step gets
+            two and the others none. ``"up"`` gives each its own step.
     """
-    return pd.DatetimeIndex(pd.Series(times).dt.round(f"{freq_mins}min"))
+    series = pd.Series(times)
+    if ties == "up":
+        half_step = pd.Timedelta(minutes=freq_mins) / 2
+        return pd.DatetimeIndex((series + half_step).dt.floor(f"{freq_mins}min"))
+    return pd.DatetimeIndex(series.dt.round(f"{freq_mins}min"))
 
 
 def spread_over_steps(
@@ -196,6 +221,41 @@ def values_in_effect(
     return held
 
 
+def hold_from_visits(
+    measurements: pd.DataFrame,
+    visits: pd.DataFrame,
+    grid: pd.DatetimeIndex,
+    baseline: Collection[str],
+) -> np.ndarray:
+    """Hold each measurement from the day of its visit until the next one.
+
+    Several measurements of one visit are averaged. A baseline measurement also
+    applies to the days before its visit. A later one is never carried back.
+
+    Args:
+        measurements: ``Visit`` and ``value``; rows without a value are ignored.
+        visits: ``Visit`` and ``VisitDt``, one row per visit with a measurement.
+        grid: The times to fill.
+        baseline: Names of the visits that describe the baseline.
+
+    Raises:
+        ValueError: If a visit with a measurement does not have exactly one date.
+    """
+    measured = measurements.dropna(subset=["value"])
+    per_visit = pd.Series(measured.groupby("Visit")["value"].mean())
+    dated = pd.DataFrame(visits[visits["Visit"].isin(measured["Visit"])])
+    dates = pd.Series(dated.set_index("Visit")["VisitDt"])
+    if set(per_visit.index) != set(dates.index) or dates.index.has_duplicates:
+        raise ValueError(
+            f"Visits with a measurement {sorted(per_visit.index)} do not each have "
+            f"one date: {sorted(dates.index)}"
+        )
+    dates[dates.index.isin(baseline)] = _BEFORE_ANY_RECORD
+    return values_in_effect(
+        grid, pd.DatetimeIndex(dates.reindex(per_visit.index)), per_visit.to_numpy()
+    )
+
+
 def rate_on_grid(
     grid: pd.DatetimeIndex,
     times: pd.DatetimeIndex,
@@ -228,6 +288,60 @@ def rate_on_grid(
     return last_in_step.reindex(grid).ffill(limit=hold_steps)
 
 
+def mean_rate_on_grid(
+    grid: pd.DatetimeIndex,
+    times: pd.DatetimeIndex,
+    rates: "np.ndarray | list[float] | pd.Series",
+    *,
+    freq_mins: int,
+) -> pd.Series:
+    """Average basal rate in each grid step, from a log of rate changes.
+
+    A rate holds until the next record, however long that takes. A step covers
+    half a step on either side of its mark, as ``nearest_step`` with ``ties="up"``
+    places times, so the average times the length of the step is what the pump
+    delivered in it, and the steps add up to the log.
+
+    Args:
+        grid: The grid to fill, with a step of ``freq_mins``.
+        times: When each rate was logged, in any order. Of records with the same
+            time, the one given last counts.
+        rates: The rates. A missing rate means that it is unknown from then on.
+        freq_mins: Grid step in minutes.
+
+    Returns:
+        One rate per grid step, averaged over the part of the step where it is
+        known; ``NaN`` where it is unknown throughout.
+    """
+    logged = pd.Series(np.asarray(rates, dtype=float), index=pd.DatetimeIndex(times))
+    logged = logged.sort_index(kind="stable")
+    if len(logged) == 0 or len(grid) == 0:
+        return pd.Series(np.nan, index=grid)
+    changes = pd.DatetimeIndex(logged.index)
+    half_step = pd.Timedelta(minutes=freq_mins) / 2
+    edges = (grid - half_step).append(grid[-1:] + half_step)
+
+    # Cut time at every edge and every change: one rate and one step per piece
+    inside = changes[(changes > edges[0]) & (changes < edges[-1])]
+    cuts = edges.union(inside).unique()
+    starts = cuts[:-1]
+    minutes = np.asarray((cuts[1:] - starts) / pd.Timedelta(minutes=1), dtype=float)
+    record = changes.searchsorted(starts, side="right") - 1
+    rate = np.where(record >= 0, logged.to_numpy()[np.maximum(record, 0)], np.nan)
+    step = edges.searchsorted(starts, side="right") - 1
+
+    is_known = ~np.isnan(rate)
+    known_mins = np.bincount(
+        step[is_known], weights=minutes[is_known], minlength=len(grid)
+    )
+    total = np.bincount(
+        step[is_known], weights=(rate * minutes)[is_known], minlength=len(grid)
+    )
+    mean = np.full(len(grid), np.nan)
+    np.divide(total, known_mins, out=mean, where=known_mins > 0)
+    return pd.Series(mean, index=grid)
+
+
 def pump_is_worn(
     times: pd.DatetimeIndex, signs_of_wear: pd.DatetimeIndex, max_gap: timedelta
 ) -> np.ndarray:
@@ -257,6 +371,25 @@ def pump_is_worn(
     return worn
 
 
+def wear_periods(
+    signs_of_wear: pd.DatetimeIndex, max_gap: timedelta
+) -> tuple[pd.DatetimeIndex, pd.DatetimeIndex]:
+    """Start and end of each stretch in which ``pump_is_worn`` holds.
+
+    Args:
+        signs_of_wear: When the pump logged a CGM reading or a bolus, in any order.
+        max_gap: The longest stretch without a sign that still counts as worn.
+
+    Returns:
+        The first and the last sign of each stretch, in time order.
+    """
+    signs = pd.DatetimeIndex(signs_of_wear).sort_values()
+    if len(signs) == 0:
+        return signs, signs
+    is_break = np.asarray(signs[1:] - signs[:-1] > max_gap)
+    return signs[np.append(True, is_break)], signs[np.append(is_break, True)]
+
+
 def has_full_history(
     known: "np.ndarray | list[bool] | pd.Series", window_steps: int
 ) -> np.ndarray:
@@ -269,3 +402,29 @@ def has_full_history(
     """
     steps = pd.Series(np.asarray(known, dtype=float))
     return (steps.rolling(window_steps).sum() == window_steps).to_numpy()
+
+
+def blank_unknown_on_board(
+    processed: pd.DataFrame, known: np.ndarray, freq_mins: int
+) -> pd.DataFrame:
+    """Blank the on-board columns where part of their action window is unknown.
+
+    Args:
+        processed: Output of the preprocessing pipeline, on a regular grid.
+        known: For each row, whether insulin and carbohydrates are recorded.
+        freq_mins: Grid step in minutes.
+    """
+    blanked = processed.copy()
+    for window_mins, on_board in (
+        (
+            INSULIN_ACTION_WINDOW_MIN,
+            [ColumnNames.IOB.value, ColumnNames.INSULIN_AVAILABILITY.value],
+        ),
+        (
+            CARB_ACTION_WINDOW_MIN,
+            [ColumnNames.COB.value, ColumnNames.CARB_AVAILABILITY.value],
+        ),
+    ):
+        is_known = has_full_history(known, kernel_length(window_mins, freq_mins))
+        blanked.loc[~is_known, on_board] = np.nan
+    return blanked
