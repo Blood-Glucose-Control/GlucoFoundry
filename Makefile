@@ -9,7 +9,7 @@ BASE_REF ?= origin/main
 # Most models have their own venv; AutoGluon-backed models share .venvs/autogluon.
 # ─────────────────────────────────────────────────────────────────────────────
 
-.PHONY: test-ttm test-sundial test-timesfm test-timesfm3 test-cgm_jepa test-autogluon test-chronos2 test-models test lint ci help smoke smoke-hpo
+.PHONY: test-ttm test-sundial test-timesfm test-timesfm3 test-cgm_jepa test-timegrad test-autogluon test-chronos2 test-models test lint ci help smoke smoke-hpo
 
 test-ttm:
 	$(VENVS_DIR)/ttm/bin/python -m pytest tests/models/ -v -k ttm
@@ -28,6 +28,11 @@ test-timesfm3:
 
 test-cgm_jepa:
 	$(VENVS_DIR)/cgm_jepa/bin/python -m pytest tests/models/ -v -k cgm_jepa
+
+# TimeGrad has its own Python 3.11 environment (.venvs/timegrad, pandas 1.5),
+# built by `source scripts/setup_model_env.sh timegrad`.
+test-timegrad:
+	$(VENVS_DIR)/timegrad/bin/python -m pytest tests/models/ -v -k timegrad
 
 test-autogluon:
 	$(VENVS_DIR)/autogluon/bin/python -m pytest tests/models/ -v -k "chronos2 or autogluon_base or deepar or patchtst or tft or naive_baseline or statistical"
@@ -80,6 +85,7 @@ help:
 	@echo "  test-sundial   Run Sundial tests using .venvs/sundial"
 	@echo "  test-timesfm   Run TimesFM tests using .venvs/timesfm"
 	@echo "  test-timesfm3  Run TimesFM 3.0 tests using .venvs/timesfm3"
+	@echo "  test-timegrad  Run TimeGrad tests using .venvs/timegrad"
 	@echo "  test-autogluon Run AutoGluon-family tests using .venvs/autogluon"
 	@echo "  test-chronos2  Alias for test-autogluon (backward compatible)"
 	@echo "  test-models    Run all model tests (all venvs)"

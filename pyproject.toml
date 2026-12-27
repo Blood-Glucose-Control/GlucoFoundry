@@ -91,12 +91,10 @@ autogluon = [
     "datasets>=2.14,<5",
     "pyarrow>=14.0.0,<21",
 ]
-timegrad = [
-    "pytorchts",
-    "gluonts>=0.14.0,<0.15.0",
-    "lightning>=2.0",
-    "pydantic>=2,<3",
-]
+# timegrad has no extra: pytorchts needs Python 3.11 and pandas<2, which this
+# project's own requirements exclude. Its packages are listed in
+# scripts/requirements-timegrad.txt; build the environment with
+# `source scripts/setup_model_env.sh timegrad`.
 moment = [
     "momentfm",
 ]

@@ -2,10 +2,11 @@
 
 # pyright: reportMissingImports=false
 
+import contextlib
 import logging
 import warnings
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple, cast
+from typing import Any, Dict, Iterator, Optional, Tuple, cast
 
 import numpy as np
 import pandas as pd
@@ -86,6 +87,22 @@ def _compute_input_size(freq: str, target_dim: int = 1) -> int:
 
 # Apply patch once at module load time
 _apply_univariate_patch()
+
+
+@contextlib.contextmanager
+def _one_torch_thread() -> Iterator[None]:
+    """Run the block on one torch CPU thread, then restore the thread count.
+
+    TimeGrad draws a forecast one series at a time through many very small
+    operations, and on CPU the threads cost more than they save: one forecast
+    took 0.3 s on 1 thread, 1.5 s on 4 and 15.5 s on 32 (#298).
+    """
+    threads = torch.get_num_threads()
+    torch.set_num_threads(1)
+    try:
+        yield
+    finally:
+        torch.set_num_threads(threads)
 
 
 class TimeGradForecaster(BaseTimeSeriesFoundationModel):
@@ -212,8 +229,10 @@ class TimeGradForecaster(BaseTimeSeriesFoundationModel):
         )
 
         num_samples = kwargs.get("num_samples", self.config.num_samples)
-        forecast_it = self.predictor.predict(test_ds, num_samples=num_samples)
-        forecast = next(forecast_it)
+        # On CPU, one thread: see _one_torch_thread. On a GPU it does not matter.
+        with _one_torch_thread() if self.device == "cpu" else contextlib.nullcontext():
+            forecast_it = self.predictor.predict(test_ds, num_samples=num_samples)
+            forecast = next(forecast_it)
 
         # samples shape: (num_samples, prediction_length, target_dim)
         forecast_samples = getattr(forecast, "samples", None)
