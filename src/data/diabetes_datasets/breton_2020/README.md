@@ -145,7 +145,7 @@ The loaded glucose leaves out readings beyond the sensor's range. Counted as 39 
 
 **Insulin**
 
-- **Basal.** The pump logs the basal rate when it changes, so a rate holds until the next record, as long as the pump is worn. The pump counts as worn between two signs of wear, a CGM reading or a bolus in its log, that are at most 24 hours apart. There is no other limit: steady rates with full CGM coverage last up to 47 hours. Without the 24-hour rule, rates would be held for up to 358 hours without a sign that the pump was worn, which would add 900 U (0.2%).
+- **Basal.** The pump logs the basal rate when it changes, so a rate holds until the next record, as long as the pump is worn. The pump counts as worn between two signs of wear, a CGM reading or a bolus in its log, that are at most 24 hours apart. There is no other limit: steady rates with full CGM coverage last up to 66 hours. Without the 24-hour rule, rates would be held for up to 358 hours without a sign that the pump was worn, which would add 900 U (0.2%).
 - When the pump is put on, the rate in effect is the last one logged in the 24 hours before.
 - **Extended boluses.** The table has completed boluses, with no duration. An extended bolus is logged when it ends, and all of its insulin is placed there, although it was given in the minutes or hours before. This concerns 3,169 of 226,685 rows and 7,020 of 485,250 U (1.4%).
 - Unlike in the other loaders except `wadwa_2023`, `dose_units` is not rounded to 0.01 U. Rounding would change a step without a bolus by 4% (median).
