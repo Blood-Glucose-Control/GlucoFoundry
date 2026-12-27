@@ -10,11 +10,13 @@ to the experiment fork that produced them).
 
 ## Layout
 
-Runs write under a per-configuration subtree, for example:
-
 ```
 results/
-  nocturnal_forecasting/
+  studies/<study>/                 a study run stage by stage
+    <stage>/<task>/                the task's record, log and outputs
+    tables/<analysis>/*.csv        the final tables
+    figures/                       the final figures
+  nocturnal_forecasting/           runs of run_evaluation.py on its own
     <context>ctx_<horizon>fh/<model>/<timestamp>_<dataset>_<mode>/
       results_summary.json
       ...
@@ -22,9 +24,11 @@ results/
 
 ## Reproducing
 
-Run the nocturnal recipe (`experiments/nocturnal/run_evaluation.py` or the
-forecasting workflow with `--experiment nocturnal`) to generate results here,
-then summarize them with
+[`experiments/nocturnal/README.md`](../README.md) goes through the study, from
+the raw data to the final tables and figures.
+
+For single runs, use `experiments/nocturnal/run_evaluation.py` or the forecasting
+workflow with `--experiment nocturnal`, and summarize them with
 `experiments/nocturnal/scripts/analysis/summarize_experiments.py`.
 
 Paths resolve through the experiment path contract

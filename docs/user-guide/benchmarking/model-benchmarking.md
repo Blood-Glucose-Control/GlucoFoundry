@@ -23,7 +23,9 @@ python -m experiments.nocturnal.study tune \
 ```
 
 The study config says which models and input sets there are, their trial budgets
-and their search spaces.
+and their search spaces. The
+[study's README](/experiments/nocturnal/README.md) goes through all of its
+stages.
 
 A sweep outside a study is started with the family's own command, with the
 interpreter of its environment and a YAML file of overrides:
