@@ -21,12 +21,6 @@
       "title": "Covariate Cols",
       "type": "array"
     },
-    "d_model": {
-      "default": 512,
-      "exclusiveMinimum": 0,
-      "title": "D Model",
-      "type": "integer"
-    },
     "data_config": {
       "anyOf": [
         {
@@ -40,13 +34,6 @@
       "default": null,
       "title": "Data Config"
     },
-    "dropout": {
-      "default": 0.1,
-      "maximum": 1.0,
-      "minimum": 0.0,
-      "title": "Dropout",
-      "type": "number"
-    },
     "forecast_length": {
       "default": 96,
       "exclusiveMinimum": 0,
@@ -59,7 +46,7 @@
       "type": "boolean"
     },
     "freeze_backbone": {
-      "default": false,
+      "default": true,
       "title": "Freeze Backbone",
       "type": "boolean"
     },
@@ -67,13 +54,6 @@
       "default": 0.0001,
       "exclusiveMinimum": 0.0,
       "title": "Learning Rate",
-      "type": "number"
-    },
-    "mask_ratio": {
-      "default": 0.15,
-      "maximum": 1.0,
-      "minimum": 0.0,
-      "title": "Mask Ratio",
       "type": "number"
     },
     "max_train_windows": {
@@ -93,18 +73,6 @@
       "default": "moment",
       "title": "Model Type",
       "type": "string"
-    },
-    "n_heads": {
-      "default": 8,
-      "exclusiveMinimum": 0,
-      "title": "N Heads",
-      "type": "integer"
-    },
-    "n_layers": {
-      "default": 6,
-      "exclusiveMinimum": 0,
-      "title": "N Layers",
-      "type": "integer"
     },
     "num_epochs": {
       "default": 10,

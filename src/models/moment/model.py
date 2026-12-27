@@ -178,6 +178,21 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
         return predictions
 
     # --- Model init ---
+    def _pipeline_kwargs(self) -> Dict[str, Any]:
+        """Options for every ``MOMENTPipeline.from_pretrained`` call.
+
+        momentfm decides which parameters can train when it builds the model,
+        and unless told otherwise it freezes the patch embedding and the
+        encoder and leaves the output layer trainable. ``freeze_backbone``
+        sets both, so ``False`` makes the whole model trainable.
+        """
+        freeze_backbone = bool(self.config.freeze_backbone)
+        return {
+            "enable_gradient_checkpointing": True,
+            "freeze_embedder": freeze_backbone,
+            "freeze_encoder": freeze_backbone,
+        }
+
     def _initialize_model(self) -> None:
         if not self.config.model_path:
             raise ValueError("model_path must be specified in config")
@@ -189,7 +204,7 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
         try:
             model = MOMENTPipeline.from_pretrained(
                 self.config.model_path,
-                model_kwargs={"enable_gradient_checkpointing": True},
+                model_kwargs=self._pipeline_kwargs(),
             )
             model = cast(Any, model)
             model.init()
@@ -755,7 +770,7 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
             )
             model = MOMENTPipeline.from_pretrained(
                 base_id,
-                model_kwargs={"enable_gradient_checkpointing": True},
+                model_kwargs=self._pipeline_kwargs(),
             )
             model = cast(Any, model)
             ckpt_path = best_pt if os.path.isfile(best_pt) else final_pt
@@ -776,7 +791,12 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
                     f"No MOMENT checkpoint in {model_dir}: expected "
                     f"best_model.pt, final_model.pt or {hf_model_dir}"
                 )
-            self.model = cast(Any, MOMENTPipeline.from_pretrained(hf_model_dir))
+            self.model = cast(
+                Any,
+                MOMENTPipeline.from_pretrained(
+                    hf_model_dir, model_kwargs=self._pipeline_kwargs()
+                ),
+            )
 
         model = cast(Any, self.model)
         model.init()
@@ -791,27 +811,22 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
         with open(config_path, "w") as f:
             json.dump(self.config.to_dict(), f, indent=2)
 
-    def _resolve_freeze_backbone(self) -> bool:
-        freeze_backbone = bool(getattr(self.config, "freeze_backbone", False))
-        if hasattr(self.config, "training_config") and hasattr(
-            self.config.training_config, "freeze_backbone"
-        ):
-            freeze_backbone = self.config.training_config.freeze_backbone
-        return freeze_backbone
-
     def _resolve_trainable_parameters(self) -> List[torch.nn.Parameter]:
+        """The parameters to train: those momentfm did not freeze.
+
+        ``freeze_backbone`` decided which when the model was built, in
+        ``_pipeline_kwargs``.
+        """
         if self.model is None:
             raise ValueError("Model not initialized")
 
-        freeze_backbone = self._resolve_freeze_backbone()
-        if not freeze_backbone:
-            return list(self.model.parameters())  # type: ignore[union-attr]
-
-        info_print("Freezing backbone parameters")
-        if hasattr(self.model, "model"):
-            for param in self.model.model.parameters():  # type: ignore[union-attr]
-                param.requires_grad = False
-        return [p for p in self.model.parameters() if p.requires_grad]  # type: ignore[union-attr]
+        parameters = list(self.model.parameters())
+        trainable = [p for p in parameters if p.requires_grad]
+        info_print(
+            f"Training {len(trainable)} of {len(parameters)} parameter tensors "
+            f"(freeze_backbone={self.config.freeze_backbone})"
+        )
+        return trainable
 
     def _build_forecast_inputs(
         self,

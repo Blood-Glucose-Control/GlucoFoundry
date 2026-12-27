@@ -31,6 +31,9 @@ FORECAST_LENGTH = 16
 #: The parameters of MOMENT's output layer, the only part momentfm leaves
 #: trainable unless it is told otherwise.
 HEAD = {"head.linear.weight", "head.linear.bias"}
+#: The T5 encoder's token table. MOMENT gives the encoder patch embeddings, so
+#: the table is never used, gets no gradient and never changes.
+NEVER_USED = {"encoder.embed_tokens.weight"}
 
 
 @pytest.fixture(autouse=True)
@@ -85,6 +88,21 @@ def _weights(model: MomentForecaster) -> dict[str, torch.Tensor]:
     return {
         name: tensor.detach().clone()
         for name, tensor in model.model.state_dict().items()
+    }
+
+
+def _parameters(model: MomentForecaster) -> set[str]:
+    assert model.model is not None
+    return {name for name, _ in model.model.named_parameters()}
+
+
+def _trainable(model: MomentForecaster) -> set[str]:
+    """The names of the parameters that training may change."""
+    assert model.model is not None
+    return {
+        name
+        for name, parameter in model.model.named_parameters()
+        if parameter.requires_grad
     }
 
 
@@ -164,6 +182,20 @@ def test_a_fine_tune_with_the_backbone_frozen_changes_only_the_head(
     model.fit(_training_data(), output_dir=str(tmp_path / "run"))
 
     assert _differing(before, _weights(model)) == HEAD
+
+
+def test_a_fine_tune_with_the_backbone_unfrozen_changes_the_backbone_too(
+    tmp_path: Path,
+) -> None:
+    model = _model(freeze_backbone=False, num_epochs=1)
+    before = _weights(model)
+
+    model.fit(_training_data(), output_dir=str(tmp_path / "run"))
+
+    changed = _differing(before, _weights(model))
+    assert changed == _parameters(model) - NEVER_USED
+    assert any(name.startswith("encoder.") for name in changed)
+    assert any(name.startswith("patch_embedding.") for name in changed)
 
 
 def test_the_directory_fit_wrote_loads_with_the_trained_weights(
@@ -292,3 +324,56 @@ def test_the_directory_fit_wrote_loads_with_the_best_epochs_weights(
     np.testing.assert_allclose(
         loaded.predict(_context()), fine_tune.model.predict(_context()), rtol=1e-6
     )
+
+
+# --- freeze_backbone decides which parameters train (#297) -------------------
+
+
+def _expected_trainable(model: MomentForecaster, freeze_backbone: bool) -> set[str]:
+    return HEAD if freeze_backbone else _parameters(model)
+
+
+def test_the_backbone_is_frozen_by_default() -> None:
+    model = _model()
+
+    assert model.config.freeze_backbone is True
+    assert _trainable(model) == HEAD
+
+
+def test_freeze_backbone_true_leaves_only_the_head_trainable() -> None:
+    assert _trainable(_model(freeze_backbone=True)) == HEAD
+
+
+def test_freeze_backbone_false_makes_every_parameter_trainable() -> None:
+    model = _model(freeze_backbone=False)
+
+    trainable = _trainable(model)
+    assert trainable == _parameters(model)
+    assert len(trainable) > len(HEAD)
+
+
+@pytest.mark.parametrize("freeze_backbone", [True, False])
+def test_a_model_loaded_from_save_trains_what_its_setting_says(
+    freeze_backbone: bool, tmp_path: Path
+) -> None:
+    model_dir = str(tmp_path / "model.pt")
+    _model(freeze_backbone=freeze_backbone).save(model_dir)
+
+    loaded = MomentForecaster.load(model_dir)
+
+    assert loaded.config.freeze_backbone is freeze_backbone
+    assert _trainable(loaded) == _expected_trainable(loaded, freeze_backbone)
+
+
+@pytest.mark.parametrize("freeze_backbone", [True, False])
+def test_a_model_loaded_from_the_directory_fit_wrote_trains_what_its_setting_says(
+    freeze_backbone: bool, tmp_path: Path
+) -> None:
+    run_dir = str(tmp_path / "run")
+    model = _model(freeze_backbone=freeze_backbone, num_epochs=1)
+    model.fit(_training_data(), output_dir=run_dir)
+
+    loaded = MomentForecaster.load(run_dir)
+
+    assert loaded.config.freeze_backbone is freeze_backbone
+    assert _trainable(loaded) == _expected_trainable(loaded, freeze_backbone)
