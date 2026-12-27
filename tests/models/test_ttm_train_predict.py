@@ -40,9 +40,7 @@ def panel() -> pd.DataFrame:
                     ),
                     "bg_mM": np.clip(glucose + rng.normal(0, 0.5, n_rows), 3.0, 20.0),
                     "iob": np.clip(rng.exponential(2.0, n_rows), 0, 10),
-                    "insulin_availability": np.clip(
-                        rng.exponential(1.5, n_rows), 0, 8
-                    ),
+                    "insulin_availability": np.clip(rng.exponential(1.5, n_rows), 0, 8),
                 }
             )
         )
@@ -70,9 +68,7 @@ def _fine_tuned(panel: pd.DataFrame, output_dir: Path, **config_kwargs):
         warmup_steps=0,
         **config_kwargs,
     )
-    before = {
-        name: tensor.clone() for name, tensor in model.model.state_dict().items()
-    }
+    before = {name: tensor.clone() for name, tensor in model.model.state_dict().items()}
     model.fit(panel, output_dir=str(output_dir))
     after = model.model.state_dict()
     assert any(not torch.equal(before[name], after[name]) for name in before), (
