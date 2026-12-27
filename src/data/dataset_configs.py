@@ -35,6 +35,7 @@ __all__ = [
     "BUT_CGM_CONFIG",
     "COLAS_2019_CONFIG",
     "SUGIMOTO_2025_CONFIG",
+    "SHAH_2019_CONFIG",
     "get_dataset_config",
     "get_dataset_info",
     "list_available_datasets",
@@ -188,6 +189,21 @@ SUGIMOTO_2025_CONFIG: DatasetConfig = DatasetConfig(
     ],
     url="https://zenodo.org/records/15067145",
     cache_path="sugimoto_2025",
+)
+
+# Shah 2019 dataset (CGMND). The Jaeb Center releases it only through a form.
+SHAH_2019_CONFIG: DatasetConfig = DatasetConfig(
+    source=DatasetSourceType.MANUAL,
+    description="Shah 2019 (CGMND): up to 10 days of blinded Dexcom G6 CGM from healthy children and adults without diabetes",
+    citation="Shah et al. 2019, J Clin Endocrinol Metab 104(10): 4356-4364, doi:10.1210/jc.2018-02763",
+    required_files=[
+        "NonDiabDeviceCGM.csv",
+        "NonDiabPtRoster.csv",
+        "NonDiabScreening.csv",
+        "NonDiabSampleResults.csv",
+    ],
+    url="https://public.jaeb.org/dataset/559",
+    cache_path="shah_2019",
 )
 
 
