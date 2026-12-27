@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import logging
-
 import numpy as np
 import pandas as pd
 import pytest
@@ -43,18 +41,86 @@ def test_ttm_column_specifiers_come_from_covariate_cols_and_target_col(
     assert specifiers["observable_columns"] == ["iob", "cob"]
 
 
-def test_ttm_warns_about_requested_covariates_the_data_lacks(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+def _record_zero_shot_columns(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
+    """Replace the zero-shot pipeline; return the columns each one was built with."""
+    from src.models.ttm.model import TTMForecaster
+
+    built: list[dict] = []
+
+    def _build(self, *, model, column_specifiers, id_columns, target_columns):
+        built.append(
+            {
+                "id": id_columns,
+                "target": target_columns,
+                "covariates": column_specifiers["observable_columns"],
+            }
+        )
+        return lambda data: data
+
+    monkeypatch.setattr(TTMForecaster, "_build_zero_shot_pipeline", _build)
+    return built
+
+
+IOB = [0.1, 0.2, 0.3, 0.4]
+
+
+@pytest.mark.parametrize("predict", ["predict", "predict_batch"])
+def test_zero_shot_ttm_uses_a_covariate_the_first_batch_had_no_values_for(
+    monkeypatch: pytest.MonkeyPatch, predict: str
+) -> None:
+    """The first batch does not decide the columns of the later ones (#265)."""
+    model = _forecaster(
+        monkeypatch, covariate_cols=["iob"], training_mode="zero_shot", num_epochs=0
+    )
+    built = _record_zero_shot_columns(monkeypatch)
+
+    getattr(model, predict)(_panel(iob=[np.nan] * 4).assign(episode_id="e1"))
+    getattr(model, predict)(_panel(iob=IOB).assign(episode_id="e2"))
+
+    assert [columns["covariates"] for columns in built] == [["iob"], ["iob"]]
+
+
+def test_zero_shot_ttm_reads_the_patient_column_from_each_batch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    model = _forecaster(monkeypatch, training_mode="zero_shot", num_epochs=0)
+    built = _record_zero_shot_columns(monkeypatch)
+
+    model.predict(_panel().drop(columns="patient_id"))
+    model.predict(_panel())
+
+    assert [columns["id"] for columns in built] == [[], ["patient_id"]]
+
+
+@pytest.mark.parametrize("predict", ["predict", "predict_batch"])
+def test_zero_shot_ttm_fails_on_a_listed_covariate_column_the_data_lacks(
+    monkeypatch: pytest.MonkeyPatch, predict: str
 ) -> None:
     model = _forecaster(
-        monkeypatch, covariate_cols=["iob", "step_count", "cob"], target_col="bg_mM"
+        monkeypatch,
+        covariate_cols=["iob", "cob"],
+        training_mode="zero_shot",
+        num_epochs=0,
     )
-    with caplog.at_level(logging.WARNING):
-        specifiers = model._create_column_specifiers(
-            _panel(iob=[0.1, 0.2, 0.3, 0.4], cob=[np.nan] * 4)
-        )
-    assert specifiers["observable_columns"] == ["iob"]
-    assert "step_count" in caplog.text and "cob" in caplog.text
+    built = _record_zero_shot_columns(monkeypatch)
+
+    with pytest.raises(ValueError, match=r"\['cob'\] not in the data to predict"):
+        getattr(model, predict)(_panel(iob=IOB).assign(episode_id="e1"))
+    assert built == []
+
+
+@pytest.mark.parametrize("predict", ["predict", "predict_batch"])
+def test_fitted_ttm_fails_on_a_covariate_column_the_data_lacks(
+    monkeypatch: pytest.MonkeyPatch, predict: str
+) -> None:
+    """A fitted model needs the covariates it was fitted with."""
+    model = _forecaster(monkeypatch, covariate_cols=["iob"])
+    _stub_dataset_building(monkeypatch)
+    model._prepare_training_data(_panel(iob=IOB))
+    model.is_fitted = True
+
+    with pytest.raises(ValueError, match=r"\['iob'\] not in the data to predict"):
+        getattr(model, predict)(_panel().assign(episode_id="e1"))
 
 
 def _stub_dataset_building(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -148,21 +214,6 @@ def test_ttm_training_windows_stay_inside_one_patient(
     # 80 training steps a patient give 80 - 8 - 2 + 1 = 71 windows each. One
     # joined series of 160 training steps would give 151.
     assert len(windows) == 2 * 71
-
-
-def test_ttm_fit_reads_its_columns_from_the_training_data(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """An earlier zero-shot predict on data without a covariate does not
-    decide what fitting uses."""
-    model = _forecaster(monkeypatch, covariate_cols=["iob"])
-    _stub_dataset_building(monkeypatch)
-    model._get_or_create_column_specifiers(_panel())
-    assert model.column_specifiers["observable_columns"] == []
-
-    model._prepare_training_data(_panel(iob=[0.1, 0.2, 0.3, 0.4]))
-
-    assert list(model.preprocessor.observable_columns) == ["iob"]
 
 
 def test_ttm_continues_training_only_with_the_fitted_covariates(
