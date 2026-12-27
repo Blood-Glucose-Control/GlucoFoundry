@@ -442,6 +442,7 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
                 explode_forecasts=True,
                 inverse_scale_outputs=inverse_scale,
                 batch_size=batch_size or self.config.batch_size,
+                device=self._pipeline_device(),
             )
             forecast_df = pipeline(data)
             target_col = self.preprocessor.target_columns[0]
@@ -907,6 +908,13 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
             source,
         )
 
+    def _pipeline_device(self) -> Optional[str]:
+        """The device to give a pipeline: the CPU with ``use_cpu``, else None.
+
+        Given None, the pipeline moves the model to the first GPU it sees.
+        """
+        return "cpu" if self.config.use_cpu else None
+
     def _build_zero_shot_pipeline_for_data(
         self,
         *,
@@ -963,6 +971,7 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
                 ),
                 explode_forecasts=True,
                 inverse_scale_outputs=False,
+                device=self._pipeline_device(),
             )
         return TimeSeriesForecastingPipeline(
             model=model,
@@ -972,6 +981,7 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
             observable_columns=observable_columns,
             explode_forecasts=True,
             freq=self._frequency(),
+            device=self._pipeline_device(),
         )
 
     def _create_column_specifiers(self, data: pd.DataFrame) -> ColumnSpecifiers:
