@@ -44,7 +44,7 @@ You need Linux, an NVIDIA GPU, and Python 3.12 (and 3.11 for TimeGrad).
 | Their processed caches | 0.3 GB |
 | The five model environments | 4 to 7 GB each, 26 GB together |
 | Pretrained weights, in the Hugging Face cache | 2.5 GB |
-| Trained models | up to 10 GB for TimesFM, up to 100 MB for each other one |
+| Trained models | 10 GB for TimesFM; the others are small (smoke: under 100 MB each) |
 | Everything else the study writes | about 10 GB, almost all of it forecasts |
 
 The study writes to `experiments/nocturnal/results/` and
@@ -104,8 +104,8 @@ A study is described by a config file. There are two:
 - [`smoke.yaml`](configs/studies/smoke.yaml): a tiny version, with the same
   models and stages. It uses two datasets (Brown 2019 and Lynch 2022), three
   people from each, two trials per search and almost no training. **Its numbers
-  mean nothing.** It shows that everything works on your machine, in about
-  @@SMOKETIME@@ on one GPU.
+  mean nothing.** It shows that everything works on your machine, in
+  about an hour on one GPU. It needs 6 GB of disk.
 
 Go through this page once with the smoke config, then again with the real one.
 The two do not touch each other's files. Setting a variable saves typing:
@@ -277,8 +277,9 @@ python -m experiments.nocturnal.study retrain --config $STUDY --gpu 0
   stopped is trained from its beginning, in a new folder next to the old one.
   You can delete the old one.
 - **Takes:** about as long as one trial of the same model, or longer, because it
-  uses more data. Smoke: 1 to 3 minutes per model. Disk: up to 100 MB per
-  model, and up to 10 GB for TimesFM, which keeps its last three checkpoints.
+  uses more data. Smoke: 1 to 3 minutes per model. Disk, in the smoke study:
+  under 100 MB per model, but 5 GB for TimesFM. Trained for longer, TimesFM takes
+  10 GB, because it keeps its last three checkpoints.
 
 > **Wait for [#338](https://github.com/Blood-Glucose-Control/GlucoFoundry/issues/338)
 > before you run this for real.** Before it trains, this stage fills every gap in
