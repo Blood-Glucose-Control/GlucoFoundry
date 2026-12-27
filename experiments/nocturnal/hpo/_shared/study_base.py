@@ -64,6 +64,9 @@ _BASE_CONFIG: Dict[str, Any] = {
     # Fixed covariate input set for the whole study (glucose / iob / iob_cob).
     # Not tuned: run one study per input set, with the set in the study name.
     "input_set": DEFAULT_INPUT_SET,
+    # Model settings every trial uses as given, for settings that the family's
+    # search space does not choose.
+    "model_settings": {},
     "data": {
         "datasets": ["aleppo_2017", "brown_2019", "lynch_2022"],
         "holdout_config_dir": "configs/data/holdout_10pct",
@@ -170,6 +173,8 @@ def selection_config(
         },
         "search_space": dataclasses.asdict(bounds),
     }
+    if config.get("model_settings"):
+        selection["model_settings"] = config["model_settings"]
     revision = SEARCH_SPACE_REVISIONS.get(model_type)
     if revision is not None:
         selection["search_space_revision"] = revision

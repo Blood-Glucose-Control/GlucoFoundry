@@ -16,9 +16,12 @@ in its own ``register.py``.
 from __future__ import annotations
 
 import re
-from typing import Union
+from typing import TYPE_CHECKING, Optional, Union
 
 from ..loader_registry import get_dataset_spec, list_available_datasets
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 
 def format_patient_id(dataset_name: str, raw_id: Union[int, str, float]) -> str:
@@ -135,3 +138,14 @@ def get_patient_column(df) -> str:
             f"Expected patient column 'patient_id' not found. "
             f"Available columns: {list(df.columns)}"
         )
+
+
+def limit_patients(df: "pd.DataFrame", limit: Optional[int]) -> "pd.DataFrame":
+    """Keep every row of the first *limit* patients, in order of appearance.
+
+    For smoke runs. ``None`` keeps all patients.
+    """
+    if limit is None:
+        return df
+    ids = df[get_patient_column(df)]
+    return df[ids.isin(ids.dropna().unique()[:limit])]

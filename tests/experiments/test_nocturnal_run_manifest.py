@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import pandas as pd
 import pytest
 
 from experiments.nocturnal import run_evaluation
@@ -99,3 +100,40 @@ def test_the_predict_batch_check_builds_from_only_what_the_yaml_writes(
 
     assert seen["num_epochs"] == 3
     assert "batch_size" not in seen
+
+
+def test_the_patient_limit_reaches_the_evaluation_and_the_manifest(
+    tmp_path: Path, monkeypatch
+) -> None:
+    seen: dict = {}
+
+    class _Registry:
+        def __init__(self, **_kwargs):
+            pass
+
+        def load_holdout_data_only(self, _dataset):
+            return pd.DataFrame({"patient_id": ["b", "a", "b", "c"], "bg_mM": 6.0})
+
+    def _evaluate(**kwargs):
+        seen.update(kwargs)
+        raise RuntimeError("stop here")
+
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")  # main() sets it; restore after
+    monkeypatch.setattr(
+        run_evaluation,
+        "create_model_and_config",
+        lambda *_a, **_k: (_Model(), _Model.config),
+    )
+    monkeypatch.setattr(run_evaluation, "DatasetRegistry", _Registry)
+    monkeypatch.setattr(run_evaluation, "evaluate_nocturnal_forecasting", _evaluate)
+    out = tmp_path / "run"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["run_evaluation", "--model", "tft", "--output-dir", str(out)]
+        + ["--patient-limit", "2"],
+    )
+    assert run_evaluation.main() == 1
+    assert seen["holdout_data"]["patient_id"].tolist() == ["b", "a", "b"]
+    manifest = json.loads((out / "run_manifest.json").read_text())
+    assert manifest["resolved_runtime_config"]["patient_limit"] == 2
