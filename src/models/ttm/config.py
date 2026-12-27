@@ -7,8 +7,8 @@ override with YAML/CLI dicts via standard merge:
     config = TTMConfig(**{**yaml_overrides, **cli_overrides})
 """
 
-from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from dataclasses import dataclass, field, fields
+from typing import Any, Dict, List, Optional
 
 from ..base import ModelConfig, TrainingBackend
 
@@ -81,6 +81,27 @@ class TTMConfig(ModelConfig):
 
     def __post_init__(self) -> None:
         self.validate()
+
+    @classmethod
+    def from_dict(cls, config_dict: Dict[str, Any]) -> "TTMConfig":
+        """Build a config from a dict, as read from a checkpoint's ``config.json``.
+
+        Raises:
+            ValueError: If the dict has a setting TTMConfig does not have. A
+                ``config.json`` like that was not written by the current
+                ``TTMForecaster.save()``.
+        """
+        known = {f.name for f in fields(cls)}
+        unknown = sorted(set(config_dict) - known)
+        if unknown:
+            shown = ", ".join(unknown[:5])
+            more = f" and {len(unknown) - 5} more" if len(unknown) > 5 else ""
+            raise ValueError(
+                f"TTMConfig has no setting(s) {shown}{more}. If this is a "
+                "checkpoint's config.json, the checkpoint was written by another "
+                "version of the code: train and save it again."
+            )
+        return super().from_dict(config_dict)  # type: ignore[return-value]
 
     def validate(self) -> None:
         """Validate configuration. Raises ValueError if invalid."""
