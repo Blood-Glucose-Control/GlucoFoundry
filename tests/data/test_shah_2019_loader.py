@@ -118,6 +118,16 @@ def test_excluded_participants_are_not_loaded(tmp_path: Path):
     assert list(load_raw_cgm(tmp_path)) == ["sha_1"]
 
 
+def test_the_participants_the_paper_left_out_are_excluded():
+    """The paper analysed 153 of the 169 participants with sensor data."""
+    not_healthy = {12, 13, 17, 68, 70, 93, 109, 139, 159, 160, 170, 189}
+    too_little_data = {43, 127, 156, 190}
+    misdated_readings = {157}
+
+    assert not_healthy | too_little_data <= EXCLUDED_PARTICIPANTS
+    assert EXCLUDED_PARTICIPANTS - not_healthy - too_little_data == misdated_readings
+
+
 def test_unknown_record_type_raises(tmp_path: Path):
     _write_cgm(tmp_path, ["1,0,08:03:05,CGM,112.00", "1,0,08:06:00,Ketone,0.20"])
 

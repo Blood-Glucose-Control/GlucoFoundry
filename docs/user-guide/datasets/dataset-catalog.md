@@ -72,7 +72,7 @@ holds, how to get it, and whether GlucoFoundry can load it yet.
 - **Licence or terms:** Jaeb Center for Health Research public dataset terms of use (attribution required)
 - **Survey notes:** Study purpose: establish reference CGM ranges in different non-diabetic age groups using newer devices
 - **Checked against the source:** Jaeb lists it as "Glucose Sensor Profiles in Healthy Non-Diabetic Subjects". Download needs a short form and acceptance of the Jaeb terms.
-- **From the loader:** The loader returns 156 participants, not the paper's 153. The source has sensor data for 169. The loader leaves out the 12 the study excluded from its healthy cohort (central-lab HbA1c of 5.7%, or an islet autoantibody) and one with misdated readings, and keeps 4 the paper dropped only for short overnight wear. Glucose only; the meter readings and daily logs are not loaded.
+- **From the loader:** The loader returns 152 participants: the paper's 153, less one with misdated readings. The source has sensor data for 169. The loader follows the paper's 16 exclusions: 12 not in its healthy cohort (central-lab HbA1c of 5.7%, or an islet autoantibody) and 4 with under 24 hours of readings between midnight and 6 am. Glucose only; the meter readings and daily logs are not loaded.
 
 ### Colás 2019
 

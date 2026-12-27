@@ -47,13 +47,19 @@ SENSOR_HIGH_CODE = 401
 # The study counted a participant as non-diabetic only below this central-lab HbA1c
 HBA1C_NORMAL_BELOW_PCT = 5.7
 
-#: Source participant IDs that are not loaded (see "Excluded participants" in
-#: the README). All but 157 are the ones the study itself left out of its
-#: healthy cohort for a central-lab HbA1c of 5.7% or an islet autoantibody.
-#: 157 has sensor readings dated a month before enrolment.
-EXCLUDED_PARTICIPANTS = frozenset(
-    {12, 13, 17, 68, 70, 93, 109, 139, 157, 159, 160, 170, 189}
-)
+# The paper analysed 153 of the 169 participants with sensor data. Its 16
+# exclusions are followed here; "Excluded participants" in the README says how
+# they were identified.
+#: Not in the paper's healthy cohort: a central-lab HbA1c of 5.7%, or an islet
+#: autoantibody
+_NOT_HEALTHY = frozenset({12, 13, 17, 68, 70, 93, 109, 139, 159, 160, 170, 189})
+#: Under the paper's minimum of 24 hours of readings between midnight and 6 am
+_TOO_LITTLE_DATA = frozenset({43, 127, 156, 190})
+#: Sensor readings dated a month before enrolment. The paper kept this participant
+_MISDATED_READINGS = frozenset({157})
+
+#: Source participant IDs that are not loaded
+EXCLUDED_PARTICIPANTS = _NOT_HEALTHY | _TOO_LITTLE_DATA | _MISDATED_READINGS
 
 CGM_RECORD_TYPE = "CGM"
 # Meter values entered into the sensor; they are not sensor readings
