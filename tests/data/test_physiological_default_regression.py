@@ -9,7 +9,9 @@ Every loader that derives IOB/COB takes the default, so these tests are what
 shows a loader's output is unchanged.
 """
 
+import ast
 import logging
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -250,4 +252,70 @@ def test_default_feature_engineering_matches_the_pipeline():
     pd.testing.assert_frame_equal(
         create_physiological_features(frame.copy(), use_aggregation=True),
         preprocessing_pipeline("p1", frame, use_aggregation=True),
+    )
+
+
+# --- Loaders take the default ----------------------------------------------------
+
+LOADERS_DIR = Path(__file__).parents[2] / "src" / "data" / "diabetes_datasets"
+#: Function -> number of positional arguments it takes before the activation model.
+FEATURE_FUNCTIONS = {
+    "preprocessing_pipeline": 5,
+    "create_physiological_features": 4,
+    "create_iob_and_ins_availability_cols": 2,
+    "create_cob_and_carb_availability_cols": 2,
+}
+MODEL_KEYWORDS = {"model", "insulin_model", "carb_model"}
+
+
+def _feature_calls(tree: ast.AST):
+    """Yield (function name, positional args, keyword names) of each feature call.
+
+    Covers a direct call and ``frame.pipe(function, ...)``.
+    """
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func, args = node.func, node.args
+        if isinstance(func, ast.Attribute) and func.attr == "pipe" and args:
+            func, args = args[0], args[1:]
+            offset = 1  # the frame is the first positional argument
+        else:
+            offset = 0
+        name = getattr(func, "id", getattr(func, "attr", None))
+        if name in FEATURE_FUNCTIONS:
+            keywords = {keyword.arg for keyword in node.keywords}
+            yield name, len(args) + offset, keywords
+
+
+def test_feature_call_scan_sees_direct_and_piped_calls():
+    tree = ast.parse(
+        "a = preprocessing_pipeline(pid, df, insulin_model='walsh')\n"
+        "b = df.pipe(create_iob_and_ins_availability_cols, 5, 'bilinear')\n"
+        "c = module.create_cob_and_carb_availability_cols(df, 5)\n"
+    )
+    assert sorted(_feature_calls(tree)) == [
+        ("create_cob_and_carb_availability_cols", 2, set()),
+        ("create_iob_and_ins_availability_cols", 3, set()),
+        ("preprocessing_pipeline", 2, {"insulin_model"}),
+    ]
+
+
+def test_no_loader_passes_an_activation_model():
+    """Every loader takes the default model, so no processed snapshot records one.
+
+    A loader that chooses a model must first make it part of its snapshot (see
+    "Activation models and the processed cache" in docs/cache-system.md).
+    """
+    offenders = []
+    calls = 0
+    for path in sorted(LOADERS_DIR.rglob("*.py")):
+        for name, n_positional, keywords in _feature_calls(ast.parse(path.read_text())):
+            calls += 1
+            if n_positional > FEATURE_FUNCTIONS[name] or keywords & MODEL_KEYWORDS:
+                offenders.append(f"{path.relative_to(LOADERS_DIR)}: {name}")
+    assert calls > 0, "found no loader that derives IOB/COB; the scan is broken"
+    assert not offenders, (
+        "These loaders pass an activation model, which their processed snapshot "
+        f"does not record: {offenders}. See docs/cache-system.md."
     )

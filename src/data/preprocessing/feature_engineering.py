@@ -53,9 +53,15 @@ import pandas as pd
 
 from ..models import ColumnNames
 from ..physiological.carb_model.carb_model import (
+    DEFAULT_CARB_MODEL,
+    CarbActivationModel,
+    as_carb_model,
     create_cob_and_carb_availability_cols,
 )
 from ..physiological.insulin_model.insulin_model import (
+    DEFAULT_INSULIN_MODEL,
+    InsulinActivationModel,
+    as_insulin_model,
     create_iob_and_ins_availability_cols,
 )
 from .generic_cleaning import reduce_fp_precision
@@ -179,6 +185,8 @@ def create_physiological_features(
     use_aggregation: bool = False,
     basal_delivery_type: Literal["temp", "automated"] | None = None,
     freq_mins: int | None = None,
+    insulin_model: str | InsulinActivationModel = DEFAULT_INSULIN_MODEL,
+    carb_model: str | CarbActivationModel = DEFAULT_CARB_MODEL,
 ) -> pd.DataFrame:
     """
     Derives physiological features from patient glucose monitoring data.
@@ -203,6 +211,12 @@ def create_physiological_features(
                             Required if 'rate' column is present. Options:
                             - "temp": User-initiated temp basal with explicit duration
                             - "automated": Algorithm-driven basal (Control-IQ, Loop, OpenAPS)
+        insulin_model: Insulin activation model for IOB and insulin availability:
+                       a name ("hovorka", the default, "bilinear", "exponential" or
+                       "walsh") or an InsulinActivationModel carrying parameters.
+                       Insulin availability is NaN for every model but "hovorka".
+        carb_model: Carbohydrate activation model for COB and carb availability:
+                    a name ("hovorka", the default) or a CarbActivationModel.
 
     Returns:
         pd.DataFrame: Enhanced DataFrame with original data plus derived physiological
@@ -211,9 +225,13 @@ def create_physiological_features(
     Raises:
         ValueError: If the DataFrame does not have a datetime index
         ValueError: If 'rate' column exists but basal_delivery_type is not provided
+        ValueError: If an activation model is not valid
     """
     if not isinstance(df.index, pd.DatetimeIndex):
         raise ValueError("DataFrame must have a datetime index")
+    # Checked before any work, and even when the data has no doses or meals.
+    insulin_model = as_insulin_model(insulin_model)
+    carb_model = as_carb_model(carb_model)
 
     logger.info("create_physiological_features(): Deriving features...")
     if use_aggregation:
@@ -252,7 +270,7 @@ def create_physiological_features(
         and df[ColumnNames.CARBOHYDRATE_G.value].notna().any()
     ):
         logger.info("\tCreating COB and carb availability columns...")
-        df = create_cob_and_carb_availability_cols(df, freq)
+        df = create_cob_and_carb_availability_cols(df, freq, carb_model)
     else:
         logger.info(
             "\tSkipping COB (no carbohydrate_g column or all NaN) - setting to NaN"
@@ -266,7 +284,7 @@ def create_physiological_features(
         and df[ColumnNames.DOSE_UNITS.value].notna().any()
     ):
         logger.info("\tCreating IOB and insulin availability columns...")
-        df = create_iob_and_ins_availability_cols(df, freq)
+        df = create_iob_and_ins_availability_cols(df, freq, insulin_model)
     else:
         logger.info("\tSkipping IOB (no dose_units column or all NaN) - setting to NaN")
         df[ColumnNames.IOB.value] = np.nan

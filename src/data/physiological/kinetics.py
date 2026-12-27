@@ -3,17 +3,18 @@
 
 """Unit-dose kernels and their convolution for insulin and carbohydrate kinetics.
 
-The kinetics models are linear compartment models, so they are linear in dose:
-on a regular time grid, the response to a dose series is the series convolved
-with the response to a single unit dose (the *kernel*). This module holds what
-every model shares: the exact kernel of a linear compartment model, the window
-the kernel covers, the grid check, the convolution, and the activity kernel
-derived from an on-board kernel. Each model defines its rate matrix and builds
-its kernels next to it (see ``insulin_model.hovorka_insulin_kernels`` and
-``carb_model.hovorka_carb_kernels``).
+Every activation model here is linear in dose: on a regular time grid, the
+response to a dose series is the series convolved with the response to a single
+unit dose (the *kernel*). This module holds what the models share: the exact
+kernel of a linear compartment model and the window it covers, the kernel of a
+model given as an on-board curve, the grid check, the convolution, and the
+activity kernel derived from an on-board kernel. Each model defines its rate
+matrix or curve and builds its kernels next to it (see
+``insulin_model.insulin_kernels`` and ``carb_model.carb_kernels``).
 """
 
 import math
+from typing import Callable
 
 import numpy as np
 import pandas as pd
@@ -92,6 +93,50 @@ def kernel_length(window_min: float, ts_min: float) -> int:
     if ts_min <= 0:
         raise ValueError(f"ts_min must be a positive number of minutes, got {ts_min}")
     return math.ceil(window_min / ts_min)
+
+
+def curve_kernel(
+    on_board: Callable[[np.ndarray], np.ndarray],
+    duration_min: float,
+    ts_min: float,
+    delay_min: float = 0.0,
+) -> np.ndarray:
+    """Sample an on-board curve after a unit dose, every ``ts_min`` minutes.
+
+    For models given as a formula for the fraction still on board rather than
+    as compartments. The dose is fully on board until ``delay_min``, follows
+    ``on_board(t - delay_min)`` for the next ``duration_min`` minutes, and is
+    gone from ``delay_min + duration_min``. Values of the curve outside [0, 1]
+    are clipped.
+
+    The kernel runs through the first grid time at or after
+    ``delay_min + duration_min``, so it starts at 1 and ends at 0 and its
+    activity (``activity_from_iob``) accounts for the whole dose.
+
+    Args:
+        on_board: Fraction on board ``t`` minutes after the dose starts to act;
+            called only with ``0 < t < duration_min``.
+        duration_min: Minutes the dose acts for, not counting the delay.
+        ts_min: Grid step in minutes.
+        delay_min: Minutes before the dose starts to act.
+
+    Raises:
+        ValueError: If ``ts_min`` or ``duration_min`` is not positive, or
+            ``delay_min`` is negative.
+    """
+    if duration_min <= 0:
+        raise ValueError(
+            f"duration_min must be a positive number of minutes, got {duration_min}"
+        )
+    if delay_min < 0:
+        raise ValueError(f"delay_min must not be negative, got {delay_min}")
+    n_steps = kernel_length(delay_min + duration_min, ts_min) + 1
+    t = np.arange(n_steps, dtype=float) * ts_min - delay_min
+    kernel = np.ones(n_steps)
+    acting = (t > 0) & (t < duration_min)
+    kernel[acting] = np.clip(on_board(t[acting]), 0.0, 1.0)
+    kernel[t >= duration_min] = 0.0
+    return kernel
 
 
 def require_regular_grid(index: pd.Index, ts_min: int) -> None:
