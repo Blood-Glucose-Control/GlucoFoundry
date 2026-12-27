@@ -285,12 +285,13 @@ FIGURES: Mapping[str, tuple[Callable[[Path], Optional[Figure]], tuple[str, ...]]
 }
 
 
-def draw(tables: Path, folder: Path) -> list[str]:
-    """Draw every figure. Returns the names of those the tables have data for."""
+def draw(tables: Path, folder: Path, names: Sequence[str] = ()) -> list[str]:
+    """Draw the named figures, or all. Returns those the tables have data for."""
     folder.mkdir(parents=True, exist_ok=True)
     drawn = []
     with plt.rc_context(_STYLE):
-        for name, (figure, _) in FIGURES.items():
+        for name in names or FIGURES:
+            figure, _ = FIGURES[name]
             fig = figure(tables)
             if fig is None:
                 print(f"{name}: not drawn, the study has no data for it")
@@ -310,8 +311,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     )
     parser.add_argument("tables", type=Path, help="one folder per analysis")
     parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument(
+        "--figure",
+        nargs="+",
+        choices=list(FIGURES),
+        default=[],
+        help="only these figures (default: all)",
+    )
     args = parser.parse_args(argv)
-    draw(args.tables, args.output_dir)
+    draw(args.tables, args.output_dir, args.figure)
     return 0
 
 

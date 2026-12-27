@@ -219,6 +219,14 @@ def test_every_figure_is_drawn(tables: Path, tmp_path: Path) -> None:
     }
 
 
+def test_one_figure_needs_only_its_own_tables(tables: Path, tmp_path: Path) -> None:
+    (tmp_path / "models").symlink_to(tables / "models")
+    out = tmp_path / "figures"
+    argv = [str(tmp_path), "--output-dir", str(out), "--figure", "scores"]
+    assert figures.main(argv) == 0
+    assert {path.name for path in out.iterdir()} == {"scores.png", "scores.pdf"}
+
+
 def test_a_figure_without_data_is_not_drawn(
     runs: dict[str, list[Path]], tables: Path, tmp_path: Path
 ) -> None:

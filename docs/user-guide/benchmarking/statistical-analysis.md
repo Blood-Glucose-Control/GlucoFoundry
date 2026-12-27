@@ -506,8 +506,9 @@ python -m experiments.nocturnal.figures tables --output-dir figures
 ```
 
 It writes `scores`, `covariates`, `lead_time`, `calibration` and `anchors`, each
-as PNG and PDF. A figure the tables have no data for is not drawn, and the
-command says so.
+as PNG and PDF; `--figure scores` draws only that one, and needs only its
+tables. A figure the tables have no data for is not drawn, and the command says
+so.
 
 ## Inputs at a glance
 
