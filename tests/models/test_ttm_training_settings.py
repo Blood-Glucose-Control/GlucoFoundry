@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import accelerate
 import numpy as np
 import pandas as pd
 import pytest
@@ -107,6 +106,9 @@ def test_training_clips_gradients_at_gradient_clip_val(
     settings: dict[str, float],
     clipped_at: set[float],
 ) -> None:
+    # Not at the top: other environments import this file to skip its tests.
+    import accelerate
+
     seen: set[float] = set()
     clip = accelerate.Accelerator.clip_grad_norm_
 
