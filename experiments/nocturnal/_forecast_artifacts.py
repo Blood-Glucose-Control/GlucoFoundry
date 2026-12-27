@@ -194,10 +194,12 @@ def episode_metadata(
     """Join optional episode demographics, aligned to forecasts by ``episode_id``.
 
     Row order and patient order alone cannot prove which stored row belongs to
-    which forecast, so artifacts without a unique, matching ``episode_id`` column
-    keep their forecast outcomes but get no anchors or demographics.
-    ``extra_columns`` present in ``episodes.parquet`` are carried alongside the
-    anchor; absent ones are omitted (``wql`` on a deterministic run).
+    which forecast, so the table is aligned on ``episode_id``. A run whose ids
+    are duplicated or do not match the forecasts, or whose table is missing or
+    unreadable, keeps its forecast outcomes but gets no anchors or
+    demographics. ``extra_columns`` present in ``episodes.parquet`` are carried
+    alongside the anchor; absent ones are omitted (``wql`` on a deterministic
+    run).
 
     Args:
         run_dir: The run directory.
@@ -205,11 +207,12 @@ def episode_metadata(
         patient_ids: Patient id of each forecast, in the same order.
         extra_columns: Columns of ``episodes.parquet`` to carry.
         required_columns: Columns the caller needs that the current evaluation
-            always writes.
+            always writes, besides ``episode_id``.
 
     Raises:
-        OldRunError: When ``episodes.parquet`` lacks one of *required_columns*.
-            Callers do not catch it, so it stops the analysis.
+        OldRunError: When ``episodes.parquet`` has no ``episode_id`` column or
+            lacks one of *required_columns*. Callers do not catch it, so it
+            stops the analysis.
     """
     import pandas as pd
 
@@ -230,7 +233,9 @@ def episode_metadata(
             exc,
         )
         return empty
-    refuse_old_episodes(run_dir, stored_episodes.columns, required=required_columns)
+    refuse_old_episodes(
+        run_dir, stored_episodes.columns, required=("episode_id", *required_columns)
+    )
     required = {"episode_id", "patient_id", "anchor"}
     if not required.issubset(stored_episodes.columns):
         log.warning(

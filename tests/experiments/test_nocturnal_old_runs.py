@@ -212,10 +212,13 @@ def test_only_covariate_uplift_needs_the_configured_covariates(
 
 
 # The episode columns each analysis needs that the evaluation always writes.
+# The three that attach anchors or demographics align the table to the
+# forecasts by episode_id.
 EPISODE_COLUMNS = {
     "sleep_robustness": ("quiet_night",),
-    "covariate_uplift": ("covariates_present",),
-    "error_analysis": ("context_last_bg", "context_roc"),
+    "covariate_uplift": ("episode_id", "covariates_present"),
+    "error_analysis": ("episode_id", "context_last_bg", "context_roc"),
+    "alarm_analysis": ("episode_id",),
 }
 COLUMN_CASES = [(n, c) for n, columns in EPISODE_COLUMNS.items() for c in columns]
 ALL_EPISODE_COLUMNS = sorted({c for _n, c in COLUMN_CASES})

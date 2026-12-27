@@ -251,9 +251,12 @@ not evidence that one forecast type causes better clinical outcomes.
 
 When episode demographics are available, the loader aligns `episodes.parquet`
 rows to the forecast arrays by `episode_id` (which must be unique and match the
-forecast IDs exactly) before associating anchors and joining the sidecar. Runs
-whose episode table lacks `episode_id` (written before it was recorded) keep
-their alarm outcomes but get no demographics; re-run evaluation to add them.
+forecast IDs exactly) before associating anchors and joining the sidecar. A run
+whose ids are duplicated or do not match keeps its alarm outcomes but gets no
+demographics. A run whose episode table has no `episode_id` column was written
+before it was recorded: it is in an
+[old results format](#old-results-format) and
+stops the analysis.
 Subgroups use canonical
 demographic fields only (all available by default, or `group_cols=`); continuous
 fields are binned with their default edges or `bins=` overrides, and continuous
@@ -301,7 +304,7 @@ others are listed in `skipped_runs` (`conversion_policy_unknown` or
 `conversion_policy_mismatch`). Pass `conversion_policy=None` to include every
 run, accepting mixed conversion provenance.
 
-**Runs in an old results format.** Such a run is never skipped: this and every
+<a id="old-results-format"></a>**Runs in an old results format.** Such a run is never skipped: this and every
 other nocturnal analysis stops with an error that names the run. Re-run its
 evaluation or move it out of the results directory. A run is in an old format
 when:
@@ -310,9 +313,10 @@ when:
   `nocturnal_results.json`;
 - its `forecasts.npz` has no `episode_ids`;
 - its `episodes.parquet` lacks a column the analysis reads and the evaluation
-  always writes: `context_last_bg` and `context_roc` here, `quiet_night` in the
-  sleep-robustness analysis, `covariates_present` in the covariate uplift
-  report.
+  always writes: `episode_id` wherever anchors or demographics are attached
+  (here, the alarm analysis and the covariate uplift report), `context_last_bg`
+  and `context_roc` here, `quiet_night` in the sleep-robustness analysis,
+  `covariates_present` in the covariate uplift report.
 
 A column that is present and empty is not missing. `quiet_night` is empty for
 data with no insulin, and those episodes are left out of the sleep strata. A
