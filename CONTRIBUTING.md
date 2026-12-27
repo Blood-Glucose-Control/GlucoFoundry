@@ -21,7 +21,8 @@ more reusable are especially welcome.
 
 ## Environment Setup
 
-GlucoFoundry uses **two types of virtual environments**:
+GlucoFoundry uses **two types of virtual environments**, plus an optional
+reference environment for cross-checking loaders against BabelBetes:
 
 ### Core development (`.venv`)
 For the core toolkit, experiments, tests, and data work:
@@ -56,6 +57,61 @@ Model families are defined in `pyproject.toml` under
 | Core toolkit / experiment development | `.venv` |
 | Running the non-model test suite | `.venv` |
 | Model training/inference (e.g. TTM) | `source scripts/setup_model_env.sh <model>` |
+
+### BabelBetes reference environment (`.venvs/babelbetes`)
+
+[BabelBetes](https://github.com/nudgebg/babelbetes) (MIT) extracts CGM, bolus,
+basal and carbohydrate events from the Jaeb type 1 diabetes studies. For a study
+that has a GlucoFoundry loader too, it is an independent reading of the same raw
+files, and `scripts/data_processing/compare_with_babelbetes.py` reports where
+the two outputs differ. GlucoFoundry never imports BabelBetes: it runs in its
+own environment and the script reads the Parquet files it writes.
+
+BabelBetes pins `numpy<2`, `pandas<3` and `pandera==0.28.1`, so it can't share
+the core environment. Build it on its own, with Python 3.12:
+
+```bash
+python3.12 -m venv .venvs/babelbetes
+.venvs/babelbetes/bin/pip install "babelbetes==0.3.2" "pyarrow<24"
+```
+
+`pyarrow<24` is needed because BabelBetes leaves `pyarrow` unpinned and
+`pyarrow>=24` requires NumPy 2: without the cap, `import babelbetes.studies`
+fails. If `python3.12 -m venv` reports that `ensurepip` is missing (a system
+Python without the `python3.12-venv` package), use a Python 3.12 that has it,
+such as one from conda.
+
+BabelBetes finds a study by its release folder name, so give it a folder of
+links to the raw files, not the raw files renamed:
+
+| Loader | BabelBetes study | Link name | Link target under `cache/data/` |
+|---|---|---|---|
+| `aleppo_2017` | `ReplaceBG` | `REPLACE-BG Dataset-79f6bdc8-3c51-4736-a39f-c4c0f71d45e5` | `aleppo_2017/raw` |
+| `brown_2019` | `DCLP3` | `DCLP3 Public Dataset - Release 3 - 2022-08-04` | `brown_2019/raw/DCLP3 Public Dataset - Release 3 - 2022-08-04` |
+| `lynch_2022` | `IOBP2` | `IOBP2 RCT Public Dataset` | `lynch_2022/raw/IOBP2 RCT Public Dataset` |
+
+```bash
+mkdir -p cache/babelbetes/raw
+ln -s "$PWD/cache/data/aleppo_2017/raw" \
+    "cache/babelbetes/raw/REPLACE-BG Dataset-79f6bdc8-3c51-4736-a39f-c4c0f71d45e5"
+# ...one link per study, as in the table
+
+# Extract (about 3 minutes for the three studies above)
+.venvs/babelbetes/bin/python -m babelbetes.run_functions \
+    --input-dir cache/babelbetes/raw --output-dir cache/babelbetes/out
+
+# Compare, in the core environment
+python scripts/data_processing/compare_with_babelbetes.py \
+    --dataset brown_2019 --study DCLP3 --reference-dir cache/babelbetes/out
+```
+
+REPLACE-BG publishes day offsets, not dates. `aleppo_2017` counts them from
+2020-01-01 and BabelBetes from 2015-01-01, so pass
+`--ours-base-date 2020-01-01 --reference-base-date 2015-01-01` for that study.
+IOBP2 reports the insulin delivered in each 5-minute step and its log has gaps,
+so pass `--max-basal-hold-minutes 5` there: without it BabelBetes' last rate
+before a gap is counted for the whole gap. That option needs every basal row, so
+don't extract with BabelBetes' `--remove-repetitive`.
 
 ## Dependency policy
 
