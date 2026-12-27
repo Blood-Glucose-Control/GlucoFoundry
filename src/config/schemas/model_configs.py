@@ -212,7 +212,6 @@ class MomentModelConfigSchema(BaseConfigSchema):
     target_col: Optional[str] = Field(default="bg_mM")
     window_stride: Optional[int] = Field(default=None, gt=0)
     max_train_windows: int = Field(default=2048, gt=0)
-    training_config: Optional[dict[str, Any]] = Field(default=None)
     data_config: Optional[dict[str, Any]] = Field(default=None)
 
     @field_validator("learning_rate", mode="before")

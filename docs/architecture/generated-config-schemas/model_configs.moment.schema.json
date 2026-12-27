@@ -92,19 +92,6 @@
       "default": "bg_mM",
       "title": "Target Col"
     },
-    "training_config": {
-      "anyOf": [
-        {
-          "additionalProperties": true,
-          "type": "object"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "title": "Training Config"
-    },
     "training_mode": {
       "default": "fine_tune",
       "title": "Training Mode",
