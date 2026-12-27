@@ -753,8 +753,6 @@ class TTMModelConfigSchema(BaseConfigSchema):
     loss_function: Literal["mse", "mae", "huber", "pinball"] = Field(default="mse")
 
     scaler_type: Literal["standard", "minmax"] = Field(default="standard")
-    use_tracking_callback: bool = Field(default=True)
-    find_optimal_lr: bool = Field(default=False)
     fewshot_percent: int = Field(default=5, ge=0, le=100)
     logging_dir: Optional[str] = Field(default=None)
     covariate_cols: list[str] = Field(default_factory=list)

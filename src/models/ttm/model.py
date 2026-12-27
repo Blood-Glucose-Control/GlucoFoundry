@@ -623,6 +623,8 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
             "prediction_length": self.config.forecast_length,
             "freq": self._frequency(),
             "return_model_key": False,  # Ensure we get the model object, not a string
+            # Over the loss in the weights' own config, which differs by revision.
+            "loss": self.config.loss_function,
         }
         if self.config.prediction_filter_length is not None:
             model_params["prediction_filter_length"] = (
@@ -1193,6 +1195,7 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
             "per_device_eval_batch_size": self.config.batch_size,
             "warmup_steps": self.config.warmup_steps,
             "weight_decay": self.config.weight_decay,
+            "max_grad_norm": self.config.gradient_clip_val,  # 0 turns clipping off
             "logging_dir": self.config.logging_dir
             if self.config.logging_dir
             else os.path.join(output_dir, "logs"),

@@ -58,12 +58,11 @@ class TTMConfig(ModelConfig):
     num_epochs: int = 10
     warmup_steps: int = 1000
     weight_decay: float = 0.01
+    gradient_clip_val: float = 1.0  # maximum gradient norm; 0 turns clipping off
+    loss_function: str = "mse"  # "mse", "mae", "huber" or "pinball" (quantile 0.5)
 
     # --- TTM-specific training ---
     scaler_type: str = "standard"
-    loss_function: str = "mse"
-    use_tracking_callback: bool = True
-    find_optimal_lr: bool = False
     fewshot_percent: int = 5
     logging_dir: Optional[str] = None
 

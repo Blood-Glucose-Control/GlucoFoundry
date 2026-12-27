@@ -87,11 +87,6 @@
       "title": "Fewshot Percent",
       "type": "integer"
     },
-    "find_optimal_lr": {
-      "default": false,
-      "title": "Find Optimal Lr",
-      "type": "boolean"
-    },
     "forecast_length": {
       "default": 96,
       "exclusiveMinimum": 0,
@@ -234,11 +229,6 @@
     "use_cpu": {
       "default": false,
       "title": "Use Cpu",
-      "type": "boolean"
-    },
-    "use_tracking_callback": {
-      "default": true,
-      "title": "Use Tracking Callback",
       "type": "boolean"
     },
     "warmup_steps": {
