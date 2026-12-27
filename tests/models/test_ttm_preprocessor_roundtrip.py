@@ -95,8 +95,9 @@ def minimal_ttm_config():
 
     config = TTMConfig(
         model_path="ibm-granite/granite-timeseries-ttm-r2",
-        context_length=64,  # Small for fast testing
-        forecast_length=12,
+        # TTM has no 64-step model; this is its default shape (#299).
+        context_length=512,
+        forecast_length=96,
         batch_size=32,
         num_epochs=1,  # Single epoch for speed
         learning_rate=1e-4,

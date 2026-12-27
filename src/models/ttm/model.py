@@ -257,33 +257,7 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
         """
         try:
             info_print(f"Initializing TTM model from {self.config.model_path}")
-
-            # Prepare minimal parameters for TTM model initialization
-            model_params = {
-                "model_path": self.config.model_path,
-                "context_length": self.config.context_length,
-                "prediction_length": self.config.forecast_length,
-                "freq": f"{self.config.interval_mins}min",
-                "return_model_key": False,  # Ensure we get the model object, not a string
-            }
-
-            # Only add prediction_filter_length if it's not None
-            if self.config.prediction_filter_length is not None:
-                model_params["prediction_filter_length"] = (
-                    self.config.prediction_filter_length
-                )
-
-            info_print(
-                f"Attempting to load TTM model with the following parameters: \n {model_params}"
-            )
-            # Get TTM model using the existing tsfm_public toolkit
-            ttm_model = get_model(**model_params)
-
-            # Validate that we received a model object, not a string
-            if isinstance(ttm_model, str):
-                raise TypeError(
-                    f"Expected model object from get_model(), but received string: {ttm_model}"
-                )
+            ttm_model = self._load_ttm_model(cast(str, self.config.model_path))
 
             # Configure parameter gradients based on training strategy
             if self.config.training_mode == "zero_shot":
@@ -577,26 +551,8 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
         """
         import pickle
 
-        model_params = {
-            "model_path": model_dir,
-            "context_length": self.config.context_length,
-            "prediction_length": self.config.forecast_length,
-            "freq": f"{self.config.interval_mins}min",
-            "return_model_key": False,
-        }
-        if self.config.prediction_filter_length is not None:
-            model_params["prediction_filter_length"] = (
-                self.config.prediction_filter_length
-            )
-
-        info_print(
-            f"Loading TTM checkpoint from {model_dir} with params: {model_params}"
-        )
-        ttm_model = get_model(**model_params)
-        if isinstance(ttm_model, str):
-            raise TypeError(
-                f"Expected model object from get_model(), but received string: {ttm_model}"
-            )
+        info_print(f"Loading TTM checkpoint from {model_dir}")
+        ttm_model = self._load_ttm_model(model_dir)
 
         self.model = ttm_model
         info_print(f"TTM model checkpoint loaded from {model_dir}")
@@ -628,6 +584,66 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
         )
 
     # TTM-specific private methods
+    def _frequency(self) -> str:
+        """The sampling interval as the frequency string TSFM reads."""
+        return f"{self.config.interval_mins}min"
+
+    def _load_ttm_model(self, model_path: str) -> Any:
+        """Load the TTM weights at ``model_path`` for the configured shape.
+
+        For a model card, ``get_model`` picks the revision with the longest
+        context length not above ``context_length``. The data windows are
+        built with ``context_length``, so a model with another context length
+        cannot use them.
+
+        Raises:
+            ValueError: If the loaded model's context length is not
+                ``context_length``.
+        """
+        model_params = {
+            "model_path": model_path,
+            "context_length": self.config.context_length,
+            "prediction_length": self.config.forecast_length,
+            "freq": self._frequency(),
+            "return_model_key": False,  # Ensure we get the model object, not a string
+        }
+        if self.config.prediction_filter_length is not None:
+            model_params["prediction_filter_length"] = (
+                self.config.prediction_filter_length
+            )
+
+        info_print(
+            f"Loading TTM model with the following parameters: \n {model_params}"
+        )
+        ttm_model = get_model(**model_params)
+        if isinstance(ttm_model, str):
+            raise TypeError(
+                f"Expected model object from get_model(), but received string: {ttm_model}"
+            )
+
+        loaded_context_length = ttm_model.config.context_length
+        if loaded_context_length != self.config.context_length:
+            raise ValueError(
+                f"TTM: context_length={self.config.context_length} does not match "
+                f"the model loaded from {model_path}, whose context length is "
+                f"{loaded_context_length}. Set context_length to "
+                f"{loaded_context_length}, or to another context length that "
+                "model has."
+            )
+        return ttm_model
+
+    @staticmethod
+    def _needs_frequency_token(model: Any) -> bool:
+        """Whether the loaded weights expect a frequency token with each window.
+
+        TTM's frequency-tuned revisions do. ``get_model`` loads one of them
+        for some shapes, for example a forecast length of 48 or less at
+        context length 512.
+        """
+        return bool(
+            getattr(getattr(model, "config", None), "resolution_prefix_tuning", False)
+        )
+
     def _require_initialized_model(self) -> Any:
         """Return model object or raise if weights are not initialized."""
         if self.model is None:
@@ -734,6 +750,8 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
                 scaling_id_columns=[],
                 encode_categorical=False,
                 scaler_type=self.config.scaler_type,  # type: ignore[arg-type]
+                # The frequency token comes from this; set it, don't infer it.
+                freq=self._frequency(),
             )
         else:
             _validate_preprocessor_schema(self.preprocessor)
@@ -765,6 +783,7 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
             split_config=split_config,
             fewshot_fraction=self.config.fewshot_percent / 100,
             fewshot_location="last",
+            use_frequency_token=self._needs_frequency_token(self.model),
         )
 
     def _build_data_loader(self, dataset: Any, *, shuffle: bool) -> DataLoader:
@@ -920,16 +939,37 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
         target_columns: List[str],
     ) -> TimeSeriesForecastingPipeline:
         """Create the zero-shot inference pipeline with shared settings."""
+        timestamp_column = column_specifiers.get(
+            "timestamp_column", ColumnNames.DATETIME.value
+        )
+        observable_columns = column_specifiers.get("observable_columns", [])
+        if self._needs_frequency_token(model):
+            # The pipeline takes the frequency token from a preprocessor only.
+            # This one does not scale, so the model's own scaling still applies.
+            return TimeSeriesForecastingPipeline(
+                model=model,
+                feature_extractor=TimeSeriesPreprocessor(
+                    id_columns=id_columns,
+                    timestamp_column=timestamp_column,
+                    target_columns=target_columns,
+                    observable_columns=observable_columns,
+                    context_length=self.config.context_length,
+                    prediction_length=self.config.forecast_length,
+                    scaling=False,
+                    encode_categorical=False,
+                    freq=self._frequency(),
+                ),
+                explode_forecasts=True,
+                inverse_scale_outputs=False,
+            )
         return TimeSeriesForecastingPipeline(
             model=model,
-            timestamp_column=column_specifiers.get(
-                "timestamp_column", ColumnNames.DATETIME.value
-            ),
+            timestamp_column=timestamp_column,
             id_columns=id_columns,
             target_columns=target_columns,
-            observable_columns=column_specifiers.get("observable_columns", []),
+            observable_columns=observable_columns,
             explode_forecasts=True,
-            freq=f"{self.config.interval_mins}min",
+            freq=self._frequency(),
         )
 
     def _create_column_specifiers(self, data: pd.DataFrame) -> ColumnSpecifiers:
