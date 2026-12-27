@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import dataclasses
 import enum
+import typing
 from typing import Any
 
 import pytest
@@ -283,3 +284,62 @@ def test_chronos2_leaves_unset_batch_sizes_to_autogluon() -> None:
     handed_over = config_class("chronos2")().get_autogluon_hyperparameters()
     assert "fine_tune_batch_size" not in handed_over["Chronos2"]
     assert "batch_size" not in handed_over["Chronos2"]
+
+
+# --- No setting the model does not read (#297) ------------------------------
+
+
+def test_tft_has_no_num_outputs() -> None:
+    """Nothing read it, and AutoGluon's TFT has no such hyperparameter."""
+    tft = config_class("tft")
+    assert "num_outputs" not in _schema_fields("tft")
+    assert not hasattr(tft(), "num_outputs")
+    with pytest.raises(ValueError, match="num_outputs"):
+        build_model_runtime_config("tft", {"num_outputs": 1})
+    with pytest.raises(TypeError, match="num_outputs"):
+        tft(num_outputs=1)
+
+
+#: Models that always load the same weights, whatever a config says.
+FIXED_WEIGHTS = {
+    "sundial": "thuml/sundial-base-128m",
+    "toto": "Datadog/Toto-Open-Base-1.0",
+}
+
+
+@pytest.mark.parametrize("model_type", sorted(FIXED_WEIGHTS))
+def test_a_model_with_fixed_weights_has_no_model_path(model_type: str) -> None:
+    """``model_path`` was accepted and never read; now it is rejected.
+
+    Also the name of the weights the model does load, which is what a config
+    saved before the change carries.
+    """
+    cls = config_class(model_type)
+    assert "model_path" not in _schema_fields(model_type)
+    assert cls().model_path is None
+    for value in ("another/model", FIXED_WEIGHTS[model_type]):
+        with pytest.raises(ValueError, match="model_path"):
+            build_model_runtime_config(model_type, {"model_path": value})
+        with pytest.raises(TypeError, match="model_path"):
+            cls(model_path=value)
+        with pytest.raises(TypeError, match="model_path"):
+            cls.from_dict({**cls().to_dict(), "model_path": value})
+
+
+@pytest.mark.parametrize("model_type", sorted(FIXED_WEIGHTS))
+def test_a_saved_config_without_model_path_loads_again(model_type: str) -> None:
+    cls = config_class(model_type)
+    saved = cls(context_length=144).to_dict()
+    assert saved["model_path"] is None
+    assert cls.from_dict(saved).to_dict() == saved
+
+
+@pytest.mark.parametrize("model_type", sorted(MODEL_REGISTRY))
+def test_every_schema_accepts_only_its_own_model_type(model_type: str) -> None:
+    """``model_type`` is a ``Literal`` of the registry key, for every model."""
+    annotation = _schema_fields(model_type)["model_type"].annotation
+    assert typing.get_origin(annotation) is typing.Literal
+    assert typing.get_args(annotation) == (model_type,)
+    assert build_model_runtime_config(model_type, {"model_type": model_type})
+    with pytest.raises(ValueError, match="model_type"):
+        build_model_runtime_config(model_type, {"model_type": f"not_{model_type}"})

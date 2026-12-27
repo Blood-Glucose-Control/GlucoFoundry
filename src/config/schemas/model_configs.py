@@ -28,7 +28,7 @@ def _coerce_numeric_string(value: Any, field_name: str) -> Any:
 class TSMixerModelConfigSchema(BaseConfigSchema):
     """Schema contract for TSMixer model YAML configs."""
 
-    model_type: str = Field(default="tsmixer")
+    model_type: Literal["tsmixer"] = Field(default="tsmixer")
     model_path: Optional[str] = Field(default=None)
     training_mode: str = Field(default="from_scratch")
     freeze_backbone: bool = Field(default=False)
@@ -67,7 +67,6 @@ class SundialModelConfigSchema(BaseConfigSchema):
     """Schema contract for Sundial model YAML configs."""
 
     model_type: Literal["sundial"] = Field(default="sundial")
-    model_path: Optional[str] = Field(default="thuml/sundial-base-128m")
     context_length: int = Field(default=512, gt=0)
     forecast_length: int = Field(default=96, gt=0)
     num_samples: int = Field(default=50, gt=0)
@@ -228,7 +227,6 @@ class TotoModelConfigSchema(BaseConfigSchema):
     """Schema contract for Toto model YAML configs."""
 
     model_type: Literal["toto"] = Field(default="toto")
-    model_path: str = Field(default="Datadog/Toto-Open-Base-1.0", min_length=1)
     training_mode: str = Field(default="fine_tune")
     context_length: int = Field(default=512, gt=0)
     forecast_length: int = Field(default=96, gt=0)
@@ -583,7 +581,6 @@ class TFTModelConfigSchema(AutoGluonModelConfigSchema):
     variable_dim: int = Field(default=32, gt=0)
     num_heads: int = Field(default=4, gt=0)
     dropout_rate: float = Field(default=0.1, ge=0.0, le=1.0)
-    num_outputs: int = Field(default=1, gt=0)
     learning_rate: float = Field(default=1e-3, gt=0.0)
     num_batches_per_epoch: int = Field(default=50, gt=0)
     batch_size: int = Field(default=256, gt=0)

@@ -105,6 +105,7 @@
       "title": "Model Path"
     },
     "model_type": {
+      "const": "tsmixer",
       "default": "tsmixer",
       "title": "Model Type",
       "type": "string"
