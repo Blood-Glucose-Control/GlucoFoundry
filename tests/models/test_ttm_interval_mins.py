@@ -6,10 +6,7 @@ from types import SimpleNamespace
 
 import pandas as pd
 import pytest
-
-pytest.importorskip("tsfm_public")
-
-import torch  # noqa: E402
+import torch
 
 
 class _Weights(torch.nn.Linear):

@@ -11,10 +11,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
-
-pytest.importorskip("tsfm_public")
-
-import torch  # noqa: E402
+import torch
 
 pytestmark = pytest.mark.slow
 
