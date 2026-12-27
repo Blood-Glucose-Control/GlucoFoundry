@@ -402,6 +402,19 @@ class TestCommandLine:
         assert "failed: bake nut (the oven is cold)" in out
         assert "next stage: bake" in out
 
+    def test_status_explains_the_cause_of_outdated_work_once(
+        self, bench: Bench, capsys
+    ) -> None:
+        self._main(bench, "bake")
+        self._main(bench, "eat")
+        bench.sugar = 2
+        capsys.readouterr()
+        self._main(bench, "status")
+        out = capsys.readouterr().out
+        assert "outdated: bake nut (settings changed: sugar)" in out
+        assert "outdated: eat" not in out
+        assert "2 more are outdated because they are built on these" in out
+
 
 def test_the_record_is_plain_json(bench: Bench) -> None:
     bench.run("bake")
