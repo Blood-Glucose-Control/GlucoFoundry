@@ -16,6 +16,9 @@ from src.data.cache_manager import CacheManager
 from src.data.diabetes_datasets.data_loader import get_loader
 from src.data.diabetes_datasets.shanghai_archive import loader as archive_loader
 from src.data.diabetes_datasets.shanghai_archive.tables import Cohort
+from src.data.diabetes_datasets.shanghai_t1dm.data_cleaner import (
+    COHORT as T1DM_COHORT,
+)
 from src.data.diabetes_datasets.shanghai_t2dm.data_cleaner import COHORT
 from src.data.diabetes_datasets.shanghai_t2dm.shanghai_t2dm import (
     ShanghaiT2DMDataLoader,
@@ -26,14 +29,6 @@ from tests.shanghai_archive_fixtures import (
     INJECTION,
     period_table,
     write_archive,
-)
-
-T1DM_FOLDER = Cohort(
-    dataset_name="shanghai_t2dm",
-    folder="Shanghai_T1DM",
-    summary_file="Shanghai_T1DM_Summary.xlsx",
-    source_label="T1DM",
-    diabetes_type="t1d",
 )
 
 
@@ -84,7 +79,7 @@ def test_raw_folder_without_the_type_2_tables_says_what_is_missing(
     raw = _raw_folder(tmp_path, monkeypatch)
     write_archive(
         raw,
-        T1DM_FOLDER,
+        T1DM_COHORT,
         {"1901_0_20190203.xlsx": period_table("2019-02-03 10:07", [97.2] * 8)},
     )
 
@@ -128,7 +123,7 @@ def test_loader_processes_and_reloads_cache(
     # The archive holds the other cohort too; this loader must not return it
     write_archive(
         raw,
-        T1DM_FOLDER,
+        T1DM_COHORT,
         {"1901_0_20190203.xlsx": period_table("2019-02-03 10:07", [97.2] * 8)},
     )
 

@@ -15,6 +15,7 @@ from .lynch_2022.lynch_2022 import (
 )
 from .metabonet.metabonet import MetabonetDataLoader
 from .shah_2019.shah_2019 import Shah2019DataLoader
+from .shanghai_t1dm.shanghai_t1dm import ShanghaiT1DMDataLoader
 from .shanghai_t2dm.shanghai_t2dm import ShanghaiT2DMDataLoader
 from .sugimoto_2025.sugimoto_2025 import Sugimoto2025DataLoader
 from .tamborlane_2008.tamborlane_2008 import (
@@ -35,5 +36,6 @@ __all__ = [
     "Colas2019DataLoader",
     "Sugimoto2025DataLoader",
     "Shah2019DataLoader",
+    "ShanghaiT1DMDataLoader",
     "ShanghaiT2DMDataLoader",
 ]
