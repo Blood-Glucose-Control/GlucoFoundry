@@ -1,0 +1,55 @@
+# The nocturnal study. Every stage reads this file; see
+# experiments/nocturnal/study/config.py for what each setting means.
+#
+# To change the study, copy this file and give the copy another name:
+# outputs go to results/studies/<name> and trained_models/studies/<name>.
+name: nocturnal
+
+datasets: [aleppo_2017, brown_2019, lynch_2022]
+holdout_config_dir: configs/data/holdout_10pct
+
+forecast_length: 96          # 8 hours
+episode_context_length: 512  # the longest context any sweep below may choose
+
+seeds:
+  validation_split: 1042
+  bootstrap: 0
+
+tuning:
+  max_trials: 200            # per model and input set
+
+evaluation:
+  anchor: "00:00"
+  robustness_anchors: ["22:00", "22:30", "23:00", "23:30", "00:30", "01:00", meal]
+  dilate: true
+
+analysis:
+  reference_model: naive_baseline
+  n_boot: 10000
+
+models:
+  # Baselines. Their search spaces hold 8 and 12 points.
+  - model: naive_baseline
+    max_trials: 16
+  - model: statistical
+    max_trials: 24
+
+  # Models that read glucose only.
+  - model: gbm
+  - model: deepar
+  - model: patchtst
+  - model: tide
+  - model: timegrad
+  - model: timesfm
+
+  # Models that also read insulin and carbohydrate on board.
+  - model: tft
+    input_sets: [glucose, iob, iob_cob]
+  - model: tsmixer
+    input_sets: [glucose, iob, iob_cob]
+  - model: chronos2
+    input_sets: [glucose, iob, iob_cob]
+  - model: moirai
+    input_sets: [glucose, iob, iob_cob]
+  - model: moirai2
+    input_sets: [glucose, iob, iob_cob]

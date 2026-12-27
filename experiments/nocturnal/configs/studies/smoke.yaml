@@ -1,0 +1,77 @@
+# A tiny version of nocturnal.yaml: the same models and stages, with the
+# smallest data, budget and models that still run the real code. Its numbers
+# mean nothing.
+name: smoke
+
+datasets: [brown_2019, lynch_2022]
+holdout_config_dir: configs/data/holdout_10pct
+patient_limit: 3
+
+forecast_length: 96
+episode_context_length: 288
+
+seeds:
+  validation_split: 1042
+  bootstrap: 0
+
+tuning:
+  max_trials: 2
+
+evaluation:
+  anchor: "00:00"
+  robustness_anchors: ["23:00"]
+  dilate: false
+
+analysis:
+  reference_model: naive_baseline
+  n_boot: 100
+
+models:
+  - model: naive_baseline
+    search_space: {context_max: 128}
+  - model: statistical
+    search_space: {model_name_choices: [Theta], context_max: 128}
+  - model: gbm
+    search_space:
+      context_max: 144
+      num_boost_round_min: 5
+      num_boost_round_max: 5
+  - model: deepar
+    search_space: {context_max: 128, hidden_size_choices: [32], max_epochs_choices: [1]}
+    settings: {num_batches_per_epoch: 2}
+  - model: patchtst
+    search_space: {context_max: 128, d_model_choices: [64], max_epochs_choices: [1]}
+    settings: {num_batches_per_epoch: 2}
+  - model: tide
+    search_space: {context_max: 128, hidden_choices: [128]}
+    settings: {max_epochs: 1, num_batches_per_epoch: 2}
+  - model: timegrad
+    search_space:
+      context_choices: [288]
+      num_cells_choices: [16]
+      num_layers_min: 1
+      num_layers_max: 1
+      residual_layers_choices: [2]
+      residual_channels_choices: [8]
+      diff_steps_choices: [2]
+      num_epochs_choices: [1]
+      num_batches_per_epoch: 2
+      num_samples: 2
+  - model: timesfm
+    search_space: {context_max: 128, num_epochs_choices: [1]}
+  - model: tft
+    input_sets: [glucose, iob, iob_cob]
+    search_space: {context_max: 128, hidden_dim_choices: [16], max_epochs_choices: [1]}
+    settings: {num_batches_per_epoch: 2}
+  - model: tsmixer
+    input_sets: [glucose, iob]
+    search_space: {context_max: 128, hidden_size_choices: [32], num_epochs_choices: [1]}
+  - model: chronos2
+    input_sets: [glucose, iob]
+    search_space: {context_max: 128, fine_tune_steps_choices: [2]}
+  - model: moirai
+    input_sets: [glucose, iob]
+    search_space: {context_max: 128, num_epochs_choices: [1]}
+  - model: moirai2
+    input_sets: [glucose, iob]
+    search_space: {context_max: 128, num_epochs_choices: [1]}
