@@ -111,8 +111,8 @@ def preprocessing_pipeline(
 
     Raises:
         ValueError: If required columns are missing from the input DataFrame
-        ValueError: If 'rate' column exists but basal_delivery_type is not provided
         ValueError: If use_aggregation is False and the rows are not on a regular grid
+        ValueError: If 'rate' column exists but basal_delivery_type is not provided
     """
     # TODO: Create an option for both serial and parallel processing of the multipatient files.
     logger.info("==============================")

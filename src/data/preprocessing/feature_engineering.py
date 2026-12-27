@@ -211,8 +211,8 @@ def create_physiological_features(
 
     Raises:
         ValueError: If the DataFrame does not have a datetime index
-        ValueError: If 'rate' column exists but basal_delivery_type is not provided
         ValueError: If use_aggregation is False and the rows are not on a regular grid
+        ValueError: If 'rate' column exists but basal_delivery_type is not provided
     """
     if not isinstance(df.index, pd.DatetimeIndex):
         raise ValueError("DataFrame must have a datetime index")
