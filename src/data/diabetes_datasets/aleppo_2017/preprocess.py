@@ -78,6 +78,7 @@ WITH
 SELECT
     pid, date, tableType,
     bolusType, normalBolus, expectedNormalBolus, extendedBolus, expectedExtendedBolus,
+    bolusDurationMins,
     bgInput, foodG, iob, cr, isf,
     bgMgdl,
     rate, basalDurationMins, suprBasalType, suprRate
@@ -92,6 +93,13 @@ FROM (
         HDeviceBolus.ExpectedNormal as expectedNormalBolus,
         HDeviceBolus.Extended as extendedBolus,
         HDeviceBolus.ExpectedExtended as expectedExtendedBolus,
+        -- Time over which the bolus was delivered. The dataset's ReadMe gives the
+        -- unit by upload source: milliseconds for Tidepool, minutes for Diasend.
+        -- Any other source has no stated unit, so its duration stays NULL.
+        CASE HDeviceUploads.DataSource
+            WHEN 'Tidepool' THEN HDeviceBolus.Duration / 60000.0
+            WHEN 'Diasend' THEN HDeviceBolus.Duration / 1.0
+        END as bolusDurationMins,
         NULL as bgInput,
         NULL as foodG,
         NULL as iob,
@@ -103,6 +111,8 @@ FROM (
         NULL as suprBasalType,
         NULL as suprRate
     FROM HDeviceBolus
+    LEFT JOIN HDeviceUploads
+        ON HDeviceUploads.RecID = HDeviceBolus.ParentHDeviceUploadsID
     WHERE HDeviceBolus.DeviceDtTmDaysFromEnroll >= 0
 
     UNION ALL
@@ -117,6 +127,7 @@ FROM (
         NULL as expectedNormalBolus,
         NULL as extendedBolus,
         NULL as expectedExtendedBolus,
+        NULL as bolusDurationMins,
         HDeviceWizard.BgInput as bgInput,
         HDeviceWizard.CarbInput as foodG,
         HDeviceWizard.InsulinOnBoard as iob,
@@ -142,6 +153,7 @@ FROM (
         NULL as expectedNormalBolus,
         NULL as extendedBolus,
         NULL as expectedExtendedBolus,
+        NULL as bolusDurationMins,
         NULL as bgInput,
         NULL as foodG,
         NULL as iob,
@@ -169,6 +181,7 @@ FROM (
         NULL as expectedNormalBolus,
         NULL as extendedBolus,
         NULL as expectedExtendedBolus,
+        NULL as bolusDurationMins,
         NULL as bgInput,
         NULL as foodG,
         NULL as iob,
