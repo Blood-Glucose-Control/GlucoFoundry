@@ -277,7 +277,7 @@ python -m experiments.nocturnal.study retrain --config $STUDY --gpu 0
   stopped is trained from its beginning, in a new folder next to the old one.
   You can delete the old one.
 - **Takes:** about as long as one trial of the same model, or longer, because it
-  uses more data. Smoke: 1 to 2 minutes per model. Disk: up to 100 MB per
+  uses more data. Smoke: 1 to 3 minutes per model. Disk: up to 100 MB per
   model, and up to 10 GB for TimesFM, which keeps its last three checkpoints.
 
 > **Wait for [#338](https://github.com/Blood-Glucose-Control/GlucoFoundry/issues/338)
@@ -302,9 +302,10 @@ python -m experiments.nocturnal.study evaluate --config $STUDY --gpu 0
 ```
 
 - **Does:** lets each trained model forecast the nights of the holdout, for each
-  dataset, and scores them. Then it does the same with the night starting at
-  other times (22:00 to 01:00, and at the last meal), to see whether the choice of
-  midnight matters. Every model gets the same nights.
+  dataset, and scores them. Then it does the same with nights that start at
+  another time: at 22:00 to 01:00, and (`meal`) so that they end half an hour
+  before breakfast. That shows whether the choice of midnight matters. Every model
+  gets the same nights.
 - **Needs:** `retrain`.
 - **Writes:** one folder per run,
   `evaluate/<model>/<input set>/<dataset>/<start>/run_*/`, with the forecasts
@@ -325,6 +326,10 @@ those:
 ```bash
 python -m experiments.nocturnal.study evaluate --config $STUDY --anchor 0000
 ```
+
+`meal` needs to know when people ate, in grams of carbohydrate. Of the three
+datasets only Aleppo 2017 has that. For the other two these runs finish without a
+single night, and the analyses leave them out.
 
 ### 6. `analyse`
 
