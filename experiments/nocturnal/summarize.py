@@ -29,18 +29,16 @@ from typing import Any
 
 # Local imports
 from experiments.nocturnal._old_runs import (
-    SINGLE_FILE_RESULTS_FILENAME,
-    missing_field_error,
-    single_file_run_error,
+    CONFIG_FILENAME,
+    SUMMARY_FILENAME,
+    refuse_old_config,
+    refuse_old_run,
 )
 from src.experiments.base.experiment import ExperimentSummarizer
 from src.experiments.registry import get_experiment_paths
 
 log = logging.getLogger(__name__)
 
-_RESULTS_FILENAME = "results_summary.json"
-_CONFIG_FILENAME = "experiment_config.json"  # singular — nocturnal convention
-_CONFIG_FILENAME_ALT = "experiment_configs.json"
 _EXPERIMENT_TYPE = "nocturnal_forecasting"
 
 # Models that have multiple named variants — their model column is enriched
@@ -72,8 +70,12 @@ class NocturnalSummarizer(ExperimentSummarizer):
         }
 
     A run from before this format is refused with an error that names it: one
-    that holds only the single-file ``nocturnal_results.json``, or whose summary
-    has no ``cov_bucket`` or ``input_set``.
+    that holds only the single-file ``nocturnal_results.json``, one whose
+    summary has no ``cov_bucket``, ``input_set`` or ``total_episodes``, or one
+    whose config file is ``experiment_configs.json``.
+
+    A summary with no ``model`` or no ``dataset`` is damaged, not old: the run
+    is left out with a warning. The model is never taken from the folder name.
 
     Parameters
     ----------
@@ -100,17 +102,19 @@ class NocturnalSummarizer(ExperimentSummarizer):
     ) -> dict[str, Any] | None:
         """Extract a flat summary row from a single nocturnal run directory.
 
-        Returns ``None`` when ``results_summary.json`` is absent, empty, or
-        malformed.
+        Returns ``None`` when ``results_summary.json`` is absent, empty or
+        malformed, when it has no ``model`` or no ``dataset``, and when the run
+        scored no episode. *model* (the folder name) is not used: the summary
+        names the model.
 
         Raises:
             OldRunError: For a run in a format that is no longer read (see
                 the class docstring).
         """
-        results_path = run_dir / _RESULTS_FILENAME
+        refuse_old_run(run_dir, fields=("total_episodes", "cov_bucket", "input_set"))
+        refuse_old_config(run_dir)
+        results_path = run_dir / SUMMARY_FILENAME
         if not results_path.exists():
-            if (run_dir / SINGLE_FILE_RESULTS_FILENAME).exists():
-                raise single_file_run_error(run_dir)
             log.debug("No results file in %s — skipping", run_dir)
             return None
 
@@ -119,6 +123,13 @@ class NocturnalSummarizer(ExperimentSummarizer):
                 data = json.load(fh)
         except (json.JSONDecodeError, OSError) as exc:
             log.warning("Could not load %s: %s", results_path, exc)
+            return None
+        if (
+            not isinstance(data, dict)
+            or data.get("model") is None
+            or data.get("dataset") is None
+        ):
+            log.warning("%s has no model or dataset — skipping", results_path)
             return None
 
         overall_rmse = data.get("overall_rmse")
@@ -129,12 +140,11 @@ class NocturnalSummarizer(ExperimentSummarizer):
             log.debug("'overall_rmse' is NaN in %s — skipping", results_path)
             return None
 
-        total_episodes = data.get("total_episodes")
-        if total_episodes is None:
-            # Fall back to summing per_patient episodes
-            per_patient = data.get("per_patient", [])
-            total_episodes = int(sum(p.get("episodes", 0) for p in per_patient))
-        if int(total_episodes) == 0:
+        # refuse_old_run has checked that these three are recorded.
+        total_episodes = int(data["total_episodes"])
+        cov_bucket = data["cov_bucket"]
+        input_set = data["input_set"]
+        if total_episodes == 0:
             log.debug("'total_episodes' is 0 in %s — skipping", results_path)
             return None
 
@@ -144,16 +154,9 @@ class NocturnalSummarizer(ExperimentSummarizer):
 
         cfg = data.get("config", {})
         git_commit = _read_git_commit(run_dir)
-        checkpoint = data.get("checkpoint") or _read_checkpoint(run_dir)
+        checkpoint = data.get("checkpoint")
 
-        cov_bucket = data.get("cov_bucket")
-        if cov_bucket is None:
-            raise missing_field_error(run_dir, "cov_bucket")
-        input_set = data.get("input_set")
-        if input_set is None:
-            raise missing_field_error(run_dir, "input_set")
-
-        model_str = data.get("model", model)
+        model_str = data["model"]
         if model_str in _MULTI_VARIANT_MODELS:
             variant = _read_model_variant(checkpoint)
             if variant:
@@ -170,7 +173,7 @@ class NocturnalSummarizer(ExperimentSummarizer):
             "experiment_type": self.experiment_type,
             "ctx_fh": ctx_fh,
             "model": model_str,
-            "dataset": data.get("dataset", ""),
+            "dataset": data["dataset"],
             "mode": mode,
             "cov_bucket": cov_bucket,
             "input_set": input_set,
@@ -206,7 +209,7 @@ class NocturnalSummarizer(ExperimentSummarizer):
             "dilate_g01": _as_float(data.get("overall_dilate_g01")),
             "shape_g01": _as_float(data.get("overall_shape_g01")),
             "temporal_g01": _as_float(data.get("overall_temporal_g01")),
-            "total_episodes": int(total_episodes),
+            "total_episodes": total_episodes,
             "git_commit": git_commit,
             **_read_compute(run_dir),
         }
@@ -236,7 +239,11 @@ _COMPUTE_COLUMNS = (
 
 
 def _read_compute(run_dir: Path) -> dict[str, Any]:
-    """Compute columns from ``run_manifest.json`` (empty for older runs)."""
+    """Compute columns from ``run_manifest.json``; empty when the run has none.
+
+    The evaluation writes the manifest last, so a run that was stopped before
+    the end has a summary and no manifest.
+    """
     from src.models.flops import FORWARD_FLOPS_KIND
     from src.workflows.runtime.compute import compute_summary
 
@@ -261,32 +268,16 @@ def _read_compute(run_dir: Path) -> dict[str, Any]:
 
 
 def _read_git_commit(run_dir: Path) -> str | None:
-    """Try to extract the git commit SHA from an experiment config file."""
-    for fname in (_CONFIG_FILENAME, _CONFIG_FILENAME_ALT):
-        config_path = run_dir / fname
-        if config_path.exists():
-            try:
-                with config_path.open() as fh:
-                    cfg = json.load(fh)
-                return cfg.get("environment", {}).get("git_commit")
-            except (json.JSONDecodeError, OSError):
-                pass
-    return None
-
-
-def _read_checkpoint(run_dir: Path) -> str | None:
-    """Try to extract checkpoint path from an experiment config file."""
-    for fname in (_CONFIG_FILENAME, _CONFIG_FILENAME_ALT):
-        config_path = run_dir / fname
-        if config_path.exists():
-            try:
-                with config_path.open() as fh:
-                    cfg = json.load(fh)
-                checkpoint = cfg.get("cli_args", {}).get("checkpoint")
-                return checkpoint if checkpoint else None
-            except (json.JSONDecodeError, OSError):
-                pass
-    return None
+    """The git commit recorded in the run's ``experiment_config.json``."""
+    config_path = run_dir / CONFIG_FILENAME
+    if not config_path.exists():
+        return None
+    try:
+        with config_path.open() as fh:
+            cfg = json.load(fh)
+        return cfg.get("environment", {}).get("git_commit")
+    except (json.JSONDecodeError, OSError):
+        return None
 
 
 def _read_model_variant(checkpoint: str | None) -> str | None:

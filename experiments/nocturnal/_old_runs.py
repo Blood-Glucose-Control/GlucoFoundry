@@ -8,13 +8,16 @@ each run directory before it loads anything, so an old run stops the work with
 a message that names the run. It is never skipped: a skipped run leaves a
 comparison short of data with only a log line to say so.
 
-Two things mark an old run:
+These mark an old run:
 
 - the directory holds the single-file ``nocturnal_results.json`` and no
   ``results_summary.json``;
 - its ``results_summary.json`` names a model and a dataset but lacks a field
   the current evaluation always records (``input_set``, and for some readers
-  ``anchor`` or ``cov_bucket``).
+  ``anchor``, ``cov_bucket``, ``total_episodes`` or ``configured_covariates``);
+- the directory holds ``experiment_configs.json`` and no
+  ``experiment_config.json`` (:func:`refuse_old_config`, for readers of the
+  run's config).
 
 A summary with no model or no dataset is damaged, not old. It is left to the
 caller, which reports it in its own way.
@@ -27,6 +30,8 @@ from pathlib import Path
 
 SUMMARY_FILENAME = "results_summary.json"
 SINGLE_FILE_RESULTS_FILENAME = "nocturnal_results.json"
+CONFIG_FILENAME = "experiment_config.json"
+PLURAL_CONFIG_FILENAME = "experiment_configs.json"
 
 
 class OldRunError(ValueError):
@@ -59,7 +64,8 @@ def refuse_old_run(
 
     Args:
         run_dir: The run directory.
-        fields: Summary fields the caller needs that older runs lack.
+        fields: Summary fields the caller needs that the current evaluation
+            always records.
 
     Raises:
         OldRunError: See the module docstring for what marks an old run.
@@ -83,3 +89,21 @@ def refuse_old_run(
     for field in fields:
         if summary.get(field) is None:
             raise missing_field_error(run_dir, field)
+
+
+def refuse_old_config(run_dir: str | Path) -> None:
+    """Raise :class:`OldRunError` if *run_dir* holds only the old config file.
+
+    The evaluation writes ``experiment_config.json``. A directory that holds
+    ``experiment_configs.json`` in its place was written by an older version.
+    """
+    run_dir = Path(run_dir)
+    if (run_dir / CONFIG_FILENAME).is_file():
+        return
+    if (run_dir / PLURAL_CONFIG_FILENAME).is_file():
+        raise OldRunError(
+            f"{run_dir} holds {PLURAL_CONFIG_FILENAME} and no {CONFIG_FILENAME}. "
+            "The run was written by an older version of the nocturnal "
+            "evaluation and is not read. Re-run the evaluation, or move the "
+            "run out of the results directory."
+        )
