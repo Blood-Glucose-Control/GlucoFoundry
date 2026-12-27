@@ -87,7 +87,7 @@ class TestChronos2:
         hp_zs = zs_cfg.get_autogluon_hyperparameters()
         assert hp_zs["Chronos2"]["fine_tune"] is False
 
-    def test_training_settings_reach_autogluon_under_its_names(self):
+    def test_training_settings_reach_autogluon_under_its_names(self, tmp_path):
         """AutoGluon reads the shared names' values under its own names (#267).
 
         AutoGluon only warns about a hyperparameter it does not know, and then
@@ -105,7 +105,10 @@ class TestChronos2:
         hyperparameters = cfg.get_autogluon_hyperparameters()["Chronos2"]
 
         model = Chronos2Model(
-            freq="5min", prediction_length=12, hyperparameters=hyperparameters
+            path=str(tmp_path),
+            freq="5min",
+            prediction_length=12,
+            hyperparameters=hyperparameters,
         )
 
         assert set(hyperparameters) <= set(model.allowed_hyperparameters)
@@ -114,12 +117,15 @@ class TestChronos2:
         assert model.get_hyperparameter("fine_tune_batch_size") == 48
         assert model.get_hyperparameter("batch_size") == 96
 
-    def test_unset_batch_sizes_are_autogluons_defaults(self):
+    def test_unset_batch_sizes_are_autogluons_defaults(self, tmp_path):
         from autogluon.timeseries.models import Chronos2Model
 
         hyperparameters = Chronos2Config().get_autogluon_hyperparameters()["Chronos2"]
         model = Chronos2Model(
-            freq="5min", prediction_length=12, hyperparameters=hyperparameters
+            path=str(tmp_path),
+            freq="5min",
+            prediction_length=12,
+            hyperparameters=hyperparameters,
         )
 
         assert model.get_hyperparameter("fine_tune_batch_size") == 32

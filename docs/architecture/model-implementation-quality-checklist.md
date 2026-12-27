@@ -46,14 +46,21 @@ from the base model framework unless there is a documented, necessary exception.
   `resolution_min`). A model that does not read a setting does not declare
   it. Translate to a backend's own name (e.g. AutoGluon's `lr`)
   only where the config hands it to that backend.
-- Chronos-2 follows this rule; it is not an exception (#267). Its training
-  settings are `learning_rate`, `max_steps` (gradient steps, as in Toto) and
-  `batch_size` (the training batch size). The prediction batch size of the
-  fitted predictor is a separate setting, `eval_batch_size` (as in Toto).
+- Chronos-2's learning rate, step count and batch sizes follow this rule
+  (#267). They are `learning_rate`, `max_steps` (gradient steps, as in Toto),
+  `batch_size` (the training batch size) and `eval_batch_size` (the prediction
+  batch size of the fitted predictor; Toto uses the same name).
   `Chronos2Config.get_autogluon_hyperparameters` is the one place they become
   AutoGluon's `fine_tune_lr`, `fine_tune_steps`, `fine_tune_batch_size` and
   `batch_size`. A Chronos-2 YAML that uses AutoGluon's `fine_tune_lr`,
   `fine_tune_steps` or `fine_tune_batch_size` fails.
+- These settings still have a second name. They are not deliberate
+  exceptions; nobody has decided on them yet:
+  - Chronos-2's `fine_tune_logging_steps` and `checkpoint_save_steps` (the base
+    config and TTM have `logging_steps` and `save_steps`);
+  - `max_epochs` in DeepAR, PatchTST, TFT and TiDE (`num_epochs` elsewhere);
+  - Toto's `train_batch_size` (`batch_size` elsewhere);
+  - TimeGrad's `freq`, a pandas string (`interval_mins` elsewhere).
 - The workflow factory adds no training defaults of its own. A batch size,
   epoch count or learning rate reaches the model only when the YAML or the
   caller gives one; otherwise the model's default applies. Every setting a
