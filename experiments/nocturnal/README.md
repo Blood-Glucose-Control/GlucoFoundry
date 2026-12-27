@@ -229,13 +229,13 @@ python -m experiments.nocturnal.study tune --config $STUDY --gpu 0
   and the search's settings in `sweep.yaml`. The models of the trials are deleted.
 - **Worked if:** it ends with every search finished (23; smoke: 19). A search is
   finished when it has all its trials. Failed trials count, so look at how many
-  failed: `values` in `record.json` has the numbers. In the smoke study a failed
-  trial now and then is normal.
+  failed: `values` in `record.json` has the numbers. One can fail through unlucky
+  settings. If many fail, something is wrong: read `log.txt` before you go on.
 - **Resume:** start it again. It continues with the trials that are missing.
 - **Takes:** by far the longest. The study has 4,240 trials: 200 for each model
   and input set, 16 for `naive_baseline` and 24 for `statistical`. To see what a
   trial costs, start one search, wait for a few trials, and read their times in
-  `log.txt`. Smoke: 1 to 2 minutes per search. While a trial runs, it needs disk
+  `log.txt`. Smoke: 1 to 3 minutes per search. While a trial runs, it needs disk
   space for one trained model (see `retrain`).
 
 `--gpu 0 1` puts one worker on each GPU, and both work on the same search. For
