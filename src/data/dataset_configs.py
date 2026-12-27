@@ -36,6 +36,7 @@ __all__ = [
     "COLAS_2019_CONFIG",
     "SUGIMOTO_2025_CONFIG",
     "SHAH_2019_CONFIG",
+    "DUBOSE_2022_CONFIG",
     "get_dataset_config",
     "get_dataset_info",
     "list_available_datasets",
@@ -204,6 +205,20 @@ SHAH_2019_CONFIG: DatasetConfig = DatasetConfig(
     ],
     url="https://public.jaeb.org/dataset/559",
     cache_path="shah_2019",
+)
+
+# DuBose 2022 dataset (CGMND young children). Released only through the Jaeb form.
+DUBOSE_2022_CONFIG: DatasetConfig = DatasetConfig(
+    source=DatasetSourceType.MANUAL,
+    description="DuBose 2022 (CGMND young children): up to 10 days of blinded Dexcom G6 Pro CGM from healthy children aged 1-6 without diabetes",
+    citation="DuBose et al. 2022, J Endocr Soc 6(6): bvac060, doi:10.1210/jendso/bvac060",
+    required_files=[
+        "Data Tables/CGMNDDeviceCGM.txt",
+        "Data Tables/CGMNDScreening.txt",
+        "Data Tables/CGMNDTestResults.txt",
+    ],
+    url="https://public.jaeb.org/dataset/593",
+    cache_path="dubose_2022",
 )
 
 
