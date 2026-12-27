@@ -183,3 +183,112 @@ def test_the_directory_fit_wrote_loads_with_the_trained_weights(
     np.testing.assert_allclose(
         loaded.predict(_context()), model.predict(_context()), rtol=1e-6
     )
+
+
+# --- Which epoch a fine-tuned model holds (#301) -----------------------------
+
+#: Validation losses for three epochs: the second is the best, the last is not.
+EPOCH_LOSSES = [1.0, 0.5, 2.0]
+BEST_EPOCH = 2
+
+
+class _FineTune:
+    """A three-epoch fine-tune whose second epoch is the best."""
+
+    def __init__(self, run_dir: Path) -> None:
+        self.run_dir = run_dir
+        self.model = _model(num_epochs=len(EPOCH_LOSSES))
+        #: The model's weights at the end of each epoch.
+        self.weights_after_epoch: list[dict[str, torch.Tensor]] = []
+        losses = iter(EPOCH_LOSSES)
+
+        def _scripted_validation_loss(val_loader, loss_fn) -> float:
+            # Called once at the end of each epoch.
+            self.weights_after_epoch.append(_weights(self.model))
+            return next(losses)
+
+        self.model._compute_validation_loss = _scripted_validation_loss  # type: ignore[method-assign]
+        self.metrics = self.model.fit(_training_data(), output_dir=str(run_dir))
+
+    @property
+    def best_weights(self) -> dict[str, torch.Tensor]:
+        return self.weights_after_epoch[BEST_EPOCH - 1]
+
+    @property
+    def last_weights(self) -> dict[str, torch.Tensor]:
+        return self.weights_after_epoch[-1]
+
+    def checkpoint(self, filename: str) -> dict:
+        return torch.load(self.run_dir / filename, weights_only=False)
+
+
+@pytest.fixture(scope="module")
+def fine_tune(tmp_path_factory: pytest.TempPathFactory) -> Iterator[_FineTune]:
+    run_dir = tmp_path_factory.mktemp("moment_fine_tune")
+    yield _FineTune(run_dir)
+    shutil.rmtree(run_dir, ignore_errors=True)
+
+
+def test_training_goes_on_changing_the_weights_after_the_best_epoch(
+    fine_tune: _FineTune,
+) -> None:
+    """Otherwise the tests below could not tell the best epoch from the last."""
+    assert len(fine_tune.weights_after_epoch) == len(EPOCH_LOSSES)
+    assert _differing(fine_tune.best_weights, fine_tune.last_weights) == HEAD
+
+
+def test_best_model_pt_holds_the_best_epochs_weights(fine_tune: _FineTune) -> None:
+    best = fine_tune.checkpoint("best_model.pt")
+
+    assert best["epoch"] == BEST_EPOCH
+    assert best["loss"] == EPOCH_LOSSES[BEST_EPOCH - 1]
+    assert _differing(fine_tune.best_weights, best["model_state_dict"]) == set()
+
+
+def test_best_model_pt_holds_the_best_epochs_optimizer_state(
+    fine_tune: _FineTune,
+) -> None:
+    """Sixteen training windows in batches of eight: two steps an epoch."""
+    optimizer_state = fine_tune.checkpoint("best_model.pt")["optimizer_state_dict"]
+
+    steps = {int(state["step"]) for state in optimizer_state["state"].values()}
+    assert steps == {2 * BEST_EPOCH}
+
+
+def test_final_model_pt_holds_the_last_epochs_weights(fine_tune: _FineTune) -> None:
+    final = fine_tune.checkpoint("final_model.pt")
+
+    assert final["epoch"] == len(EPOCH_LOSSES)
+    assert _differing(fine_tune.last_weights, final["model_state_dict"]) == set()
+
+
+def test_after_fit_the_model_holds_the_best_epochs_weights(
+    fine_tune: _FineTune,
+) -> None:
+    assert _differing(fine_tune.best_weights, _weights(fine_tune.model)) == set()
+
+
+def test_fit_reports_the_epoch_the_model_holds(fine_tune: _FineTune) -> None:
+    assert fine_tune.metrics["train_metrics"]["best_epoch"] == BEST_EPOCH
+
+
+def test_a_model_saved_after_fit_holds_the_best_epochs_weights(
+    fine_tune: _FineTune, tmp_path: Path
+) -> None:
+    model_dir = str(tmp_path / "model.pt")
+
+    fine_tune.model.save(model_dir)
+    loaded = MomentForecaster.load(model_dir)
+
+    assert _differing(fine_tune.best_weights, _weights(loaded)) == set()
+
+
+def test_the_directory_fit_wrote_loads_with_the_best_epochs_weights(
+    fine_tune: _FineTune,
+) -> None:
+    loaded = MomentForecaster.load(str(fine_tune.run_dir))
+
+    assert _differing(fine_tune.best_weights, _weights(loaded)) == set()
+    np.testing.assert_allclose(
+        loaded.predict(_context()), fine_tune.model.predict(_context()), rtol=1e-6
+    )
