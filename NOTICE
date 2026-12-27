@@ -16,5 +16,6 @@ BabelBetes 0.3.2 (commit 07a7f07), https://github.com/nudgebg/babelbetes
 Copyright (c) 2025 nudgebg. Licensed under the MIT License.
 The wadwa_2023 dataset loader follows two of its documented decisions for the
 PEDAP trial data: how long an extended bolus logged without an immediate part
-ran, and leaving out boluses without a timestamp. No BabelBetes code is
-included.
+ran, and leaving out boluses without a timestamp. The breton_2020 loader follows
+one for the DCLP5 trial data: reading the pump tables whose names end in "_b",
+with the corrected time where they have one. No BabelBetes code is included.

@@ -387,7 +387,10 @@ def wear_periods(
     if len(signs) == 0:
         return signs, signs
     is_break = np.asarray(signs[1:] - signs[:-1] > max_gap)
-    return signs[np.append(True, is_break)], signs[np.append(is_break, True)]
+    return (
+        pd.DatetimeIndex(signs[np.append(True, is_break)]),
+        pd.DatetimeIndex(signs[np.append(is_break, True)]),
+    )
 
 
 def has_full_history(

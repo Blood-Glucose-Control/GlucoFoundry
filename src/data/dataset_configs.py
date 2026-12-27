@@ -37,6 +37,7 @@ __all__ = [
     "SUGIMOTO_2025_CONFIG",
     "SHAH_2019_CONFIG",
     "WADWA_2023_CONFIG",
+    "BRETON_2020_CONFIG",
     "get_dataset_config",
     "get_dataset_info",
     "list_available_datasets",
@@ -227,6 +228,27 @@ WADWA_2023_CONFIG: DatasetConfig = DatasetConfig(
     ],
     url="https://public.jaeb.org/dataset/599",
     cache_path="wadwa_2023",
+)
+
+# Breton 2020 dataset (DCLP5). The Jaeb Center releases it only through a form.
+BRETON_2020_CONFIG: DatasetConfig = DatasetConfig(
+    source=DatasetSourceType.MANUAL,
+    description="Breton 2020 (DCLP5): CGM and closed-loop pump insulin from 101 children aged 6 to 13 with type 1 diabetes",
+    citation="Breton et al. 2020, N Engl J Med 383(9): 836-845, doi:10.1056/NEJMoa2004736",
+    required_files=[
+        "PtRoster.txt",
+        "DiabScreening.txt",
+        "DiabPhysExam.txt",
+        "VisitInfo.txt",
+        "SampleResults.txt",
+        "DexcomClarityCGM.txt",
+        "OtherCGM.txt",
+        "DCLP5TandemCGMDATAGXB_b.txt",
+        "DCLP5TandemBASALRATECHG_b.txt",
+        "DCLP5TandemBolus_Completed_Combined_b.txt",
+    ],
+    url="https://public.jaeb.org/dataset/535",
+    cache_path="breton_2020",
 )
 
 
