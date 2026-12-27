@@ -31,21 +31,18 @@ import pandas as pd
 
 from ....utils.unit import mg_dl_to_mmol_l
 from ...models import ColumnNames
-from ...physiological.carb_model.carb_model import CARB_ACTION_WINDOW_MIN
-from ...physiological.insulin_model.insulin_model import INSULIN_ACTION_WINDOW_MIN
-from ...physiological.kinetics import kernel_length
 from ...preprocessing.pipeline import preprocessing_pipeline
 from ...utils.patient_id import format_patient_id
 from ..jaeb_tandem import (
+    blank_unknown_on_board,
     bmi_from_weight_and_height,
-    has_full_history,
+    hold_from_visits,
     nearest_step,
     parse_jaeb_datetime,
     pump_cgm_mg_dl,
     pump_is_worn,
     rate_on_grid,
     spread_over_steps,
-    values_in_effect,
 )
 
 DATASET_NAME = "wadwa_2023"
@@ -138,7 +135,6 @@ MAX_UNWORN = timedelta(hours=24)
 #: Lab results and measurements from these visits describe the baseline, so they
 #: also apply to the days of the record before the visit
 BASELINE_VISITS = ("Screening", "Randomization")
-_BEFORE_ANY_RECORD = pd.Timestamp("1900-01-01")
 EXTENSION_VISIT = "Extension Training"
 
 PERIOD = "period"
@@ -400,29 +396,6 @@ def static_attributes(tables: dict[str, pd.DataFrame]) -> dict[str, object]:
     }
 
 
-def _at_visits(
-    measurements: pd.DataFrame, visits: pd.DataFrame, grid: pd.DatetimeIndex
-) -> np.ndarray:
-    """Hold each measurement (``Visit``, ``value``) from the day of its visit on.
-
-    Several measurements of one visit are averaged. The baseline measurement also
-    applies to the days before its visit.
-    """
-    measured = measurements.dropna(subset=["value"])
-    per_visit = pd.Series(measured.groupby("Visit")["value"].mean())
-    dated = pd.DataFrame(visits[visits["Visit"].isin(measured["Visit"])])
-    dates = pd.Series(dated.set_index("Visit")["VisitDt"])
-    if set(per_visit.index) != set(dates.index) or dates.index.has_duplicates:
-        raise ValueError(
-            f"Visits with a measurement {sorted(per_visit.index)} do not each have "
-            f"one date: {sorted(dates.index)}"
-        )
-    dates[dates.index.isin(BASELINE_VISITS)] = _BEFORE_ANY_RECORD
-    return values_in_effect(
-        grid, pd.DatetimeIndex(dates.reindex(per_visit.index)), per_visit.to_numpy()
-    )
-
-
 def hba1c_on_grid(
     tables: dict[str, pd.DataFrame], grid: pd.DatetimeIndex
 ) -> np.ndarray:
@@ -431,8 +404,11 @@ def hba1c_on_grid(
     complete = pd.DataFrame(
         lab[(lab["ResultName"] == "GLYHB") & (lab["STAResultStatus"] == "Complete")]
     )
-    return _at_visits(
-        complete.rename(columns={"Value": "value"}), tables["visits"], grid
+    return hold_from_visits(
+        complete.rename(columns={"Value": "value"}),
+        tables["visits"],
+        grid,
+        BASELINE_VISITS,
     )
 
 
@@ -445,7 +421,9 @@ def bmi_on_grid(tables: dict[str, pd.DataFrame], grid: pd.DatetimeIndex) -> np.n
             for column in ("Weight", "WeightUnits", "Height", "HeightUnits")
         )
     )
-    return _at_visits(exams.assign(value=value), tables["visits"], grid)
+    return hold_from_visits(
+        exams.assign(value=value), tables["visits"], grid, BASELINE_VISITS
+    )
 
 
 def period_on_grid(
@@ -544,18 +522,7 @@ def process_participant(
     processed = processed.assign(**{name: pump[name] for name in pump.columns})
     announced = pump[ColumnNames.CARBOHYDRATE_G.value] > 0
     processed[ColumnNames.MSG_TYPE.value] = np.where(announced, "ANNOUNCE_MEAL", "")
-    for window_mins, on_board in (
-        (
-            INSULIN_ACTION_WINDOW_MIN,
-            [ColumnNames.IOB.value, ColumnNames.INSULIN_AVAILABILITY.value],
-        ),
-        (
-            CARB_ACTION_WINDOW_MIN,
-            [ColumnNames.COB.value, ColumnNames.CARB_AVAILABILITY.value],
-        ),
-    ):
-        is_known = has_full_history(in_use, kernel_length(window_mins, INTERVAL_MINS))
-        processed.loc[~is_known, on_board] = np.nan
+    processed = blank_unknown_on_board(processed, in_use, INTERVAL_MINS)
 
     return processed.assign(
         **{PERIOD: period_on_grid(tables, grid)},
