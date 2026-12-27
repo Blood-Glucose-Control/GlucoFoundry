@@ -212,8 +212,9 @@ class TimeGradForecaster(BaseTimeSeriesFoundationModel):
         )
 
         num_samples = kwargs.get("num_samples", self.config.num_samples)
-        forecast_it = self.predictor.predict(test_ds, num_samples=num_samples)
-        forecast = next(forecast_it)
+        # Read the iterator to its end: GluonTS turns the gradients off while it is
+        # open, and with next() it stayed open, so the next training failed.
+        (forecast,) = self.predictor.predict(test_ds, num_samples=num_samples)
 
         # samples shape: (num_samples, prediction_length, target_dim)
         forecast_samples = getattr(forecast, "samples", None)
