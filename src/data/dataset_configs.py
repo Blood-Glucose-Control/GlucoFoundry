@@ -36,6 +36,7 @@ __all__ = [
     "COLAS_2019_CONFIG",
     "SUGIMOTO_2025_CONFIG",
     "SHAH_2019_CONFIG",
+    "SHANGHAI_T1DM_CONFIG",
     "SHANGHAI_T2DM_CONFIG",
     "get_dataset_config",
     "get_dataset_info",
@@ -213,9 +214,18 @@ _SHANGHAI_ARCHIVE_URL = (
     "Diabetes_Datasets-ShanghaiT1DM_and_ShanghaiT2DM/20444397"
 )
 
-# ShanghaiT2DM dataset. figshare gives no download a script can rely on, and the
-# archive's top folder is named differently by each unzip tool, so no file is
-# listed: the loader finds "Shanghai_T2DM/" wherever it is under raw/.
+# The two datasets of the archive, one loader each. figshare gives no download a
+# script can rely on, and the archive's top folder is named differently by each
+# unzip tool, so no file is listed: a loader finds its folder wherever it is
+# under raw/.
+SHANGHAI_T1DM_CONFIG: DatasetConfig = DatasetConfig(
+    source=DatasetSourceType.MANUAL,
+    description="ShanghaiT1DM: up to 14 days of FreeStyle Libre H CGM per recording period from 12 adults with type 1 diabetes, with meal times and insulin doses",
+    citation="Zhao et al. 2023, Sci Data 10, 35, doi:10.1038/s41597-023-01940-7; data: doi:10.6084/m9.figshare.20444397.v3",
+    url=_SHANGHAI_ARCHIVE_URL,
+    cache_path="shanghai_t1dm",
+)
+
 SHANGHAI_T2DM_CONFIG: DatasetConfig = DatasetConfig(
     source=DatasetSourceType.MANUAL,
     description="ShanghaiT2DM: up to 14 days of FreeStyle Libre H CGM per recording period from 100 adults with type 2 diabetes, with meal times and insulin doses",

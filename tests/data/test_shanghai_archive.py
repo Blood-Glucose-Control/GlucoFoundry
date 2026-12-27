@@ -13,7 +13,6 @@ import pandas as pd
 import pytest
 
 from src.data.diabetes_datasets.shanghai_archive.tables import (
-    Cohort,
     RawPeriod,
     clean_period,
     find_archive_root,
@@ -21,6 +20,9 @@ from src.data.diabetes_datasets.shanghai_archive.tables import (
     load_raw_periods,
     period_demographics,
     process_patient,
+)
+from src.data.diabetes_datasets.shanghai_t1dm.data_cleaner import (
+    COHORT as T1DM_COHORT,
 )
 from src.data.diabetes_datasets.shanghai_t2dm.data_cleaner import COHORT
 from tests.shanghai_archive_fixtures import (
@@ -35,13 +37,6 @@ from tests.shanghai_archive_fixtures import (
     write_archive,
 )
 
-OTHER_COHORT = Cohort(
-    dataset_name="shanghai_t2dm",
-    folder="Shanghai_T1DM",
-    summary_file="Shanghai_T1DM_Summary.xlsx",
-    source_label="T1DM",
-    diabetes_type="t1d",
-)
 FLAT = [97.2] * 8
 
 
@@ -76,7 +71,7 @@ def test_missing_archive_names_what_to_unzip(tmp_path: Path):
     # The other cohort alone is not enough
     write_archive(
         tmp_path,
-        OTHER_COHORT,
+        T1DM_COHORT,
         {"1901_0_20190203.xlsx": period_table("2019-02-03 10:07", FLAT)},
     )
 
@@ -109,7 +104,7 @@ def test_periods_are_grouped_by_patient_and_only_this_cohort_is_read(tmp_path: P
     )
     write_archive(
         tmp_path,
-        OTHER_COHORT,
+        T1DM_COHORT,
         {"1901_0_20190203.xlsx": period_table("2019-02-03 10:07", FLAT)},
     )
     # Left behind by Office and macOS in the source archives

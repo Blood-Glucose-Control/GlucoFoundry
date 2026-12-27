@@ -2,7 +2,7 @@
 
 ## Overview
 
-Flash glucose monitoring from adults with type 2 diabetes at two hospitals in Shanghai (Shanghai East Hospital and Shanghai Fourth People's Hospital), with the meals, insulin and other drugs recorded during each stay. Zhao et al. 2023 published it with ShanghaiT1DM in one archive; this loader returns the type 2 cohort only.
+Flash glucose monitoring from adults with type 2 diabetes at two hospitals in Shanghai (Shanghai East Hospital and Shanghai Fourth People's Hospital), with the meals, insulin and other drugs recorded during each stay. Zhao et al. 2023 published it with ShanghaiT1DM in one archive; this loader returns the type 2 cohort only. The type 1 cohort has its own loader, [`shanghai_t1dm`](../shanghai_t1dm/README.md).
 
 - **Participants**: 100 (56 male, 44 female), aged 22–97. No one is excluded (see [Cohort and exclusions](#cohort-and-exclusions))
 - **Recording periods**: 109. A patient has one table per hospital visit: 92 patients have one period, 7 have two and 1 has three
@@ -35,7 +35,7 @@ cache/data/shanghai_t2dm/raw/
         Shanghai_T1DM_Summary.xlsx    (not read)
 ```
 
-- The loader reads only its own `raw/` folder. The ShanghaiT1DM cohort is in the same archive, and this loader ignores it; you can delete `Shanghai_T1DM/` and its summary.
+- Each of the two loaders reads its own `raw/` folder. To use both cohorts, unzip the archive in both places, or make `cache/data/shanghai_t1dm/raw` a symbolic link to `cache/data/shanghai_t2dm/raw`. Each loader reads only its own cohort from it.
 - Most tables are `.xls`, which pandas reads with `xlrd`. `pip install -e .` installs it.
 - If `raw/` is empty the loader stops with the download address. If the archive is not unzipped there, it stops and names the folder and file it looked for. It also stops if a table has no row in the summary sheet or the reverse, if a table lacks a column it reads, or if a cell it reads is not in a form it knows. Any of these means the archive is not one of the two below.
 
