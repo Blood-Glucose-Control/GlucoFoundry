@@ -97,5 +97,7 @@ def test_ttm_rejects_a_checkpoint_with_another_context_length(
         ttm_model, "get_model", lambda **kwargs: _Weights(context_length=1024)
     )
 
+    (tmp_path / "hf_model").mkdir()
+
     with pytest.raises(ValueError, match="context_length=512.*context length is 1024"):
         model._load_checkpoint(str(tmp_path))

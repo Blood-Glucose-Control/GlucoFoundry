@@ -241,38 +241,26 @@ class TestPreprocessorPersistence:
 class TestPreprocessorLoading:
     """Tests for verifying preprocessor loads correctly from checkpoint."""
 
-    def test_preprocessor_loads_from_checkpoint(
-        self, trained_model_and_artifacts, minimal_ttm_config
-    ):
+    def test_preprocessor_loads_from_checkpoint(self, trained_model_and_artifacts):
         """Verify preprocessor is restored when loading checkpoint."""
         from src.models.ttm import TTMForecaster
 
         _, checkpoint_dir, _ = trained_model_and_artifacts
 
-        # Create new model instance
-        config_copy = dataclasses.replace(minimal_ttm_config, model_path=checkpoint_dir)
-
-        new_model = TTMForecaster(config_copy)
-        new_model._load_checkpoint(checkpoint_dir)
+        new_model = TTMForecaster.load(checkpoint_dir)
 
         assert new_model.preprocessor is not None, (
             "Preprocessor not loaded from checkpoint. "
             "Check _load_checkpoint() implementation."
         )
 
-    def test_loaded_scaler_matches_original(
-        self, trained_model_and_artifacts, minimal_ttm_config
-    ):
+    def test_loaded_scaler_matches_original(self, trained_model_and_artifacts):
         """Verify loaded preprocessor has same scaler parameters as original."""
         from src.models.ttm import TTMForecaster
 
         original_model, checkpoint_dir, _ = trained_model_and_artifacts
 
-        # Load into new model
-        config_copy = dataclasses.replace(minimal_ttm_config, model_path=checkpoint_dir)
-
-        loaded_model = TTMForecaster(config_copy)
-        loaded_model._load_checkpoint(checkpoint_dir)
+        loaded_model = TTMForecaster.load(checkpoint_dir)
 
         # Compare scaler parameters
         assert original_model.preprocessor is not None
@@ -447,14 +435,14 @@ class TestEndToEndRoundtrip:
 
         original_model, checkpoint_dir, _ = trained_model_and_artifacts
 
-        # Load model from checkpoint (simulating fresh load)
-        config = dataclasses.replace(original_model.config, model_path=checkpoint_dir)
-
-        loaded_model = TTMForecaster(config)
-        loaded_model._load_checkpoint(checkpoint_dir)
+        # A new model from the checkpoint, with the config saved in it
+        loaded_model = TTMForecaster.load(checkpoint_dir)
         assert loaded_model.is_fitted
+        assert loaded_model.config == original_model.config
 
-        sample_data = _context_window(synthetic_glucose_data, config.context_length)
+        sample_data = _context_window(
+            synthetic_glucose_data, loaded_model.config.context_length
+        )
         predictions = loaded_model.predict(sample_data)
 
         print("\n--- Prediction Output ---")
@@ -479,10 +467,10 @@ class TestEndToEndRoundtrip:
         from src.models.ttm import TTMForecaster
 
         original_model, checkpoint_dir, _ = trained_model_and_artifacts
-        config = dataclasses.replace(original_model.config, model_path=checkpoint_dir)
-        loaded_model = TTMForecaster(config)
-        loaded_model._load_checkpoint(checkpoint_dir)
-        sample_data = _context_window(synthetic_glucose_data, config.context_length)
+        loaded_model = TTMForecaster.load(checkpoint_dir)
+        sample_data = _context_window(
+            synthetic_glucose_data, loaded_model.config.context_length
+        )
 
         np.testing.assert_allclose(
             loaded_model.predict(sample_data),

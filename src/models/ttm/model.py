@@ -33,11 +33,16 @@ from ..base import BaseTimeSeriesFoundationModel, ModelConfig, TrainingBackend
 from ..base.checkpoint_helpers import (
     CHECKPOINT_FILENAME_POLICY,
     _shared_load_preprocessor_artifact,
+    _shared_save_checkpoint_bundle,
     _shared_save_preprocessor_artifact,
 )
 from .config import TTMConfig
 
 logger = logging.getLogger(__name__)
+
+#: Where a checkpoint keeps TinyTimeMixer's own files (its ``config.json`` and
+#: weights), inside the checkpoint directory.
+HF_MODEL_DIR = "hf_model"
 
 
 def _validate_preprocessor_schema(preprocessor: TimeSeriesPreprocessor) -> None:
@@ -375,10 +380,10 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
         else:
             train_result = trainer.train()
 
-        # Save the model
-        trainer.save_model(output_dir=output_dir)
-
-        # Save the preprocessor (critical for inference on holdout patients)
+        # The output directory is a checkpoint load() can read: this wrapper's
+        # config.json, then the weights and the preprocessor (needed for
+        # inference on holdout patients).
+        _shared_save_checkpoint_bundle(output_dir, config_payload=self.config.to_dict())
         self._save_checkpoint(output_dir)
 
         training_history = self._capture_training_history(trainer)
@@ -510,7 +515,10 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
         return super()._predict_batch(data, episode_col)
 
     def _save_checkpoint(self, output_dir: str) -> None:
-        """Save model checkpoint and preprocessor.
+        """Save TinyTimeMixer's own files under ``hf_model/``, and the preprocessor.
+
+        ``save_pretrained`` writes a ``config.json`` of its own, so it gets a
+        directory to itself: ``output_dir``'s ``config.json`` is this wrapper's.
 
         Args:
             output_dir: Directory path for saving checkpoint
@@ -518,8 +526,9 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
         import pickle
 
         if self.model is not None and hasattr(self.model, "save_pretrained"):
-            self.model.save_pretrained(output_dir)  # type: ignore[union-attr]
-            info_print(f"TTM model saved to {output_dir}")
+            hf_model_dir = os.path.join(output_dir, HF_MODEL_DIR)
+            self.model.save_pretrained(hf_model_dir)  # type: ignore[union-attr]
+            info_print(f"TTM model saved to {hf_model_dir}")
 
         if self.preprocessor is None:
             logger.warning(
@@ -546,12 +555,21 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
             model_dir: Directory containing saved checkpoint
 
         Raises:
+            FileNotFoundError: If ``model_dir`` has no ``hf_model/`` directory.
             Exception: If loading fails
         """
         import pickle
 
-        info_print(f"Loading TTM checkpoint from {model_dir}")
-        ttm_model = self._load_ttm_model(model_dir)
+        hf_model_dir = os.path.join(model_dir, HF_MODEL_DIR)
+        if not os.path.isdir(hf_model_dir):
+            # get_model would take a missing path for a model card on the hub.
+            raise FileNotFoundError(
+                f"No TTM checkpoint in {model_dir}: expected {hf_model_dir}. "
+                "A checkpoint saved before that layout has TinyTimeMixer's files "
+                "at the top level and has to be trained and saved again."
+            )
+        info_print(f"Loading TTM checkpoint from {hf_model_dir}")
+        ttm_model = self._load_ttm_model(hf_model_dir)
 
         self.model = ttm_model
         info_print(f"TTM model checkpoint loaded from {model_dir}")
