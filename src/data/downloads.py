@@ -20,7 +20,6 @@ from __future__ import annotations
 import hashlib
 import http.client
 import logging
-import os
 import shutil
 import stat
 import tempfile
@@ -28,21 +27,15 @@ import time
 import urllib.error
 import urllib.request
 import zipfile
-from contextlib import contextmanager
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import IO, Iterator, Sequence
-
-try:
-    import fcntl
-except ImportError:  # pragma: no cover - non-POSIX platforms
-    fcntl = None  # type: ignore[assignment]
+from typing import IO, Sequence
 
 from .models import RemoteFile
 
 logger = logging.getLogger(__name__)
 
-#: Attempts in a row that add no bytes to a file before giving up on timeouts,
-#: server errors and bad content. An attempt that adds bytes starts the count again.
+#: Attempts in a row that add no bytes to a file before giving up on timeouts and
+#: server errors, and times a file may fail its checksum before giving up on it.
 MAX_ATTEMPTS = 4
 #: Folder next to ``raw/`` holding the files that are not complete yet.
 PARTIAL_DIRNAME = "partial-downloads"
@@ -53,18 +46,27 @@ _CHUNK_BYTES = 1 << 20
 #: Bytes asked of the host at a time. A read that fails loses what it had
 #: received, so on a slow connection a small chunk keeps more of the progress.
 _NETWORK_CHUNK_BYTES = 1 << 16
-#: HTTP statuses worth retrying besides server errors (5xx): timeout, rate limit,
-#: and a range that starts past the end of the file (the partial file is wrong).
+#: HTTP statuses worth retrying besides server errors (5xx): timeout, rate limit.
+_RETRY_STATUSES = frozenset({408, 429})
+#: The range asked for starts at or past the end of the file.
 _RANGE_NOT_SATISFIABLE = 416
-_RETRY_STATUSES = frozenset({408, 429, _RANGE_NOT_SATISFIABLE})
 
 
 class _IncompleteDownload(OSError):
-    """The content received is not the expected file."""
+    """The content received is not the whole file."""
+
+
+class _WrongContent(OSError):
+    """The file received does not have the expected SHA-256."""
 
 
 def download_missing_files(files: Sequence[RemoteFile], raw_path: Path) -> None:
     """Download every file of ``files`` that does not exist under ``raw_path``.
+
+    Two calls for the same ``raw_path`` must not run at the same time: both
+    would write the same partial file. Hold the dataset's
+    :meth:`~src.data.cache_manager.CacheManager.processing_lock`, as
+    ``ensure_raw_data`` and ``DatasetBase.load_data`` do.
 
     Raises:
         RuntimeError: If a file can't be downloaded, fails its checksum, or is
@@ -73,32 +75,7 @@ def download_missing_files(files: Sequence[RemoteFile], raw_path: Path) -> None:
             file, so that the next run resumes it.
     """
     raw_path.mkdir(parents=True, exist_ok=True)
-    if all(file.is_in(raw_path) for file in files):
-        return
-    with _one_process_at_a_time(raw_path):
-        _download_files(files, raw_path)
-
-
-@contextmanager
-def _one_process_at_a_time(raw_path: Path) -> Iterator[None]:
-    """Hold an exclusive lock on ``raw_path`` (the folder itself, so no lock file).
-
-    Two processes downloading the same file would both write its partial file.
-    """
-    if fcntl is None:  # pragma: no cover - non-POSIX platforms
-        yield
-        return
-    descriptor = os.open(raw_path, os.O_RDONLY)
-    try:
-        fcntl.flock(descriptor, fcntl.LOCK_EX)
-        yield
-    finally:
-        os.close(descriptor)
-
-
-def _download_files(files: Sequence[RemoteFile], raw_path: Path) -> None:
     partial_root = raw_path.parent / PARTIAL_DIRNAME
-    # Listed under the lock: another process may have fetched some while this one waited.
     missing = [file for file in files if not file.is_in(raw_path)]
     for number, file in enumerate(missing, start=1):
         logger.info("Downloading %d/%d: %s", number, len(missing), file.url)
@@ -191,27 +168,30 @@ def _download_with_retries(file: RemoteFile, partial: Path) -> None:
 
     Each attempt continues from the bytes already in ``partial``. Attempts that
     add bytes are not counted, so a large file on a poor connection completes
-    as long as it keeps making progress.
+    as long as it keeps making progress. Failed checksums are always counted:
+    a file that changed at the source is not downloaded for ever.
     """
     partial.parent.mkdir(parents=True, exist_ok=True)
-    failed_attempts = 0
+    attempts_without_progress = 0
+    failed_checksums = 0
     while True:
         size_before = _size(partial)
         try:
             return _download(file, partial)
+        except _WrongContent as exc:
+            failed_checksums += 1
+            failures, error = failed_checksums, exc
         except OSError as exc:  # includes URLError, HTTPError and timeouts
-            if (
-                isinstance(exc, urllib.error.HTTPError)
-                and exc.code == _RANGE_NOT_SATISFIABLE
-            ):
-                # The partial file is at least as long as the file at the host.
-                partial.unlink(missing_ok=True)
-            failed_attempts = 0 if _size(partial) > size_before else failed_attempts + 1
-            if _is_permanent(exc) or failed_attempts >= MAX_ATTEMPTS:
+            if _is_permanent(exc):
                 raise
-            wait = RETRY_WAIT_SECONDS * 2 ** max(failed_attempts - 1, 0)
-            logger.warning("Retrying %s in %.0f s: %s", file.url, wait, exc)
-            time.sleep(wait)
+            progress = _size(partial) > size_before
+            attempts_without_progress = 0 if progress else attempts_without_progress + 1
+            failures, error = attempts_without_progress, exc
+        if failures >= MAX_ATTEMPTS:
+            raise error
+        wait = RETRY_WAIT_SECONDS * 2 ** max(failures - 1, 0)
+        logger.warning("Retrying %s in %.0f s: %s", file.url, wait, error)
+        time.sleep(wait)
 
 
 def _response_range(response: IO[bytes], start: int) -> tuple[int | None, int | None]:
@@ -232,11 +212,11 @@ def _response_range(response: IO[bytes], start: int) -> tuple[int | None, int | 
     return 0, int(length) if length.isdigit() else None
 
 
-def _download(file: RemoteFile, partial: Path) -> None:
-    """One attempt: fetch what ``partial`` lacks, then check the whole file."""
+def _receive(url: str, partial: Path) -> None:
+    """Fetch what ``partial`` lacks of the file at ``url``."""
     have = _size(partial)
     try:
-        with _open_url(file.url, have) as response:
+        with _open_url(url, have) as response:
             start, total = _response_range(response, have)
             if start is None:
                 partial.unlink()
@@ -250,18 +230,28 @@ def _download(file: RemoteFile, partial: Path) -> None:
                     out.write(chunk)
     except http.client.HTTPException as exc:  # not an OSError
         raise _IncompleteDownload(f"the connection failed: {exc!r}") from exc
+    except urllib.error.HTTPError as exc:
+        # Nothing is left to fetch: the checksum tells whether the file is right.
+        if have and exc.code == _RANGE_NOT_SATISFIABLE:
+            return
+        raise
     size = _size(partial)
     if total is not None and size < total:
         raise _IncompleteDownload(
             f"the connection closed after {size} of {total} bytes"
         )
+
+
+def _download(file: RemoteFile, partial: Path) -> None:
+    """One attempt: fetch what ``partial`` lacks, then check the whole file."""
+    _receive(file.url, partial)
     digest = hashlib.sha256()
     with open(partial, "rb") as received:
         while chunk := received.read(_CHUNK_BYTES):
             digest.update(chunk)
     if digest.hexdigest() != file.sha256:
         partial.unlink()
-        raise _IncompleteDownload(
+        raise _WrongContent(
             f"checksum mismatch (expected SHA-256 {file.sha256}, got "
             f"{digest.hexdigest()}); the download was cut short or the file "
             "changed at the source"

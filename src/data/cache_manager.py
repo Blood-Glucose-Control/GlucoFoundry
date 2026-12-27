@@ -692,7 +692,10 @@ class CacheManager:
         elif source == DatasetSourceType.LOCAL:
             self._copy_local_data(dataset_name, raw_path, dataset_config)
         elif source == DatasetSourceType.URL:
-            download_missing_files(dataset_config.downloads, raw_path)
+            with self.processing_lock(dataset_name):
+                # Lists what is missing under the lock, so a caller that waited
+                # doesn't fetch what the other one just did.
+                download_missing_files(dataset_config.downloads, raw_path)
             if not self._raw_data_exists(raw_path, dataset_config):
                 raise RuntimeError(
                     f"The downloads of '{dataset_name}' don't provide all its "

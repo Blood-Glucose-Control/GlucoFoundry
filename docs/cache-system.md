@@ -195,8 +195,8 @@ downloads=[
   asks the host for the rest and checks the SHA-256 of the whole file. A partial
   file that fails the check is deleted and the file is downloaded from the start.
   A host that doesn't support range requests sends the whole file again.
-- One process at a time downloads into a dataset's `raw/`. A second one waits,
-  then fetches only what is still missing.
+- One process at a time downloads into a dataset's `raw/`, under the dataset's
+  processing lock. A second one waits, then fetches only what is still missing.
 
 Use `URL` when the licence allows open access and the host serves stable files
 to scripts. Use `MANUAL` when users must register, accept terms or log in, when
