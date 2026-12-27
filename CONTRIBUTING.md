@@ -229,7 +229,7 @@ when working from a fork).
   large pretrained weights. If you change a model family, run
   `make test-<family>` yourself: that includes the slow tests
   (see [Environment Setup](#environment-setup)). Toto is the exception: its
-  environment does not resolve today, so nothing tests it.
+  environment does not resolve today, so its model tests run nowhere.
 - **A model's config class imports without the model's packages,** so the core
   suite checks it against its schema. If `model.py` imports those packages at
   the top, the package's `__init__.py` imports the model class on first use, as
