@@ -7,6 +7,12 @@ Chronos-2 configuration classes.
 Extends the base ModelConfig with Chronos-2 / AutoGluon-specific parameters.
 Chronos-2 uses AutoGluon's TimeSeriesPredictor backend (not HuggingFace Trainer),
 so training parameters map to AutoGluon's API rather than transformers.Trainer.
+
+The learning rate, step count and batch sizes have the names the other models
+use (``learning_rate``, ``max_steps``, ``batch_size``, ``eval_batch_size``).
+``get_autogluon_hyperparameters`` is the one place they are given AutoGluon's
+names (``fine_tune_lr``, ``fine_tune_steps``, ``fine_tune_batch_size``,
+``batch_size``).
 """
 
 from dataclasses import dataclass, field
@@ -23,21 +29,27 @@ class Chronos2Config(ModelConfig):
     AutoGluon training, gap handling, and covariate configuration.
 
     Attributes:
-        fine_tune_steps: Number of fine-tuning gradient steps.
-        fine_tune_lr: Learning rate for fine-tuning.
+        max_steps: Number of fine-tuning gradient steps. AutoGluon's
+            ``fine_tune_steps``.
+        learning_rate: Learning rate for fine-tuning. AutoGluon's
+            ``fine_tune_lr``.
         fine_tune_mode: "lora" (Low-Rank Adaptation, default) or "full".
         fine_tune_lora_config: Optional dict of LoRA hyperparameters (r,
             lora_alpha, lora_dropout, target_modules) used when
             fine_tune_mode == "lora". None uses AutoGluon LoRA defaults.
         fine_tune_context_length: Max context length during fine-tuning
             (AutoGluon default 2048 when None).
-        fine_tune_batch_size: Per-device training batch size passed to the
-            HuggingFace Trainer via AutoGluon. Defaults to AutoGluon's
-            default of 32 when None. Reducing this helps with GPU OOM;
-            increasing it may improve gradient stability.
-        batch_size: Inference batch size for AutoGluon predict(). Defaults
-            to AutoGluon's default of 256 when None. AutoGluon will
-            automatically halve this on OOM during prediction.
+        batch_size: Per-device training batch size passed to the
+            HuggingFace Trainer via AutoGluon, as AutoGluon's
+            ``fine_tune_batch_size``. Defaults to AutoGluon's default of 32
+            when None. Reducing this helps with GPU OOM; increasing it may
+            improve gradient stability.
+        eval_batch_size: Prediction batch size of the fitted predictor, as
+            AutoGluon's ``batch_size``. Defaults to AutoGluon's default of
+            256 when None. AutoGluon will automatically halve this on OOM
+            during prediction. Read when the predictor is fitted: it has no
+            effect on zero-shot prediction or on a loaded checkpoint. With
+            ``cross_learning`` it changes the predictions.
         time_limit: AutoGluon time limit in seconds (None = unlimited).
         imputation_threshold_mins: Gaps up to this duration are interpolated.
         min_segment_length: Minimum rows for a gap-handled segment to be kept.
@@ -62,8 +74,8 @@ class Chronos2Config(ModelConfig):
     training_backend: TrainingBackend = TrainingBackend.CUSTOM
 
     # Chronos-2 / AutoGluon specific training
-    fine_tune_steps: int = 15000
-    fine_tune_lr: float = 1e-5
+    max_steps: int = 15000
+    learning_rate: float = 1e-5
     # Fine-tuning strategy passed to AutoGluon's Chronos2Model:
     #   "lora" — Low-Rank Adaptation (default; small trainable adapter)
     #   "full" — full-parameter fine-tuning
@@ -80,9 +92,9 @@ class Chronos2Config(ModelConfig):
     # AutoGluon's fine_tune_trainer_kwargs (e.g. weight_decay, warmup_ratio,
     # lr_scheduler_type, gradient_accumulation_steps). None = no extras.
     extra_fine_tune_trainer_kwargs: Optional[Dict] = None
-    # None = use AutoGluon defaults (fine_tune_batch_size=32, batch_size=256)
-    fine_tune_batch_size: Optional[int] = None
+    # None = use AutoGluon's defaults: 32 to train, 256 to predict.
     batch_size: Optional[int] = None  # type: ignore[assignment]
+    eval_batch_size: Optional[int] = None
     time_limit: Optional[int] = None
     # How often (in gradient steps) the HuggingFace Trainer logs loss/lr.
     # None = use HF Trainer default (500). Set explicitly to override.
@@ -173,6 +185,11 @@ class Chronos2Config(ModelConfig):
     def get_autogluon_hyperparameters(self) -> Dict:
         """Build hyperparameters dict for TimeSeriesPredictor.fit().
 
+        The one place this config's names are translated to AutoGluon's:
+        ``max_steps`` to ``fine_tune_steps``, ``learning_rate`` to
+        ``fine_tune_lr``, ``batch_size`` to ``fine_tune_batch_size`` and
+        ``eval_batch_size`` to ``batch_size``.
+
         Returns:
             Dict with "Chronos2" key mapping to AutoGluon hyperparameters.
         """
@@ -181,8 +198,8 @@ class Chronos2Config(ModelConfig):
                 "model_path": self.model_path,
                 "fine_tune": self.training_mode == "fine_tune",
                 "fine_tune_mode": self.fine_tune_mode,
-                "fine_tune_steps": self.fine_tune_steps,
-                "fine_tune_lr": self.fine_tune_lr,
+                "fine_tune_steps": self.max_steps,
+                "fine_tune_lr": self.learning_rate,
                 "context_length": self.context_length,
                 "eval_during_fine_tune": self.eval_during_fine_tune,
                 # cross_learning controls whether items are predicted jointly
@@ -200,10 +217,10 @@ class Chronos2Config(ModelConfig):
             hp["Chronos2"]["fine_tune_lora_config"] = self.fine_tune_lora_config
         if self.fine_tune_context_length is not None:
             hp["Chronos2"]["fine_tune_context_length"] = self.fine_tune_context_length
-        if self.fine_tune_batch_size is not None:
-            hp["Chronos2"]["fine_tune_batch_size"] = self.fine_tune_batch_size
         if self.batch_size is not None:
-            hp["Chronos2"]["batch_size"] = self.batch_size
+            hp["Chronos2"]["fine_tune_batch_size"] = self.batch_size
+        if self.eval_batch_size is not None:
+            hp["Chronos2"]["batch_size"] = self.eval_batch_size
         if self.min_past != 1:
             hp["Chronos2"]["min_past"] = self.min_past
         trainer_kwargs: dict = {}

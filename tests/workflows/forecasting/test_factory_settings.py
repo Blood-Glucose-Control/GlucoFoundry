@@ -235,10 +235,12 @@ def test_an_unknown_model_type_names_the_known_ones() -> None:
         create_model("nope")
 
 
-def test_chronos2_rejects_a_learning_rate() -> None:
-    """Chronos-2's rate is ``fine_tune_lr``; another name would be ignored."""
-    with pytest.raises(ValueError, match="learning_rate"):
-        create_model("chronos2", {"learning_rate": 0.0123})
+def test_chronos2_takes_the_learning_rate_under_the_shared_name() -> None:
+    """``learning_rate``, as for every model; AutoGluon's name is rejected."""
+    config = create_model("chronos2", {"learning_rate": 0.0123}).config
+    assert config.learning_rate == 0.0123
+    with pytest.raises(ValueError, match="fine_tune_lr"):
+        create_model("chronos2", {"fine_tune_lr": 0.0123})
 
 
 #: Every model YAML in the repo: <root>/configs/models/<model type>/<name>.yaml

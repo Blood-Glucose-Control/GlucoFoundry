@@ -21,9 +21,9 @@ def _base_params() -> dict:
     """Non-covariate trial params shared by every case."""
     params = {
         "context_length": 216,
-        "fine_tune_lr": 1.0e-4,
-        "fine_tune_steps": 1000,
-        "fine_tune_batch_size": 256,
+        "learning_rate": 1.0e-4,
+        "max_steps": 1000,
+        "batch_size": 256,
         "lora_r": 16,
         "lora_alpha": 32,
         "lora_dropout": 0.05,
@@ -39,6 +39,32 @@ def _base_params() -> dict:
     for col in (*STATIC_COVARIATE_CANDIDATES, *PIECEWISE_STATIC_CANDIDATES):
         params[f"use_static__{col}"] = False
     return params
+
+
+def test_suggest_search_point_names_training_settings_as_chronos2_config_does():
+    """The sampled names are the config's names (#267), not AutoGluon's."""
+    from src.config.schemas.model_configs import build_model_runtime_config
+    from tests.stand_in_models import config_class
+
+    bounds = SearchSpaceBounds(past_candidates=[], insulin_as_known=False)
+    params = _base_params()
+    params["use_known_time"] = False
+    point = suggest_search_point(optuna.trial.FixedTrial(params), bounds)
+
+    assert point.config_kwargs["learning_rate"] == 1.0e-4
+    assert point.config_kwargs["max_steps"] == 1000
+    assert point.config_kwargs["batch_size"] == 256
+    assert not {"fine_tune_lr", "fine_tune_steps", "fine_tune_batch_size"} & set(
+        point.config_kwargs
+    )
+
+    # Every sampled setting is one the schema declares, and it reaches AutoGluon.
+    settings = build_model_runtime_config("chronos2", point.config_kwargs)
+    handed_over = config_class("chronos2")(**settings).get_autogluon_hyperparameters()
+    assert handed_over["Chronos2"]["fine_tune_lr"] == 1.0e-4
+    assert handed_over["Chronos2"]["fine_tune_steps"] == 1000
+    assert handed_over["Chronos2"]["fine_tune_batch_size"] == 256
+    assert "batch_size" not in handed_over["Chronos2"]
 
 
 def test_suggest_search_point_keeps_insulin_as_past_by_default():

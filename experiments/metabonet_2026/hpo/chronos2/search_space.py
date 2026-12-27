@@ -186,13 +186,11 @@ def suggest_search_point(
         bounds.context_max,
         step=bounds.context_step,
     )
-    fine_tune_lr = trial.suggest_float(
-        "fine_tune_lr", bounds.lr_min, bounds.lr_max, log=True
+    learning_rate = trial.suggest_float(
+        "learning_rate", bounds.lr_min, bounds.lr_max, log=True
     )
-    fine_tune_steps = trial.suggest_categorical("fine_tune_steps", bounds.steps_choices)
-    fine_tune_batch_size = trial.suggest_categorical(
-        "fine_tune_batch_size", bounds.batch_size_choices
-    )
+    max_steps = trial.suggest_categorical("max_steps", bounds.steps_choices)
+    batch_size = trial.suggest_categorical("batch_size", bounds.batch_size_choices)
 
     lora_r = trial.suggest_categorical("lora_r", bounds.lora_r_choices)
     lora_alpha = trial.suggest_categorical("lora_alpha", bounds.lora_alpha_choices)
@@ -316,9 +314,9 @@ def suggest_search_point(
         "forecast_length": 24,
         "training_mode": "fine_tune",
         "fine_tune_mode": "lora",
-        "fine_tune_lr": fine_tune_lr,
-        "fine_tune_steps": fine_tune_steps,
-        "fine_tune_batch_size": fine_tune_batch_size,
+        "learning_rate": learning_rate,
+        "max_steps": max_steps,
+        "batch_size": batch_size,
         "fine_tune_context_length": context_length,
         "fine_tune_lora_config": lora_config,
         "extra_fine_tune_trainer_kwargs": fine_tune_trainer_kwargs,

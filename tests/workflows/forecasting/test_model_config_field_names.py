@@ -210,3 +210,76 @@ def test_moment_has_no_sampling_interval_setting() -> None:
     assert "interval_mins" not in config_class("moment")().to_dict()
     with pytest.raises(ValueError, match="interval_mins"):
         build_model_runtime_config("moment", {"interval_mins": 5})
+
+
+# --- Chronos-2's training settings have the shared names (#267) -------------
+
+#: AutoGluon's names. They are used only where the config is handed to AutoGluon.
+CHRONOS2_AUTOGLUON_NAMES = ("fine_tune_lr", "fine_tune_steps", "fine_tune_batch_size")
+
+
+@pytest.mark.parametrize("autogluon_name", CHRONOS2_AUTOGLUON_NAMES)
+def test_chronos2_rejects_autogluons_names_for_its_training_settings(
+    autogluon_name: str,
+) -> None:
+    """In a YAML, in code, and in a checkpoint's saved config."""
+    chronos2 = config_class("chronos2")
+    assert autogluon_name not in _schema_fields("chronos2")
+    assert not hasattr(chronos2(), autogluon_name)
+    assert autogluon_name not in chronos2().to_dict()
+    with pytest.raises(ValueError, match=autogluon_name):
+        build_model_runtime_config("chronos2", {autogluon_name: 1})
+    with pytest.raises(TypeError, match=autogluon_name):
+        chronos2(**{autogluon_name: 1})
+    with pytest.raises(TypeError, match=autogluon_name):
+        chronos2.from_dict({autogluon_name: 1})
+
+
+def test_chronos2_names_its_training_settings_as_the_other_models_do() -> None:
+    """``batch_size`` is the training batch size; prediction has its own."""
+    defaults = {
+        "learning_rate": 1e-5,
+        "max_steps": 15000,
+        "batch_size": None,
+        "eval_batch_size": None,
+    }
+    fields = _schema_fields("chronos2")
+    config = config_class("chronos2")()
+    for name, default in defaults.items():
+        assert fields[name].default == default, name
+        assert getattr(config, name) == default, name
+
+    given = {
+        "learning_rate": 3e-5,
+        "max_steps": 250,
+        "batch_size": 48,
+        "eval_batch_size": 96,
+    }
+    settings = build_model_runtime_config("chronos2", given)
+    config = config_class("chronos2")(**settings)
+    assert {name: getattr(config, name) for name in given} == given
+
+
+def test_chronos2_gives_autogluon_its_own_names() -> None:
+    """The only place the shared names are translated."""
+    config = config_class("chronos2")(
+        training_mode="fine_tune",
+        learning_rate=3e-5,
+        max_steps=250,
+        batch_size=48,
+        eval_batch_size=96,
+    )
+
+    handed_over = config.get_autogluon_hyperparameters()["Chronos2"]
+
+    assert handed_over["fine_tune_lr"] == 3e-5
+    assert handed_over["fine_tune_steps"] == 250
+    assert handed_over["fine_tune_batch_size"] == 48
+    assert handed_over["batch_size"] == 96
+    assert not {"learning_rate", "max_steps", "eval_batch_size"} & set(handed_over)
+
+
+def test_chronos2_leaves_unset_batch_sizes_to_autogluon() -> None:
+    handed_over = config_class("chronos2")().get_autogluon_hyperparameters()
+    assert "fine_tune_batch_size" not in handed_over["Chronos2"]
+    assert "batch_size" not in handed_over["Chronos2"]

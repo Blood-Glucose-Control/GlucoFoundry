@@ -459,15 +459,17 @@ class Chronos2ModelConfigSchema(AutoGluonModelConfigSchema):
     use_cpu: bool = Field(default=False)
     fp16: bool = Field(default=True)
 
-    fine_tune_steps: int = Field(default=15000, gt=0)
-    # AutoGluon's name for the learning rate; Chronos-2 has no ``learning_rate``.
-    fine_tune_lr: float = Field(default=1e-5, gt=0.0)
+    # The shared names. Chronos2Config hands them to AutoGluon under its own:
+    # fine_tune_steps, fine_tune_lr, fine_tune_batch_size and batch_size.
+    max_steps: int = Field(default=15000, gt=0)
+    learning_rate: float = Field(default=1e-5, gt=0.0)
     fine_tune_mode: Literal["lora", "full"] = Field(default="lora")
     fine_tune_lora_config: Optional[dict[str, Any]] = Field(default=None)
     fine_tune_context_length: Optional[int] = Field(default=None, gt=0)
     extra_fine_tune_trainer_kwargs: Optional[dict[str, Any]] = Field(default=None)
-    fine_tune_batch_size: Optional[int] = Field(default=None, gt=0)
+    # Training batch size, and the fitted predictor's prediction batch size.
     batch_size: Optional[int] = Field(default=None, gt=0)
+    eval_batch_size: Optional[int] = Field(default=None, gt=0)
     fine_tune_logging_steps: Optional[int] = Field(default=None, gt=0)
     eval_during_fine_tune: bool = Field(default=True)
     cross_learning: bool = Field(default=False)
@@ -479,10 +481,10 @@ class Chronos2ModelConfigSchema(AutoGluonModelConfigSchema):
     known_covariate_cols: list[str] = Field(default_factory=list)
     joint_target_cols: list[str] = Field(default_factory=list)
 
-    @field_validator("fine_tune_lr", mode="before")
+    @field_validator("learning_rate", mode="before")
     @classmethod
-    def _normalize_fine_tune_lr(cls, value: Any) -> Any:
-        return _coerce_numeric_string(value, "fine_tune_lr")
+    def _normalize_learning_rate(cls, value: Any) -> Any:
+        return _coerce_numeric_string(value, "learning_rate")
 
     @model_validator(mode="after")
     def _validate_joint_target_columns(self) -> "Chronos2ModelConfigSchema":

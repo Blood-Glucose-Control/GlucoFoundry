@@ -94,8 +94,8 @@ def main() -> int:
             "attr__mard_120",
             "attr__dts_a_pct_120",
             "param__context_length",
-            "param__fine_tune_batch_size",
-            "param__fine_tune_steps",
+            "param__batch_size",
+            "param__max_steps",
         ]
         if c in frame.columns
     ]

@@ -11,7 +11,7 @@ a 98 GB GPU (the PoC caps at 2 per GPU).
 Example::
 
     CUDA_VISIBLE_DEVICES=0 python scripts/orchestration/sweeps/optuna/probe_vram.py \\
-        --batch-size 32 --context-length 288 --fine-tune-steps 200 --patient-limit 12
+        --batch-size 32 --context-length 288 --max-steps 200 --patient-limit 12
 """
 
 from __future__ import annotations
@@ -65,7 +65,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--context-length", type=int, default=288)
-    parser.add_argument("--fine-tune-steps", type=int, default=200)
+    parser.add_argument("--max-steps", type=int, default=200)
     parser.add_argument("--patient-limit", type=int, default=12)
     parser.add_argument("--gpu-index", type=str, default="0")
     parser.add_argument(
@@ -90,7 +90,7 @@ def main() -> int:
         context_min=args.context_length,
         context_max=args.context_length,
         context_step=1,
-        steps_choices=[args.fine_tune_steps],
+        steps_choices=[args.max_steps],
         batch_size_choices=[args.batch_size],
     )
     objective = Chronos2Objective(
@@ -113,7 +113,7 @@ def main() -> int:
     print("=" * 60)
     print(f"  batch_size        : {args.batch_size}")
     print(f"  context_length    : {args.context_length}")
-    print(f"  fine_tune_steps   : {args.fine_tune_steps}")
+    print(f"  max_steps         : {args.max_steps}")
     print(f"  peak VRAM (GiB)   : {peak_gib:.1f}")
     print(f"  trial RMSE@120    : {trial.value}")
     print(f"  wall time (s)     : {elapsed:.1f}")

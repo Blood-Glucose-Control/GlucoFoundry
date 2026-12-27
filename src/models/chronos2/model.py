@@ -226,7 +226,7 @@ class Chronos2Forecaster(BaseTimeSeriesFoundationModel):
 
         info_print(
             f"Starting Chronos-2 fine-tuning: "
-            f"{config.fine_tune_steps} steps, lr={config.fine_tune_lr}"
+            f"{config.max_steps} steps, lr={config.learning_rate}"
         )
         # Enable transformers INFO logging so per-step loss/lr lines are visible.
         # AutoGluon suppresses this by default (verbosity < 3); we restore it after.

@@ -287,10 +287,10 @@ class Chronos2Objective:
         trial.set_user_attr("n_val_windows", len(val.item_ids))
         # Training-progress telemetry: how long fine-tuning ran, whether the
         # per-trial time_limit truncated it, and the actual completed steps
-        # (the requested fine_tune_steps is an upper bound the deep configs
+        # (the requested max_steps is an upper bound the deep configs
         # rarely reach before time_limit cuts them off).
         trial.set_user_attr("fit_seconds", round(fit_seconds, 1))
-        trial.set_user_attr("requested_steps", config.fine_tune_steps)
+        trial.set_user_attr("requested_steps", config.max_steps)
         if completed_steps is not None:
             # Actual steps trained (from the recorder), which may exceed the
             # best-validation checkpoint that becomes the final model.
@@ -302,7 +302,7 @@ class Chronos2Objective:
             # Early-stopped iff training halted before the requested budget.
             trial.set_user_attr(
                 "early_stopped",
-                bool(completed_steps and completed_steps < config.fine_tune_steps),
+                bool(completed_steps and completed_steps < config.max_steps),
             )
         if self.time_limit is not None:
             trial.set_user_attr("hit_time_limit", fit_seconds >= 0.9 * self.time_limit)

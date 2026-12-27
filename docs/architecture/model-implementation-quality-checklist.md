@@ -45,9 +45,15 @@ from the base model framework unless there is a documented, necessary exception.
   `model_path`, `interval_mins` (the sampling interval in minutes, never
   `resolution_min`). A model that does not read a setting does not declare
   it. Translate to a backend's own name (e.g. AutoGluon's `lr`)
-  only where the config hands it to that backend. Exception: Chronos-2 keeps
-  AutoGluon's `fine_tune_lr`, `fine_tune_steps` and `fine_tune_batch_size`,
-  and rejects `learning_rate` (#267).
+  only where the config hands it to that backend.
+- Chronos-2 follows this rule; it is not an exception (#267). Its training
+  settings are `learning_rate`, `max_steps` (gradient steps, as in Toto) and
+  `batch_size` (the training batch size). The prediction batch size of the
+  fitted predictor is a separate setting, `eval_batch_size` (as in Toto).
+  `Chronos2Config.get_autogluon_hyperparameters` is the one place they become
+  AutoGluon's `fine_tune_lr`, `fine_tune_steps`, `fine_tune_batch_size` and
+  `batch_size`. A Chronos-2 YAML that uses AutoGluon's `fine_tune_lr`,
+  `fine_tune_steps` or `fine_tune_batch_size` fails.
 - The workflow factory adds no training defaults of its own. A batch size,
   epoch count or learning rate reaches the model only when the YAML or the
   caller gives one; otherwise the model's default applies. Every setting a
@@ -161,8 +167,8 @@ Each model family should have tests covering:
      `experiments/<name>/configs/models/<family>/` (or the
      `templates/experiment/configs/models/<family>/` baseline).
 5. **Field semantics consistency**
-   - parameters with similar names (for example `learning_rate` vs
-     `fine_tune_lr`) are either intentionally distinct and documented, or
+   - parameters with similar names (for example `batch_size` vs
+     `eval_batch_size`) are either intentionally distinct and documented, or
      normalized to one canonical field with tests.
 
 ## 8) PR acceptance checklist (must pass)

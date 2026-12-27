@@ -51,6 +51,19 @@
       "title": "Enable Ensemble",
       "type": "boolean"
     },
+    "eval_batch_size": {
+      "anyOf": [
+        {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Eval Batch Size"
+    },
     "eval_during_fine_tune": {
       "default": true,
       "title": "Eval During Fine Tune",
@@ -74,19 +87,6 @@
       ],
       "default": null,
       "title": "Extra Fine Tune Trainer Kwargs"
-    },
-    "fine_tune_batch_size": {
-      "anyOf": [
-        {
-          "exclusiveMinimum": 0,
-          "type": "integer"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "title": "Fine Tune Batch Size"
     },
     "fine_tune_context_length": {
       "anyOf": [
@@ -140,12 +140,6 @@
       "default": null,
       "title": "Fine Tune Lora Config"
     },
-    "fine_tune_lr": {
-      "default": 1e-05,
-      "exclusiveMinimum": 0.0,
-      "title": "Fine Tune Lr",
-      "type": "number"
-    },
     "fine_tune_mode": {
       "default": "lora",
       "enum": [
@@ -154,12 +148,6 @@
       ],
       "title": "Fine Tune Mode",
       "type": "string"
-    },
-    "fine_tune_steps": {
-      "default": 15000,
-      "exclusiveMinimum": 0,
-      "title": "Fine Tune Steps",
-      "type": "integer"
     },
     "forecast_length": {
       "default": 96,
@@ -202,6 +190,18 @@
       },
       "title": "Known Covariate Cols",
       "type": "array"
+    },
+    "learning_rate": {
+      "default": 1e-05,
+      "exclusiveMinimum": 0.0,
+      "title": "Learning Rate",
+      "type": "number"
+    },
+    "max_steps": {
+      "default": 15000,
+      "exclusiveMinimum": 0,
+      "title": "Max Steps",
+      "type": "integer"
     },
     "min_past": {
       "default": 1,

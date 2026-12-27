@@ -495,11 +495,11 @@ def test_chronos2_schema_reports_field_specific_numeric_error() -> None:
             config_data={
                 "context_length": 128,
                 "forecast_length": 96,
-                "fine_tune_lr": "not-a-number",
+                "learning_rate": "not-a-number",
             },
         )
 
-    assert "fine_tune_lr must be a numeric value" in str(exc_info.value)
+    assert "learning_rate must be a numeric value" in str(exc_info.value)
 
 
 def test_tide_schema_default_parity_matches_model_defaults() -> None:
