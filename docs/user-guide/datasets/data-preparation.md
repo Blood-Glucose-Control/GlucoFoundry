@@ -93,7 +93,7 @@ These columns are computed by the preprocessing pipeline. If the source column i
 | Column                 | Type    | Description                              | Source                        |
 | ---------------------- | ------- | ---------------------------------------- | ----------------------------- |
 | `cob`                  | `float` | Carbohydrates on board in grams          | Derived from `carbohydrate_g` |
-| `carb_availability`    | `float` | Estimated total carbohydrates in blood   | Derived from `carbohydrate_g` |
+| `carb_availability`    | `float` | Carbohydrates in the second gut compartment, in grams (Hovorka model only) | Derived from `carbohydrate_g` |
 | `iob`                  | `float` | Insulin on board in units                | Derived from `dose_units`     |
 | `insulin_availability` | `float` | Insulin in plasma (Hovorka model only)   | Derived from `dose_units`     |
 
@@ -111,6 +111,7 @@ on board. `preprocessing_pipeline` and `create_physiological_features` take
 model does not take raises `ValueError`.
 
 ```python
+from src.data.physiological.carb_model.carb_model import CarbActivationModel
 from src.data.physiological.insulin_model.insulin_model import InsulinActivationModel
 from src.data.preprocessing.pipeline import preprocessing_pipeline
 
@@ -120,7 +121,8 @@ processed = preprocessing_pipeline(patient_id, df)
 # A named preset, or explicit parameters in minutes
 loop = InsulinActivationModel("exponential", preset="loop_rapid_acting_adult")
 custom = InsulinActivationModel("exponential", peak_min=60, dia_min=330)
-processed = preprocessing_pipeline(patient_id, df, insulin_model=loop)
+meals = CarbActivationModel("piecewise_linear", absorption_min=180, delay_min=10)
+processed = preprocessing_pipeline(patient_id, df, insulin_model=loop, carb_model=meals)
 ```
 
 Insulin models (`src/data/physiological/insulin_model/`):
@@ -171,8 +173,27 @@ Things to know when choosing a model:
 - These curves are for rapid-acting insulin. `dose_units` holds bolus and
   rolled-over pump basal; long-acting basal injections need another curve.
 
-Carbohydrate has one model, `hovorka` (two gut compartments with a 40-minute
-time constant, 80% absorbed, followed for 266 minutes).
+Carbohydrate models (`src/data/physiological/carb_model/`):
+
+| Model | Parameters | Source |
+| ----- | ---------- | ------ |
+| `hovorka` (default) | None. `CARB_TMAX = 40` min, 80% absorbed. | Two gut compartments, solved exactly. A meal is followed until less than 1% is on board (266 minutes). |
+| `linear` | `absorption_min`; `delay_min` (default 0). | Constant absorption rate. LoopAlgorithm `LinearAbsorption`. |
+| `piecewise_linear` | `absorption_min`; `delay_min` (default 0). | The rate rises until 15% of the absorption time, holds until 50% and falls to 0. LoopAlgorithm `PiecewiseLinearAbsorption`. |
+| `parabolic` | `absorption_min`; `delay_min` (default 0). | The rate rises to its peak at half the absorption time and falls to 0. GlucoDyn `cob`, and LoopKit 3.0 `ParabolicAbsorption`. |
+
+The curves need an absorption time, because the sources tie it to the meal:
+Loop uses 180 minutes when an entry has none, plus a 10-minute delay, and
+GlucoDyn uses 90, 180 and 240 minutes for high-, medium- and low-GI
+carbohydrate. One absorption time applies to every meal in the data. The
+formulas and links are in `src/data/physiological/carb_model/curves.py`.
+
+- `hovorka` counts 80% of a meal, so COB starts at 0.8 of its grams. The curves
+  count the whole meal, so their COB starts at 1.0 of it.
+- `carb_availability` is the Hovorka model's second gut compartment. With the
+  curves the column is NaN.
+- Loop also adapts absorption to the glucose it observes, and OpenAPS works
+  that way only. Neither is a fixed curve, so neither is offered here.
 
 A dataset loader keeps the defaults; see
 [Activation models and the processed cache](../../cache-system.md#activation-models-and-the-processed-cache)

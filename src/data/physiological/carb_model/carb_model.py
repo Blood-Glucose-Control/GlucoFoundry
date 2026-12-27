@@ -11,8 +11,10 @@ import pandas as pd
 
 from ..kinetics import (
     action_window_min,
+    as_minutes,
     compartment_kernel,
     convolve_dose_series,
+    curve_kernel,
     kernel_length,
     require_regular_grid,
 )
@@ -22,6 +24,7 @@ from .constants import (
     CARB_TMAX,
     COB_COL,
 )
+from .curves import linear_cob, parabolic_cob, piecewise_linear_cob
 
 logger = logging.getLogger(__name__)
 
@@ -43,24 +46,45 @@ CARB_ACTION_WINDOW_MIN = action_window_min(HOVORKA_CARB_RATES)
 
 #: The model used when none is named. Every dataset loader takes it.
 DEFAULT_CARB_MODEL = "hovorka"
+#: The curve models: name -> fraction of a meal on board (see ``curves.py``).
+_CURVES = {
+    "linear": linear_cob,
+    "piecewise_linear": piecewise_linear_cob,
+    "parabolic": parabolic_cob,
+}
 #: Names accepted for a carbohydrate activation model.
-CARB_MODELS = ("hovorka",)
+CARB_MODELS = ("hovorka", *_CURVES)
 
 
 @dataclass(frozen=True)
 class CarbActivationModel:
-    """Which carbohydrate activation model to use, checked.
+    """Which carbohydrate activation model to use, with its parameters checked.
 
-    ``hovorka`` is the only model and takes no parameters.
+    ``hovorka`` takes no parameters. The other models are curves of the
+    fraction of a meal on board (see ``curves.py`` for formulas and sources):
+
+    * ``linear``: absorbed at a constant rate (Loop).
+    * ``piecewise_linear``: the rate rises, holds, then falls (Loop).
+    * ``parabolic``: the rate rises to a peak at half the absorption time and
+      falls (GlucoDyn, and LoopKit 3.0).
+
+    Each curve needs ``absorption_min``, the time a meal takes to be absorbed.
+    ``delay_min`` holds the meal fully on board before the curve starts, as Loop
+    does (10 minutes); it defaults to 0.
 
     Attributes:
         name: One of ``CARB_MODELS``.
+        absorption_min: Minutes a meal takes to be absorbed, not counting the delay.
+        delay_min: Minutes after the meal before absorption starts.
 
     Raises:
-        ValueError: If the name is unknown.
+        ValueError: If the name is unknown, a parameter does not belong to the
+            model, ``absorption_min`` is missing, or a value is out of range.
     """
 
     name: str = DEFAULT_CARB_MODEL
+    absorption_min: float | None = None
+    delay_min: float | None = None
 
     def __post_init__(self) -> None:
         if self.name not in CARB_MODELS:
@@ -68,6 +92,27 @@ class CarbActivationModel:
                 f"Unknown carbohydrate activation model {self.name!r}. "
                 f"Choose one of: {', '.join(CARB_MODELS)}."
             )
+        given = {
+            key: getattr(self, key)
+            for key in ("absorption_min", "delay_min")
+            if getattr(self, key) is not None
+        }
+        if self.name == "hovorka":
+            if given:
+                raise ValueError(
+                    "Carbohydrate activation model 'hovorka' does not take "
+                    f"{', '.join(sorted(given))}; it takes no parameters."
+                )
+            return
+        if "absorption_min" not in given:
+            raise ValueError(
+                f"The {self.name} carbohydrate curve needs absorption_min, the "
+                "minutes a meal takes to be absorbed."
+            )
+        absorption_min = as_minutes("absorption_min", self.absorption_min)
+        delay_min = as_minutes("delay_min", given.get("delay_min", 0.0), zero_ok=True)
+        object.__setattr__(self, "absorption_min", absorption_min)
+        object.__setattr__(self, "delay_min", delay_min)
 
     def identity(self) -> dict[str, str | float]:
         """The name and parameters that fix the curve, as plain values.
@@ -75,14 +120,20 @@ class CarbActivationModel:
         For records that must tell two models apart, such as a processed
         snapshot's manifest.
         """
-        return {"model": self.name}
+        identity: dict[str, str | float] = {"model": self.name}
+        for key in ("absorption_min", "delay_min"):
+            value = getattr(self, key)
+            if value is not None:
+                identity[key] = value
+        return identity
 
 
 def as_carb_model(model: str | CarbActivationModel) -> CarbActivationModel:
     """Return ``model`` as a checked CarbActivationModel; a string is a model name.
 
     Raises:
-        ValueError: If the name is unknown, or ``model`` is neither.
+        ValueError: If the name is unknown, the model needs parameters that a
+            bare name cannot give, or ``model`` is neither.
     """
     if isinstance(model, CarbActivationModel):
         return model
@@ -97,17 +148,27 @@ def as_carb_model(model: str | CarbActivationModel) -> CarbActivationModel:
 class CarbKernels(NamedTuple):
     """Response to one gram of carbohydrate eaten at ``t = 0``, one value per grid time.
 
-    Hovorka kernels cover the grid times before CARB_ACTION_WINDOW_MIN.
+    Hovorka kernels cover the grid times before CARB_ACTION_WINDOW_MIN. Curve
+    kernels run through the first grid time at or after the end of absorption.
 
     Attributes:
-        cob: Carbohydrate on board (grams still to be absorbed; for Hovorka,
-            after the CARB_ABSORPTION fraction).
+        cob: Carbohydrate on board (grams still to be absorbed). Hovorka counts
+            only the CARB_ABSORPTION fraction of a meal; the curves count all
+            of it.
         availability: Carbohydrate in the second gut compartment, in grams
-            (the Hovorka model's ``q2``).
+            (the Hovorka model's ``q2``). None for the curve models, which
+            have no gut compartments.
     """
 
     cob: np.ndarray
-    availability: np.ndarray
+    availability: np.ndarray | None
+
+
+def _read_only(kernels: CarbKernels) -> CarbKernels:
+    for kernel in kernels:
+        if kernel is not None:
+            kernel.flags.writeable = False
+    return kernels
 
 
 @functools.lru_cache(maxsize=64)
@@ -122,10 +183,17 @@ def hovorka_carb_kernels(ts_min: float) -> CarbKernels:
     states = CARB_ABSORPTION * compartment_kernel(
         HOVORKA_CARB_RATES, ts_min, kernel_length(CARB_ACTION_WINDOW_MIN, ts_min)
     )
-    kernels = CarbKernels(cob=states.sum(axis=1), availability=states[:, 1])
-    for kernel in kernels:
-        kernel.flags.writeable = False
-    return kernels
+    return _read_only(CarbKernels(cob=states.sum(axis=1), availability=states[:, 1]))
+
+
+@functools.lru_cache(maxsize=512)
+def _curve_carb_kernels(model: CarbActivationModel, ts_min: float) -> CarbKernels:
+    """Unit-meal kernels of a curve model on a ``ts_min``-minute grid, cached."""
+    absorption_min = model.absorption_min
+    assert absorption_min is not None  # every curve model requires it
+    on_board = functools.partial(_CURVES[model.name], absorption_min=absorption_min)
+    cob = curve_kernel(on_board, absorption_min, ts_min, model.delay_min or 0.0)
+    return _read_only(CarbKernels(cob=cob, availability=None))
 
 
 def carb_kernels(model: str | CarbActivationModel, ts_min: float) -> CarbKernels:
@@ -140,8 +208,10 @@ def carb_kernels(model: str | CarbActivationModel, ts_min: float) -> CarbKernels
     Raises:
         ValueError: If the model is not valid or ``ts_min`` is not positive.
     """
-    as_carb_model(model)  # hovorka is the only model
-    return hovorka_carb_kernels(ts_min)
+    model = as_carb_model(model)
+    if model.name == "hovorka":
+        return hovorka_carb_kernels(ts_min)
+    return _curve_carb_kernels(model, ts_min)
 
 
 def create_cob_and_carb_availability_cols(
@@ -153,17 +223,22 @@ def create_cob_and_carb_availability_cols(
     Add carbohydrate on board (COB_COL) and carbohydrate availability (CARB_AVAIL_COL).
 
     Each non-missing ``carbohydrate_g`` value starts one response of the
-    activation model; overlapping responses add up. The model is linear in the
-    meal size, so the columns are the carbohydrate series convolved with its
-    unit-meal kernels. Missing values contribute nothing. With ``hovorka`` a
-    response lasts CARB_ACTION_WINDOW_MIN.
+    activation model; overlapping responses add up. Every model is linear in the
+    meal size, so the columns are the carbohydrate series convolved with the
+    model's unit-meal kernels. Missing values contribute nothing.
+
+    With the default, ``hovorka``, a response lasts CARB_ACTION_WINDOW_MIN, COB
+    counts the CARB_ABSORPTION fraction of each meal and CARB_AVAIL_COL is the
+    second gut compartment. The curve models (``linear``, ``piecewise_linear``,
+    ``parabolic``) count the whole meal and have no gut compartments, so with
+    them CARB_AVAIL_COL is NaN.
 
     Parameters:
         df (pd.DataFrame): One patient's data with a ``carbohydrate_g`` column, on
             a regular ``ts_min``-minute DatetimeIndex.
         ts_min (int): Grid step in minutes.
         model: The carbohydrate activation model: a name from ``CARB_MODELS``
-            or a CarbActivationModel.
+            or a CarbActivationModel carrying parameters.
 
     Returns:
         pd.DataFrame: A copy of ``df`` with the two columns added.
@@ -175,7 +250,7 @@ def create_cob_and_carb_availability_cols(
     model = as_carb_model(model)
     result_df = df.copy()
     result_df[COB_COL] = 0.0
-    result_df[CARB_AVAIL_COL] = 0.0
+    result_df[CARB_AVAIL_COL] = 0.0 if model.name == "hovorka" else np.nan
 
     if not isinstance(result_df.index, pd.DatetimeIndex):
         raise ValueError("DataFrame must have a datetime index")
@@ -187,5 +262,6 @@ def create_cob_and_carb_availability_cols(
     carbs = result_df["carbohydrate_g"].to_numpy(dtype=float, na_value=np.nan)
     kernels = carb_kernels(model, ts_min)
     result_df[COB_COL] = convolve_dose_series(carbs, kernels.cob)
-    result_df[CARB_AVAIL_COL] = convolve_dose_series(carbs, kernels.availability)
+    if kernels.availability is not None:
+        result_df[CARB_AVAIL_COL] = convolve_dose_series(carbs, kernels.availability)
     return result_df
