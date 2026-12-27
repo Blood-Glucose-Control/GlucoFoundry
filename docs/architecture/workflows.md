@@ -9,6 +9,9 @@ GlucoFoundry's research loop is three **nested** workflows. From the outside in:
 3. **Optuna sweep** — a hyperparameter search that runs the single-model loop
    once per trial and keeps the best configuration.
 
+A study made of many such runs is described in
+[section 4](#4-a-whole-study-stage-by-stage).
+
 The diagrams below are published here from their Mermaid sources in
 `agent_notes/diagrams/` (`*.mmd`), which remain the editable source-of-truth.
 They describe the **experiment-agnostic** toolkit flow; the shipped
@@ -209,3 +212,36 @@ flowchart TD
   reporting.
 - The experiment's summarizer turns completed trials into the best config and a
   leaderboard under `results/`.
+
+## 4. A whole study, stage by stage
+
+A study is many sweeps, trainings and evaluations that build on each other.
+[`src/workflows/study/`](/src/workflows/study) turns them into **stages**, each
+started with its own command, and keeps track of what is done. It knows nothing
+about a particular experiment, a model or a metric.
+
+An experiment provides one function that reads its study config and returns a
+`Study`: the stages in order, each with its **tasks**. A task says
+
+- which `folder` is its own, for its record, its log and its outputs,
+- which `settings` its work depends on, and which tasks it `needs`,
+- what its `work` is, usually a program to run,
+- by which `labels` the command line can select it, such as the model.
+
+The experiment's command hands that function to `src.workflows.study.cli.main`,
+which provides one subcommand per stage and `status`. A stage goes through its
+tasks in order. It skips a finished task, and it does not start a task whose
+needs are not finished; it says which ones. A failed task does not stop the ones
+after it.
+
+| State | Meaning |
+|---|---|
+| finished | It succeeded, its outputs exist, and its settings and inputs have not changed since |
+| running | A process is working on it now (it holds the task's lock) |
+| failed | Its last run ended with an error; the next run of the stage tries again |
+| interrupted | It was stopped, or the machine went down; the next run of the stage starts it again |
+| outdated | It succeeded, but with other settings or inputs. The next run of the stage does it again, except for work that cannot mix old and new, such as a sweep: that waits for a decision |
+| not started | There is no record of it. Deleting a task's folder brings it back to this state |
+
+A task that is started again gets the same folder. Work that can be continued,
+such as a sweep with its trials on disk, continues from there.
