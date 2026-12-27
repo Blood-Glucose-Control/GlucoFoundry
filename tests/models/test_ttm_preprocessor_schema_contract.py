@@ -4,8 +4,6 @@ import numpy as np
 import pandas as pd
 import pytest
 
-pytest.importorskip("tsfm_public")
-
 
 class _UnsupportedSchemaPreprocessor:
     """Minimal stand-in for a preprocessor missing required schema fields."""
