@@ -39,7 +39,9 @@ See the architecture reference in
 GlucoFoundry is forked to run specific experiments, for example:
 
 - **Nocturnal hypoglycemia** — overnight (midnight-anchored) hypoglycemia
-  forecasting (`experiments/nocturnal/`).
+  forecasting (`experiments/nocturnal/`). Its
+  [README](experiments/nocturnal/README.md) goes from the raw data to the final
+  tables and figures.
 - **Metabonet** — general 2-hour-ahead glucose forecasting
   (`experiments/metabonet_2026/`). This recipe targets the external
   [**MetaboNet-Bench**](https://doi.org/10.1177/1932296826144163) benchmark task
