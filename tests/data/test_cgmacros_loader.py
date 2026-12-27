@@ -13,6 +13,7 @@ from src.data.diabetes_datasets.cgmacros.cgmacros import CGMacrosDataLoader
 from src.data.diabetes_datasets.cgmacros.data_cleaner import (
     clean_participant_data,
     load_demographics,
+    process_single_patient_data,
     read_participant_csv,
     recover_real_readings,
 )
@@ -99,6 +100,22 @@ def test_clean_participant_data(tmp_path: Path):
     # Fitbit: HR averaged, activity calories summed over the 5 minutes
     assert out["hr_bpm"].iloc[0] == 70
     assert out["calories"].iloc[0] == pytest.approx(7.5)
+
+
+def test_processing_keeps_missing_fitbit_values_missing(tmp_path: Path):
+    """No Fitbit data in a bin is unknown, not zero, after the pipeline too."""
+    raw = _participant_frame()
+    raw.loc[:59, "Calories (Activity)"] = np.nan  # the first hour
+    path = tmp_path / "CGMacros-001.csv"
+    raw.to_csv(path, index=False)
+    _write_photos(raw, tmp_path)
+
+    _, processed = process_single_patient_data(("cgm_1", read_participant_csv(path)))
+
+    assert processed is not None
+    assert "cob" in processed.columns  # the pipeline ran
+    assert processed["calories"].iloc[:12].isna().all()
+    assert processed["calories"].iloc[12:].notna().all()
 
 
 def test_missing_photos_are_dropped(tmp_path: Path):

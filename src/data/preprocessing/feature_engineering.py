@@ -60,8 +60,8 @@ from ..physiological.insulin_model.insulin_model import (
 )
 from .generic_cleaning import reduce_fp_precision
 from .sampling import (
-    ensure_regular_time_intervals,
     ensure_regular_time_intervals_with_aggregation,
+    regular_grid_interval,
 )
 from .time_processing import get_most_common_time_interval
 
@@ -185,7 +185,7 @@ def create_physiological_features(
 
     This function performs comprehensive feature engineering by:
     1. Validating the DataFrame has a datetime index
-    2. Ensuring regular time intervals by filling gaps in the time series
+    2. Putting the rows on a regular time grid, or checking that they already are
     3. Creating carbs-on-board (COB) and carb availability features from food intake
     4. Creating insulin-on-board (IOB) and insulin availability features from dose data
 
@@ -194,9 +194,10 @@ def create_physiological_features(
                           'carbohydrate_g' (carbs) enables COB calculation,
                           'dose_units' (insulin) enables IOB calculation,
                           'rate' (basal) enables basal rollover.
-        use_aggregation (bool, optional): Whether to use aggregation to ensure regular time intervals.
-                                          If True, will consider all rows within the same regular time interval.
-                                          If False, will only consider the first row within the regular time interval.
+        use_aggregation (bool, optional): If True, put the rows on a regular time grid,
+                                          combining all rows within the same interval.
+                                          If False, the rows must already be on one
+                                          (an error otherwise) and are kept as they are.
         freq_mins (int, optional): Known sampling interval in minutes for aggregation.
                                    If omitted, infer it from consecutive timestamps.
         basal_delivery_type: Type of basal delivery for rollover calculation.
@@ -211,6 +212,7 @@ def create_physiological_features(
     Raises:
         ValueError: If the DataFrame does not have a datetime index
         ValueError: If 'rate' column exists but basal_delivery_type is not provided
+        ValueError: If use_aggregation is False and the rows are not on a regular grid
     """
     if not isinstance(df.index, pd.DatetimeIndex):
         raise ValueError("DataFrame must have a datetime index")
@@ -222,8 +224,9 @@ def create_physiological_features(
             df, freq_mins=freq_mins
         )
     else:
-        logger.info("\tEnsuring regular time intervals...")
-        df, freq = ensure_regular_time_intervals(df)
+        freq = regular_grid_interval(df)
+        logger.info(f"\tRows are on a regular {freq}-minute grid")
+        df = df.copy()  # the features are added as columns below
 
     # Conditionally apply basal rollover (requires both dose_units and rate columns)
     if (
