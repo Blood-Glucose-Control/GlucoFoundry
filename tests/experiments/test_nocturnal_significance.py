@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from experiments.nocturnal._old_runs import OldRunError
 from experiments.nocturnal.significance import (
     SubgroupReport,
     clustered_metric_cis,
@@ -245,7 +246,9 @@ def test_load_episode_metrics_reads_and_skips(tmp_path) -> None:
     r1 = tmp_path / "run1"
     r1.mkdir()
     (r1 / "results_summary.json").write_text(
-        json.dumps({"model": "A", "dataset": "d1", "overall_rmse": 1.0})
+        json.dumps(
+            {"model": "A", "dataset": "d1", "input_set": "glucose", "overall_rmse": 1.0}
+        )
     )
     pd.DataFrame(
         {
@@ -259,7 +262,7 @@ def test_load_episode_metrics_reads_and_skips(tmp_path) -> None:
     r2 = tmp_path / "run2"
     r2.mkdir()
     (r2 / "results_summary.json").write_text(
-        json.dumps({"model": "B", "dataset": "d1"})
+        json.dumps({"model": "B", "dataset": "d1", "input_set": "glucose"})
     )
     pd.DataFrame(
         {"patient_id": ["p1", "p2"], "anchor": ["e0", "e0"], "rmse": [2.0, 2.2]}
@@ -269,7 +272,7 @@ def test_load_episode_metrics_reads_and_skips(tmp_path) -> None:
     r3 = tmp_path / "run3"
     r3.mkdir()
     (r3 / "results_summary.json").write_text(
-        json.dumps({"model": "C", "dataset": "d1"})
+        json.dumps({"model": "C", "dataset": "d1", "input_set": "glucose"})
     )
 
     out = load_episode_metrics([r1, r2, r3], metric="rmse")
@@ -278,11 +281,58 @@ def test_load_episode_metrics_reads_and_skips(tmp_path) -> None:
     assert len(out) == 4
 
 
+def test_load_episode_metrics_refuses_run_without_input_set(tmp_path) -> None:
+    """A run from before ``input_set`` is not pooled with the glucose arm, and
+    is not left out either: it stops the load."""
+    runs = []
+    for name, summary in (
+        ("new", {"model": "A", "dataset": "d1", "input_set": "glucose"}),
+        ("old", {"model": "A", "dataset": "d1"}),
+    ):
+        run = tmp_path / name
+        run.mkdir()
+        (run / "results_summary.json").write_text(json.dumps(summary))
+        pd.DataFrame(
+            {"patient_id": ["p1"], "anchor": ["e0"], "rmse": [1.0]}
+        ).to_parquet(run / "episodes.parquet")
+        runs.append(run)
+
+    with pytest.raises(OldRunError, match="input_set") as error:
+        load_episode_metrics(runs, metric="rmse")
+
+    assert str(runs[1]) in str(error.value)
+
+
+def test_run_without_model_or_dataset_is_skipped_as_missing_labels(tmp_path) -> None:
+    """Such a summary is damaged, not old, so the run is left out and listed."""
+    from experiments.nocturnal.significance import _load_episode_metrics_with_skips
+
+    runs = []
+    for name, summary in (
+        ("no_dataset", {"model": "A"}),
+        ("no_model", {"dataset": "d1", "input_set": "glucose"}),
+    ):
+        run = tmp_path / name
+        run.mkdir()
+        (run / "results_summary.json").write_text(json.dumps(summary))
+        pd.DataFrame(
+            {"patient_id": ["p1"], "anchor": ["e0"], "rmse": [1.0]}
+        ).to_parquet(run / "episodes.parquet")
+        runs.append(run)
+
+    _, skipped = _load_episode_metrics_with_skips(
+        runs, metric="rmse", include_demographics=False
+    )
+
+    reasons = {Path(row["run_id"]).name: row["reason"] for row in skipped}
+    assert reasons == {"no_dataset": "missing_labels", "no_model": "missing_labels"}
+
+
 def test_load_episode_metrics_skips_malformed_run(tmp_path) -> None:
     good = tmp_path / "good"
     good.mkdir()
     (good / "results_summary.json").write_text(
-        json.dumps({"model": "A", "dataset": "d1"})
+        json.dumps({"model": "A", "dataset": "d1", "input_set": "glucose"})
     )
     pd.DataFrame({"patient_id": ["p1"], "anchor": ["e0"], "rmse": [1.0]}).to_parquet(
         good / "episodes.parquet"
@@ -306,7 +356,8 @@ def _write_episode_run(
 ) -> None:
     run.mkdir()
     (run / "results_summary.json").write_text(
-        json.dumps({"model": model, "dataset": "d1"}), encoding="utf-8"
+        json.dumps({"model": model, "dataset": "d1", "input_set": "glucose"}),
+        encoding="utf-8",
     )
     pd.DataFrame(rows).to_parquet(run / "episodes.parquet")
 

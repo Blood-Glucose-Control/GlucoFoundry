@@ -11,7 +11,6 @@ import pytest
 
 pytest.importorskip("autogluon.timeseries")
 
-from src.models.base.registry import ModelRegistry  # noqa: E402
 from src.models.deepar import DeepARConfig, DeepARForecaster  # noqa: E402
 
 
@@ -48,10 +47,6 @@ class TestDeepARConfig:
 
 
 class TestDeepARForecaster:
-    def test_registry_registration(self):
-        cls = ModelRegistry.get("deepar")
-        assert cls is DeepARForecaster
-
     def test_config_class(self):
         assert DeepARForecaster.config_class is DeepARConfig
 

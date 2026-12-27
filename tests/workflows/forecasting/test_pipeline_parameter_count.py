@@ -24,9 +24,6 @@ def _manifest_compute(tmp_path: Path, monkeypatch, skip_steps: str) -> dict:
     run_dir.mkdir()
     (run_dir / "model.pt").write_text("checkpoint")
     monkeypatch.setattr(pipeline, "_is_existing_run_directory", lambda _p: True)
-    monkeypatch.setattr(
-        pipeline.ModelFactory, "create_finetune_config", lambda **_k: object()
-    )
     monkeypatch.setattr(pipeline, "step6_load_checkpoint", lambda **_k: _Loaded())
     args = pipeline.build_cli_parser().parse_args(
         [
