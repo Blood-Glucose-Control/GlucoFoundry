@@ -12,16 +12,16 @@ CGM, food logs and wearable signals from adults at risk of prediabetes, collecte
 
 ## Download Instructions
 
-The loader downloads the files it needs from PhysioNet the first time it runs and checks their SHA-256. What it downloads depends on the `wristband` option:
+The loader downloads the files it needs from PhysioNet the first time it runs and checks their SHA-256. What it downloads depends on the `heart_rate` option:
 
 | Option | Files | Download size |
 |---|---|---|
 | default | 29: glucose and food log of 14 participants, `Demographics.csv` | 2.2 MB |
-| `wristband=True` | the same 29, plus 14 heart rate files (`HR_0NN.csv`) | 2.2 MB + 222 MB |
+| `heart_rate=True` | the same 29, plus 14 heart rate files (`HR_0NN.csv`) | 2.2 MB + 222 MB |
 
 The full project is about 34 GB because of the wristband signals, so avoid downloading all of it.
 
-PhysioNet is slow: in December 2026 it sent 0.2 to 0.3 MB per second, so the heart rate files took about 15 minutes. A download that is interrupted is not started again. The bytes received stay in `cache/data/big_ideas/partial-downloads/`, and the next run asks PhysioNet for the rest and checks the SHA-256 of the whole file.
+PhysioNet is slow: in December 2026 it sent 0.1 to 0.3 MB per second, so allow 15 to 40 minutes for the heart rate files. A download that is interrupted is not started again. The bytes received stay in `cache/data/big_ideas/partial-downloads/`, and the next run asks PhysioNet for the rest and checks the SHA-256 of the whole file.
 
 To add the files by hand, get them from https://physionet.org/content/big-ideas-glycemic-wearable/1.1.3/ and keep this structure:
 
@@ -31,7 +31,7 @@ cache/data/big_ideas/raw/
     001/
         Dexcom_001.csv
         Food_Log_001.csv
-        HR_001.csv          (only for wristband=True)
+        HR_001.csv          (only for heart_rate=True)
     ...
     014/
 ```
@@ -47,15 +47,15 @@ loader = get_loader("big_ideas", use_cached=True)
 data = loader.processed_data  # dict[patient_id, DataFrame]
 ```
 
-With the wristband signals:
+With the wristband heart rate:
 
 ```python
 from src.data.diabetes_datasets.big_ideas.big_ideas import BigIdeasDataLoader
 
-loader = BigIdeasDataLoader(wristband=True)
+loader = BigIdeasDataLoader(heart_rate=True)
 ```
 
-`get_loader` has no argument for this option, so it always returns the frames without the wristband columns.
+`get_loader` has no argument for this option, so it always returns the frames without `hr_bpm`.
 
 ## Output Columns
 
@@ -66,7 +66,7 @@ loader = BigIdeasDataLoader(wristband=True)
 | bg_mM | Glucose (mmol/L), converted from mg/dL |
 | carbohydrate_g | Logged carbohydrates (g), 0 between meals |
 | msg_type | `ANNOUNCE_MEAL` on rows with logged food, including items with 0 g |
-| hr_bpm | Only with `wristband=True`. Mean wristband heart rate (beats per minute) around the mark; NaN where the wristband recorded nothing |
+| hr_bpm | Only with `heart_rate=True`. Mean wristband heart rate (beats per minute) around the mark; NaN where the wristband recorded nothing |
 | cob, carb_availability | Derived from `carbohydrate_g` |
 | iob, insulin_availability | Always NaN (no insulin data) |
 | hour_sin, hour_cos | Time of day |
@@ -84,7 +84,7 @@ loader = BigIdeasDataLoader(wristband=True)
 
 ## Wristband signals
 
-Each participant wore an Empatica E4 wristband during the glucose recording. `BigIdeasDataLoader(wristband=True)` adds its signals to the 5-minute grid. Without the option the loader downloads and returns exactly what it did before the option existed.
+Each participant wore an Empatica E4 wristband during the glucose recording. `BigIdeasDataLoader(heart_rate=True)` adds its heart rate to the 5-minute grid. Without the option the loader downloads and returns exactly what it did before the option existed.
 
 | Signal | Source file | Source rate | Column | Reduction to the 5-minute grid |
 |---|---|---|---|---|
@@ -97,9 +97,9 @@ Each participant wore an Empatica E4 wristband during the glucose recording. `Bi
 
 ### Files are needed once
 
-The reduced signals are stored in `cache/data/big_ideas/interim/wristband_5min_v1/` (one small Parquet file per participant and signal, 0.5 MB in total). A source file is downloaded and read only when its reduced file is missing. Once the reduced files exist you can delete the `HR_0NN.csv` files from `raw/`; the loader will not ask for them again, also when it rebuilds the processed cache.
+The reduced signals are stored in `cache/data/big_ideas/interim/wristband_5min_v1/` (one small Parquet file per participant and signal, 0.4 MB in total). A source file is downloaded and read only when its reduced file is missing. Once the reduced files exist you can delete the `HR_0NN.csv` files from `raw/`; the loader will not ask for them again, also when it rebuilds the processed cache.
 
-A processed cache built with the option also serves a loader without it (the wristband columns are dropped). A processed cache built without the option is rebuilt the first time a loader asks for the wristband.
+A processed cache built with the option also serves a loader without it (`hr_bpm` is dropped). A processed cache built without the option is rebuilt the first time a loader asks for heart rate.
 
 ### Coverage
 

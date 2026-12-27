@@ -4,8 +4,9 @@
 """
 Empatica E4 wristband signals of the BIG IDEAs dataset, on the 5-minute grid.
 
-The wristband files are large and optional (``BigIdeasDataLoader(wristband=True)``).
-Each signal is one CSV per participant ``NNN`` with a time on every row:
+The wristband files are large, so the loader reads a signal only when asked to
+(``BigIdeasDataLoader(heart_rate=True)``). Each signal is one CSV per participant
+``NNN`` with a time on every row:
 
 - ``NNN/HR_NNN.csv``: heart rate (beats per minute), one row per second. The
   header is ``datetime, hr``. Participant 001's times are ``M/D/YY H:MM``, cut
@@ -20,7 +21,7 @@ import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Sequence
 
 import numpy as np
 import pandas as pd
@@ -107,10 +108,6 @@ HEART_RATE = WristbandSignal(
     reduce_file=lambda path: reduce_heart_rate(read_heart_rate_csv(path)),
 )
 
-#: The signals ``wristband=True`` adds, in column order.
-SIGNALS: tuple[WristbandSignal, ...] = (HEART_RATE,)
-WRISTBAND_COLUMNS: tuple[str, ...] = tuple(signal.column for signal in SIGNALS)
-
 
 def _write_reduced(series: pd.Series, path: Path, column: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -146,9 +143,12 @@ def load_reduced_signal(
 
 
 def load_wristband(
-    participant: int, raw_path: Path, interim_path: Path
+    signals: Sequence[WristbandSignal],
+    participant: int,
+    raw_path: Path,
+    interim_path: Path,
 ) -> pd.DataFrame:
-    """One participant's wristband signals: a column per signal on 5-minute marks.
+    """One participant's ``signals``: a column for each, on 5-minute marks.
 
     A mark is present if any signal has a value on it.
     """
@@ -157,6 +157,6 @@ def load_wristband(
             signal.column: load_reduced_signal(
                 signal, participant, raw_path, interim_path
             )
-            for signal in SIGNALS
+            for signal in signals
         }
     )

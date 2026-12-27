@@ -21,7 +21,6 @@ from src.data.diabetes_datasets.big_ideas.data_cleaner import (
 from src.data.diabetes_datasets.big_ideas.wristband import (
     HEART_RATE,
     REDUCED_DIRNAME,
-    SIGNALS,
     read_heart_rate_csv,
     reduce_heart_rate,
 )
@@ -185,14 +184,14 @@ def test_option_downloads_the_wristband_files_of_the_included_participants(
 ):
     # Nothing is fetched by the stand-in, so reading the first file fails
     with pytest.raises(FileNotFoundError):
-        BigIdeasDataLoader(use_cached=False, wristband=True)
+        BigIdeasDataLoader(use_cached=False, heart_rate=True)
 
     assert [file.path for file in downloads] == ["001/HR_001.csv"]
     assert downloads[0].url == (
         "https://physionet.org/files/big-ideas-glycemic-wearable/1.1.3/001/HR_001.csv"
     )
     # 015 and 016 are excluded from the loader, so their files are never asked for
-    paths = {s.remote_file(n).path for s in SIGNALS for n in PARTICIPANTS}
+    paths = {HEART_RATE.remote_file(n).path for n in PARTICIPANTS}
     assert paths == {f"{n:03d}/HR_{n:03d}.csv" for n in range(1, 15)}
 
 
@@ -202,7 +201,7 @@ def test_option_adds_the_signals_on_the_grid(
     raw = cache.get_absolute_path_by_type("big_ideas", "raw")
     _write_wristband(raw)
 
-    loader = BigIdeasDataLoader(use_cached=False, wristband=True)
+    loader = BigIdeasDataLoader(use_cached=False, heart_rate=True)
     plain = BigIdeasDataLoader(use_cached=False)
 
     assert downloads == []
@@ -225,11 +224,11 @@ def test_raw_wristband_files_are_needed_only_once(
     raw = cache.get_absolute_path_by_type("big_ideas", "raw")
     interim = cache.get_absolute_path_by_type("big_ideas", "interim")
     _write_wristband(raw)
-    first = BigIdeasDataLoader(use_cached=False, wristband=True)
+    first = BigIdeasDataLoader(use_cached=False, heart_rate=True)
     for number in PARTICIPANTS:
         (raw / HEART_RATE.source_path(number)).unlink()
 
-    again = BigIdeasDataLoader(use_cached=False, wristband=True)
+    again = BigIdeasDataLoader(use_cached=False, heart_rate=True)
 
     assert downloads == []
     assert sorted(p.name for p in (interim / REDUCED_DIRNAME).iterdir()) == [
@@ -245,7 +244,7 @@ def test_cache_built_with_the_option_serves_a_loader_without_it(
 ):
     plain = BigIdeasDataLoader(use_cached=False)
     _write_wristband(cache.get_absolute_path_by_type("big_ideas", "raw"))
-    BigIdeasDataLoader(use_cached=False, wristband=True)
+    BigIdeasDataLoader(use_cached=False, heart_rate=True)
     snapshot = cache.current_snapshot("big_ideas")
 
     cached = BigIdeasDataLoader(use_cached=True)
@@ -264,11 +263,11 @@ def test_cache_built_without_the_option_is_rebuilt_for_a_loader_with_it(
     BigIdeasDataLoader(use_cached=False)
     _write_wristband(cache.get_absolute_path_by_type("big_ideas", "raw"))
 
-    loader = BigIdeasDataLoader(use_cached=True, wristband=True)
-    cached = BigIdeasDataLoader(use_cached=True, wristband=True)
+    loader = BigIdeasDataLoader(use_cached=True, heart_rate=True)
+    cached = BigIdeasDataLoader(use_cached=True, heart_rate=True)
 
     snapshot = cache.current_snapshot("big_ideas")
-    assert snapshot is not None and snapshot.extra == {"wristband": True}
+    assert snapshot is not None and snapshot.extra == {"wristband_columns": ["hr_bpm"]}
     assert loader.processed_data is not None and cached.processed_data is not None
     assert loader.processed_data["big_2"]["hr_bpm"].notna().sum() == 3
     for patient_id, frame in loader.processed_data.items():
