@@ -4,7 +4,7 @@ This page lists the CGM datasets the group has surveyed for people **without typ
 diabetes**: type 2 diabetes, prediabetes and no diabetes. It records what each one
 holds, how to get it, and whether GlucoFoundry can load it yet.
 
-- **7 have a loader**, 4 have a loader planned and
+- **8 have a loader**, 3 have a loader planned and
   5 need a decision first.
 - The type 1 datasets GlucoFoundry loads are not listed here. See
   [Supported Datasets](data-preparation.md#supported-datasets).
@@ -33,6 +33,7 @@ holds, how to get it, and whether GlucoFoundry can load it yet.
 | **CGMND**<br>Shah et al. 2019, USA | loader [`shah_2019`](https://github.com/Blood-Glucose-Control/GlucoFoundry/tree/main/src/data/diabetes_datasets/shah_2019) | 153 | — | — | 153 | Dexcom G6 | 5 min | up to 10 days, blinded (mean 8 days) | Registered download |
 | **Colás 2019**<br>Colás et al. 2019, Spain | loader [`colas_2019`](https://github.com/Blood-Glucose-Control/GlucoFoundry/tree/main/src/data/diabetes_datasets/colas_2019) | 208 | — | — | — | Medtronic MiniMed iPro | 5 min | ≥24 hours (48 hours in 191 of 208) | Open download |
 | **Hall 2018 (Glucotypes)**<br>Hall et al. 2018, USA | loader [`hall_2018`](https://github.com/Blood-Glucose-Control/GlucoFoundry/tree/main/src/data/diabetes_datasets/hall_2018) | 57 | 5 | 14 | 38 | Dexcom G4 | 5 min | 2-4 weeks | Open download |
+| **ShanghaiT2DM**<br>Zhao et al. 2023, China | loader [`shanghai_t2dm`](https://github.com/Blood-Glucose-Control/GlucoFoundry/tree/main/src/data/diabetes_datasets/shanghai_t2dm) | 100 | 100 | — | — | Abbott FreeStyle Libre H | 15 min | 3-14 days per recording period | Open download |
 | **Sugimoto 2025**<br>Sugimoto et al. 2025, Japan | loader [`sugimoto_2025`](https://github.com/Blood-Glucose-Control/GlucoFoundry/tree/main/src/data/diabetes_datasets/sugimoto_2025) | 64 | — | — | — | Medtronic iPro | 5 min | minimum 72 hours | Open download |
 
 ### BIG IDEAs Lab
@@ -93,6 +94,16 @@ holds, how to get it, and whether GlucoFoundry can load it yet.
 - **Licence or terms:** Creative Commons Attribution 4.0 International Public License
 - **Survey notes:** Use CGM data to classify patients into "gluco-types" (groups that have different glycemic responses) to identify heterogeneity within patients
 
+### ShanghaiT2DM
+
+*Chinese diabetes datasets for data-driven machine learning (ShanghaiT2DM)*. Zhao et al. 2023. [paper](https://doi.org/10.1038/s41597-023-01940-7) · [data](https://doi.org/10.6084/m9.figshare.20444397.v3)
+
+- **Cohort:** Inclusion: 100 adults >18 years with diagnosed type 2 diabetes. Exclusion: alcohol or drug abuse
+- **Other data collected:** Age, sex, height, weight, BMI, smoking and drinking history, diabetes duration, complications, comorbidities, hypoglycemia events, medications; Fasting and 2-hour postprandial glucose, C-peptide and insulin; HbA1c, glycated albumin, lipid panel, kidney function, fingerstick capillary glucose, blood ketone; Food logs with self-reported times and weighed food intake
+- **Licence or terms:** None stated on the figshare record. The paper is CC BY 4.0 and says the datasets were made publicly available for research purposes
+- **Survey notes:** Develop a publicly available dataset of CGM data from T1DM and T2DM patients in real life.
+- **From the loader:** The loader returns all 100 patients, with the 109 recording periods kept as stretches of one series per patient. It loads glucose, meal times, pump boluses and short- or rapid-acting insulin injections, and sex, age, BMI, diabetes duration and HbA1c. Long-acting and premixed insulin, pump basal rates, capillary glucose, ketones, tablets and the food text are not loaded yet. The authors uploaded the archive to figshare twice; the later upload has 175 more readings in two tables, and the loader reads either. The same archive holds ShanghaiT1DM (12 patients), which this loader does not return.
+
 ### Sugimoto 2025
 
 *Improved detection of decreased glucose handling capacities via continuous glucose monitoring-derived indices*. Sugimoto et al. 2025. [paper](https://www.nature.com/articles/s43856-025-00819-5) · [data](https://zenodo.org/records/15067145)
@@ -109,20 +120,9 @@ Each of these has an issue describing the loader to write.
 
 | Dataset | Tracking | Total | T2D | Prediabetes | No diabetes | CGM device | Interval | Wear | Access |
 |---|---|---|---|---|---|---|---|---|---|
-| **ShanghaiT2DM**<br>Zhao et al. 2023, China | [#213](https://github.com/Blood-Glucose-Control/GlucoFoundry/issues/213) | 100 | 100 | — | — | Abbott FreeStyle Libre H | 15 min | 3-14 days | Open download |
 | **CGMND young children**<br>DuBose et al. 2022, USA | [#271](https://github.com/Blood-Glucose-Control/GlucoFoundry/issues/271) | 39 | — | — | 39 | Dexcom G6 Pro | 5 min | up to 10 days, blinded | Registered download |
 | **AI-READI**<br>Owsley et al. 2025, USA | [#273](https://github.com/Blood-Glucose-Control/GlucoFoundry/issues/273) | 4048 | — | — | 1191 | Dexcom G6 | 5 min | up to 10 days, blinded | Registered download |
 | **mcPHASES**<br>Lin et al. 2026, Canada | [#274](https://github.com/Blood-Glucose-Control/GlucoFoundry/issues/274) | 42 | — | — | 42 | Dexcom G6 | 5 min | 3 months (January-April 2022) | Controlled application |
-
-### ShanghaiT2DM
-
-*Chinese diabetes datasets for data-driven machine learning (ShanghaiT2DM)*. Zhao et al. 2023. [paper](https://doi.org/10.1038/s41597-023-01940-7) · [data](https://doi.org/10.6084/m9.figshare.20444397)
-
-- **Cohort:** Inclusion: 100 adults >18 years with diagnosed type 2 diabetes. Exclusion: alcohol or drug abuse
-- **Other data collected:** Age, sex, height, weight, BMI, smoking and drinking history, diabetes duration, complications, comorbidities, hypoglycemia events, medications; Fasting and 2-hour postprandial glucose, C-peptide and insulin; HbA1c, glycated albumin, lipid panel, kidney function, fingerstick capillary glucose, blood ketone; Food logs with self-reported times and weighed food intake
-- **Licence or terms:** Creative Commons Attribution 4.0 International Public License
-- **Survey notes:** Develop a publicly available dataset of CGM data from T1DM and T2DM patients in real life.
-- **From the issue:** The figshare record states no licence, and scripted downloads are blocked. The archive also holds ShanghaiT1DM (12 patients).
 
 ### CGMND young children
 
