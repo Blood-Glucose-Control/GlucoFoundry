@@ -21,7 +21,7 @@ The loader downloads the files it needs from PhysioNet the first time it runs an
 
 The full project is about 34 GB because of the wristband signals, so avoid downloading all of it.
 
-PhysioNet is slow: in December 2026 it sent 0.1 to 0.3 MB per second, so allow 15 to 40 minutes for the heart rate files. A download that is interrupted is not started again. The bytes received stay in `cache/data/big_ideas/partial-downloads/`, and the next run asks PhysioNet for the rest and checks the SHA-256 of the whole file.
+PhysioNet is slow: in December 2026 it sent about 0.2 MB per second, and the heart rate files took 18 minutes. A download that is interrupted is not started again. The bytes received stay in `cache/data/big_ideas/partial-downloads/`, and the next run asks PhysioNet for the rest and checks the SHA-256 of the whole file.
 
 To add the files by hand, get them from https://physionet.org/content/big-ideas-glycemic-wearable/1.1.3/ and keep this structure:
 
