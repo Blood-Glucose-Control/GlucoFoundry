@@ -44,8 +44,8 @@ You need Linux, an NVIDIA GPU, and Python 3.12 (and 3.11 for TimeGrad).
 | Their processed caches | 0.3 GB |
 | The five model environments | 4 to 7 GB each, 26 GB together |
 | Pretrained weights, in the Hugging Face cache | 2.5 GB |
-| Trained models | @@TRAINED@@ |
-| Everything else | @@RESULTS@@ |
+| Trained models | up to 10 GB for TimesFM, up to 100 MB for each other one |
+| Everything else the study writes | about 10 GB, almost all of it forecasts |
 
 The study writes to `experiments/nocturnal/results/` and
 `experiments/nocturnal/trained_models/`. Git ignores both. To keep them on
@@ -128,7 +128,20 @@ At the end it says how many are finished. Its exit code is 0 only if all are.
 **`status`** shows where the study stands:
 
 ```text
-@@STATUS@@
+study smoke
+
+stage         tasks     finished      running       failed  interrupted     outdated  not started
+prepare          15           15            -            -            -            -            -
+tune             19            3            -            -            1            -           15
+export           19            -            -            -            -            -           19
+retrain          19            -            -            -            -            -           19
+evaluate         76            -            -            -            -            -           76
+analyse          13            -            -            -            -            -           13
+
+interrupted: tune deepar/glucose (started 2026-12-27T19:03:33+00:00 and was stopped)
+    log: .../results/studies/smoke/tune/deepar/glucose/log.txt
+
+next stage: tune
 ```
 
 | State | What it means | What to do |
@@ -144,6 +157,10 @@ At the end it says how many are finished. Its exit code is 0 only if all are.
 the same command again. That is all there is to resuming, for every stage. At
 most the task that was running starts from its beginning; a search keeps its
 finished trials.
+
+**Long runs.** A stage runs in your shell and ends with it. Start it inside `tmux`,
+or in the background with `nohup ... &`, so that it goes on when your connection
+drops. A background command is stopped with `kill <pid>`.
 
 **Split the work.** A stage can be limited to some of its tasks:
 
@@ -172,9 +189,9 @@ on it as outdated.
 
 ## The stages
 
-Times are for one GPU @@GPU@@. For the real study there are no measured times:
-GlucoFoundry only runs the smoke study. Each stage below says how to work out
-yours.
+The times below were measured with the smoke study, on one RTX PRO 6000 in a
+machine that was doing other work too. Nobody has run the real study yet, so
+there are no times for it; each stage says how to work out yours.
 
 ### 1. `prepare`
 
@@ -190,6 +207,7 @@ python -m experiments.nocturnal.study prepare --config $STUDY
   insulin on board (IOB) and carbohydrates on board (COB) are known.
 - **Worked if:** it ends with `16 finished` (smoke: `15 finished`). Look at the
   `data.json` files: are the numbers of people what you expect?
+- **Resume:** start it again.
 - **Takes:** 1 to 3 minutes per dataset the first time, under a minute per model.
   No GPU.
 
@@ -240,6 +258,7 @@ python -m experiments.nocturnal.study export --config $STUDY
   `model.provenance.json` with the trial it comes from and what the search cost.
 - **Worked if:** every search has a `model.yaml`. Its first lines name the trial
   and its score.
+- **Resume:** start it again.
 - **Takes:** seconds. No GPU.
 
 ### 4. `retrain`
@@ -292,7 +311,12 @@ python -m experiments.nocturnal.study evaluate --config $STUDY --gpu 0
   (`forecasts.npz`), the scores of each night (`episodes.parquet`) and a summary
   (`results_summary.json`).
 - **Worked if:** all runs are finished (552; smoke: 76).
-- **Takes:** @@EVALTIME@@
+- **Resume:** start it again. A run that was stopped is done again from its
+  beginning.
+- **Takes:** smoke: about half a minute per run. A single run on the full holdout
+  took 2 minutes for Brown 2019 and 8 for Aleppo 2017, the largest, with TFT. So
+  count on one to three days for all 552 runs, and more for TimeGrad, which draws
+  many samples step by step. Disk: about 15 MB per run.
 
 The runs that start at midnight come first, for all models. They are enough for
 every table and figure but `anchors`, so you can already analyse them. To do only
@@ -317,7 +341,8 @@ python -m experiments.nocturnal.study analyse --config $STUDY
 - **Worked if:** it ends with `13 finished`: eight analyses and five figures.
   Every analysis also writes a `notes.json`; read it for what was left out and
   why. A figure without data is not drawn, and its log says so.
-- **Takes:** seconds for the smoke study, minutes for the real one. No GPU.
+- **Resume:** start it again.
+- **Takes:** a minute for the smoke study, some minutes for the real one. No GPU.
 
 ## The final tables and figures
 
