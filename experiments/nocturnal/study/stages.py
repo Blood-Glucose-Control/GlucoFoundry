@@ -420,7 +420,9 @@ class NocturnalStages:
                 command += ["--checkpoint", checkpoint]
                 env["PARENT_RUN_ID"] = training
             _run_with_manifest(attempt, run_dir, command, env)
-            return Result({"run_id": run_id}, {"run": run_dir})
+            summary = run_dir / "results_summary.json"
+            nights = json.loads(summary.read_text(encoding="utf-8"))["total_episodes"]
+            return Result({"run_id": run_id, "nights": nights}, {"run": run_dir})
 
         return Task(
             stage="evaluate",
@@ -472,6 +474,13 @@ class NocturnalStages:
         ]
 
         def work(attempt: Attempt) -> Result:
+            # Such as the meal anchor in a dataset without carbohydrate data.
+            empty = [task for task in needs if not attempt.values(task)["nights"]]
+            for task in empty:
+                attempt.log.write(f"left out: no valid night in {task.name}\n")
+            scored = [task for task in needs if task not in empty]
+            if not scored:
+                raise TaskError("no evaluation has a valid night")
             tables = _emptied(self.config.results / "tables" / analysis)
             flags = [
                 part
@@ -481,7 +490,7 @@ class NocturnalStages:
             attempt.run(
                 [sys.executable, "-m", "experiments.nocturnal.analyse", analysis]
                 + ["--output-dir", tables, *flags]
-                + [attempt.output(needed, "run") for needed in needs]
+                + [attempt.output(needed, "run") for needed in scored]
             )
             return Result(outputs={"tables": tables})
 

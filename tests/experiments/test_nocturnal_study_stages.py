@@ -63,6 +63,8 @@ class Programs:
             optuna.trial.TrialState.FAIL,
         ]
         self.data = "content 1"
+        #: Datasets without a night that starts at an anchor.
+        self.empty: set[tuple[str, str]] = set()
 
     def run(self, *commands, env=None) -> None:
         for command in commands:
@@ -95,6 +97,10 @@ class Programs:
                 raise TaskError("the program ended with exit code 1")
             if module == "src.workflows.forecasting.pipeline":
                 (out / "model.pt").touch()
+            else:
+                night = (_value(argv, "--dataset"), _value(argv, "--anchor"))
+                summary = {"total_episodes": 0 if night in self.empty else 5}
+                (out / "results_summary.json").write_text(json.dumps(summary))
 
     def _sweep(self, config_path: Path) -> None:
         config = {**SPEC.default_config, **yaml.safe_load(config_path.read_text())}
@@ -276,6 +282,20 @@ def test_only_the_anchor_analysis_gets_every_anchor(bench: Bench) -> None:
     assert len(runs["anchors"]) == 12
     assert len(runs["models"]) == 6
     assert all("/0000/" in run for run in runs["models"])
+
+
+def test_evaluations_without_a_night_are_left_out(bench: Bench) -> None:
+    bench.programs.empty = {("brown_2019", "23:00")}
+    bench.run_all()
+    bench.config["analysis"]["n_boot"] = 50
+    bench.write()
+    bench.run("analyse", "--analysis", "anchors")
+    ((argv, _),) = bench.programs.of("nocturnal.analyse")
+    runs = [part for part in argv if "/run_" in part]
+    assert len(runs) == 9
+    assert not [run for run in runs if "/brown_2019/2300/" in run]
+    log = (bench.task("analyse", "anchors").folder / "log.txt").read_text()
+    assert "no valid night in chronos2/iob/brown_2019/2300" in log
 
 
 def test_midnight_alone_is_enough_for_most_tables_and_figures(bench: Bench) -> None:
