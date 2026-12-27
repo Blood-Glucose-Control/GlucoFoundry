@@ -405,8 +405,8 @@ carbohydrate covariates add to each model. It compares each covariate run
 means the covariates help.
 
 ```bash
-python -m experiments.nocturnal.covariate_uplift RUN_DIR... \
-  --output-dir reports/covariate_uplift --episode-metric wql
+python -m experiments.nocturnal.analyse covariates RUN_DIR... \
+  --output-dir reports/covariate_uplift
 ```
 
 **Pairing.** Arms are matched on model, regime and dataset. The regime
@@ -418,7 +418,7 @@ with one `--episode-context-length` so the sets match. Arms with different
 forecast lengths are skipped as `horizon_mismatch`.
 
 **Coverage gate.** A covariate arm is analysed only when at least
-`--min-covariate-coverage` (default 0.8) of its episodes had every configured
+`min_covariate_coverage` (default 0.8) of its episodes had every configured
 covariate observed in the model context, from `covariates_present` in
 `episodes.parquet`. A run's arm is the one its model was configured for, not the
 subset of covariates the data happened to contain. Brown 2019 has no COB, for
@@ -427,8 +427,9 @@ instead of reporting an uplift from an empty channel.
 
 **Metrics.** Step-weighted MAE and RMSE come from `forecasts.npz` through
 `paired_cluster_ratio_bootstrap`, so every valid forecast step counts once.
-`--episode-metric` adds episode means of `episodes.parquet` columns (such as
-`wql`) through `paired_cluster_bootstrap`. Both resample patients. Episodes without a value for
+Episode means of `episodes.parquet` columns go through
+`paired_cluster_bootstrap`: `wql` from the command, any column through the
+function's `episode_metrics`. Both resample patients. Episodes without a value for
 an episode metric are left out of that metric, and its `n_paired` and
 `n_patients` count only what was used.
 
@@ -445,7 +446,7 @@ an episode metric are left out of that metric, and its `n_paired` and
   before covariate accounting (no `input_set` or `configured_covariates` in
   its summary, or no `covariates_present` in `episodes.parquet`) is not listed
   here: it stops the analysis with an error.
-- `glucose_means.csv` and `glucose_ranking_<regime>.csv`: glucose-only
+- `glucose_means.csv`, and `glucose_ranking` in `notes.json`: glucose-only
   step-weighted MAE, and a critical-difference ranking per regime when at least
   three models ran on every one of at least two datasets. A regime is left
   unranked, with a note, when its models scored different episodes or horizons
@@ -464,6 +465,49 @@ dataset does not stop the run; the coverage gate handles it.
 
 Uplifts across models and datasets are not adjusted for multiple comparisons,
 and trained arms are single training runs, so seed variation is not in the CI.
+
+## Nocturnal analyses as commands <a id="nocturnal-analyses-as-commands"></a>
+
+Each analysis of nocturnal evaluation runs has a command. It reads the run
+folders it is given and writes its tables as CSV files, with the settings and
+remarks that do not fit a table in `notes.json`:
+
+```bash
+python -m experiments.nocturnal.analyse models RUN_DIR... --output-dir tables/models
+```
+
+| Analysis | Question | Tables |
+| --- | --- | --- |
+| `leaderboard` | How does each run score on every metric? | `leaderboard` |
+| `models` | Which models differ, by WQL and RMSE? | `<metric>_by_model` (means and 95% intervals), `<metric>_vs_reference` (paired differences), `<metric>_ranks` (average ranks across datasets) |
+| `covariates` | What do insulin and carbohydrate inputs change? | `uplift`, `skipped`, `glucose_means` |
+| `errors` | Where do forecasts fail? | `by_regime`, `failure_modes`, `systematic_failures`, `by_cohort`, `cohort_comparisons`, `cohort_summary`, `metadata_coverage`, `by_patient`, `patient_consistency`, `skipped` |
+| `alarms` | How good are the forecasts as hypoglycemia alarms? | `alarms`, `by_cohort`, `by_patient`, `point_vs_risk` |
+| `risk` | Does the way a night's risk is summed up change the ranking? | `by_aggregation`, `ranking_stability`, `summary` |
+| `sleep` | Do nights with signs of being awake change the ranking? | `<metric>_by_subset`, `<metric>_summary` |
+| `anchors` | Does another start of the night change the ranking? | `<metric>_by_anchor`, `<metric>_ranking_stability`, `<metric>_summary` |
+
+- All but `anchors` pool the runs of a model and dataset, so give them the runs
+  of one anchor. `anchors` needs the same models at two or more anchors.
+- `--reference` is the model the others are compared with in `models`
+  (default `naive_baseline`). A run with covariates is labelled `<model>+<input
+  set>`, such as `tft+iob`.
+- `--n-boot` and `--seed` set the bootstrap.
+- `errors/by_patient`, `errors/patient_consistency` and `alarms/by_patient` hold
+  participant identifiers. Treat them like the source data.
+- Settings that only the functions have, such as cohort references or error
+  bands, are described in the sections above.
+
+`experiments.nocturnal.figures` draws figures from those tables. It expects a
+folder with one subfolder per analysis, named like the analysis:
+
+```bash
+python -m experiments.nocturnal.figures tables --output-dir figures
+```
+
+It writes `scores`, `covariates`, `lead_time`, `calibration` and `anchors`, each
+as PNG and PDF. A figure the tables have no data for is not drawn, and the
+command says so.
 
 ## Inputs at a glance
 

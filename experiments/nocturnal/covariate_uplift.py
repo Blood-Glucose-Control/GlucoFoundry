@@ -38,10 +38,7 @@ also ranked across datasets per regime with a critical-difference test.
 
 from __future__ import annotations
 
-import argparse
-import json
 import logging
-import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Sequence
@@ -636,84 +633,3 @@ def glucose_rankings(
             wide, higher_is_better=False, alpha=alpha
         )
     return means, ranking, notes
-
-
-def write_report(report: UpliftReport, output_dir: str | Path) -> list[Path]:
-    """Write the report's tables as CSV plus a JSON settings/notes file."""
-    out = Path(output_dir)
-    out.mkdir(parents=True, exist_ok=True)
-    written = []
-    for name, table in (
-        ("uplift", report.uplift),
-        ("skipped", report.skipped),
-        ("glucose_means", report.glucose_means),
-    ):
-        path = out / f"{name}.csv"
-        table.to_csv(path, index=False)
-        written.append(path)
-    for regime, result in report.glucose_ranking.items():
-        path = out / f"glucose_ranking_{regime}.csv"
-        ranks = pd.Series(result.average_ranks, name="average_rank")
-        ranks.rename_axis("model").reset_index().to_csv(path, index=False)
-        written.append(path)
-    meta = out / "uplift_report.json"
-    meta.write_text(
-        json.dumps(
-            {
-                "settings": report.settings,
-                "notes": list(report.notes),
-                "glucose_ranking": {
-                    regime: {
-                        "friedman_p_value": result.friedman_p_value,
-                        "critical_difference": result.critical_difference,
-                    }
-                    for regime, result in report.glucose_ranking.items()
-                },
-            },
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    written.append(meta)
-    return written
-
-
-def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("run_dirs", nargs="+", type=Path)
-    parser.add_argument("--output-dir", type=Path, required=True)
-    parser.add_argument(
-        "--episode-metric",
-        action="append",
-        default=[],
-        help="Per-episode metric from episodes.parquet to compare (repeatable).",
-    )
-    parser.add_argument(
-        "--min-covariate-coverage",
-        type=float,
-        default=DEFAULT_MIN_COVARIATE_COVERAGE,
-    )
-    parser.add_argument("--n-boot", type=int, default=10000)
-    parser.add_argument("--seed", type=int, default=0)
-    args = parser.parse_args(argv)
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-
-    report = covariate_uplift(
-        args.run_dirs,
-        episode_metrics=args.episode_metric,
-        min_covariate_coverage=args.min_covariate_coverage,
-        n_boot=args.n_boot,
-        random_state=args.seed,
-    )
-    for path in write_report(report, args.output_dir):
-        print(f"wrote {path}")
-    for note in report.notes:
-        print(f"note: {note}")
-    if not report.skipped.empty:
-        print(report.skipped.groupby("reason").size().to_string())
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())
