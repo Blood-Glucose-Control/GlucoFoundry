@@ -98,7 +98,7 @@ def _file_digest(path: Path) -> str:
 
 
 def _emptied(folder: Path) -> Path:
-    """*folder* without the tables or figures of an earlier run."""
+    """*folder* without the tables of an earlier run."""
     if folder.is_dir():
         shutil.rmtree(folder)
     return folder
@@ -146,14 +146,17 @@ class NocturnalStages:
             for arm in self.config.arms
             for dataset in self.schema.datasets
         ]
-        analyses = [self._analysis_task(name) for name in ANALYSES]
+        self.analysed = {name: self._analysis_task(name) for name in ANALYSES}
         tasks: dict[str, list[Task]] = {
             "prepare": [*self.data.values(), *self.environments.values()],
             "tune": list(self.tuned.values()),
             "export": list(self.exported.values()),
             "retrain": list(self.trained.values()),
             "evaluate": self.evaluated,
-            "analyse": [*analyses, self._figures_task(analyses)],
+            "analyse": [
+                *self.analysed.values(),
+                *(self._figure_task(name) for name in FIGURES),
+            ],
         }
         stages = [Stage(name, STAGES[name], tasks[name]) for name in STAGES]
         return Study(self.schema.name, stages)
@@ -492,23 +495,27 @@ class NocturnalStages:
             labels={"analysis": analysis},
         )
 
-    def _figures_task(self, analyses: Sequence[Task]) -> Task:
-        read = {name for _, tables in FIGURES.values() for name in tables}
-        needs = [task for task in analyses if task.name in read]
+    def _figure_task(self, figure: str) -> Task:
+        folder = self.config.results / "figures"
 
         def work(attempt: Attempt) -> Result:
-            figures = _emptied(self.config.results / "figures")
+            for earlier in folder.glob(f"{figure}.*"):
+                earlier.unlink()
             attempt.run(
                 [sys.executable, "-m", "experiments.nocturnal.figures"]
-                + [self.config.results / "tables", "--output-dir", figures]
+                + [self.config.results / "tables", "--output-dir", folder]
+                + ["--figure", figure]
             )
-            return Result(outputs={"figures": figures})
+            # None when the tables have no data for it; the log says so.
+            return Result(
+                outputs={path.suffix[1:]: path for path in folder.glob(f"{figure}.*")}
+            )
 
         return Task(
             stage="analyse",
-            name="figures",
-            folder=self._folder("analyse", "figures"),
+            name=f"figures/{figure}",
+            folder=self._folder("analyse", "figures", figure),
             work=work,
-            needs=needs,
+            needs=[self.analysed[name] for name in FIGURES[figure][1]],
             labels={"analysis": "figures"},
         )

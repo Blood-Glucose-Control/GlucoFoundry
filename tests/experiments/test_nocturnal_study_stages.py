@@ -17,6 +17,7 @@ import optuna
 import pytest
 import yaml
 
+from experiments.nocturnal.figures import FIGURES
 from experiments.nocturnal.hpo.naive_baseline.study import SPEC
 from experiments.nocturnal.study import prepare, stages
 from experiments.nocturnal.study.__main__ import load, main
@@ -77,11 +78,13 @@ class Programs:
                 Path(argv[-1]).write_text(json.dumps(report))
         elif module.startswith("experiments.nocturnal.hpo."):
             self._sweep(Path(_value(argv, "--config")))
-        elif module in (
-            "experiments.nocturnal.analyse",
-            "experiments.nocturnal.figures",
-        ):
+        elif module == "experiments.nocturnal.analyse":
             Path(_value(argv, "--output-dir")).mkdir(parents=True)
+        elif module == "experiments.nocturnal.figures":
+            folder = Path(_value(argv, "--output-dir"))
+            folder.mkdir(parents=True, exist_ok=True)
+            if _value(argv, "--figure") != "covariates":  # not drawn: no data
+                (folder / f"{_value(argv, '--figure')}.png").touch()
         else:
             out = Path(_value(argv, "--output-dir"))
             out.mkdir(parents=True)
@@ -273,6 +276,27 @@ def test_only_the_anchor_analysis_gets_every_anchor(bench: Bench) -> None:
     assert len(runs["anchors"]) == 12
     assert len(runs["models"]) == 6
     assert all("/0000/" in run for run in runs["models"])
+
+
+def test_midnight_alone_is_enough_for_most_tables_and_figures(bench: Bench) -> None:
+    for stage in ("prepare", "tune", "export", "retrain"):
+        bench.run(stage)
+    bench.run("evaluate", "--anchor", "0000")
+    assert bench.run("analyse") == 1
+    left = {
+        name
+        for name, state in bench.states("analyse").items()
+        if state is State.NOT_STARTED
+    }
+    assert left == {"anchors", "figures/anchors"}
+
+
+def test_a_figure_without_data_is_finished_too(bench: Bench) -> None:
+    bench.run_all()
+    states = bench.states("analyse")
+    assert states["figures/covariates"] is State.FINISHED
+    figures = bench.task("analyse", "anchors").folder.parents[1] / "figures"
+    assert {path.stem for path in figures.iterdir()} == set(FIGURES) - {"covariates"}
 
 
 def test_a_change_makes_only_what_depends_on_it_outdated(bench: Bench) -> None:
