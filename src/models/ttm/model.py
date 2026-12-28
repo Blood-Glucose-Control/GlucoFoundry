@@ -426,6 +426,8 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
             logger.debug("Ignoring unsupported TTM predict kwargs: %s", list(kwargs))
 
         model = self._require_initialized_model()
+        if isinstance(data, pd.DataFrame):
+            self._require_prediction_covariates(data)
 
         if self.is_fitted:
             # Fine-tuned path: preprocessor handles scaling + inverse scaling
@@ -497,6 +499,7 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
         # groups episodes correctly in a single batched forward pass.
         if self.preprocessor is None and self.config.training_mode == "zero_shot":
             model = self._require_initialized_model()
+            self._require_prediction_covariates(data)
             pipeline, target_col = self._build_zero_shot_pipeline_for_data(
                 data=data,
                 model=model,
@@ -700,12 +703,6 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
             raise RuntimeError("TTM model weights are not initialized.")
         return cast(Any, self.model)
 
-    def _get_or_create_column_specifiers(self, data: pd.DataFrame) -> ColumnSpecifiers:
-        """Get cached column specifiers, creating them lazily on first use."""
-        if self.column_specifiers is None:
-            self.column_specifiers = self._create_column_specifiers(data)
-        return self.column_specifiers
-
     def _resolve_target_columns(
         self,
         *,
@@ -761,6 +758,26 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
                 f"TTM: covariate column(s) {missing} are missing or all-NaN in "
                 "the training data. Remove them from covariate_cols, or train "
                 "on data that has them."
+            )
+
+    def _require_prediction_covariates(self, data: pd.DataFrame) -> None:
+        """Fail when the data has no column for a covariate the model takes.
+
+        An all-NaN column is passed on: the weights get it marked as not
+        observed. Only the caller can tell a covariate nobody recorded from
+        one that was left out, so it has to give the column.
+        """
+        covariates = (
+            self.preprocessor.observable_columns
+            if self.is_fitted and self.preprocessor is not None
+            else self.config.covariate_cols
+        )
+        missing = [col for col in covariates if col not in data.columns]
+        if missing:
+            raise ValueError(
+                f"TTM: covariate column(s) {missing} not in the data to predict "
+                "from. Add the column(s), all-NaN if nothing was recorded, or use "
+                "a model whose covariate_cols does not list them."
             )
 
     @staticmethod
@@ -952,7 +969,9 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
         episode_col: Optional[str] = None,
     ) -> Tuple[TimeSeriesForecastingPipeline, str]:
         """Build a zero-shot pipeline and return the resolved target column."""
-        column_specifiers = self._get_or_create_column_specifiers(data)
+        # From this data, never kept from an earlier call: a column the first
+        # batch lacked would stay dropped for the rest of the run.
+        column_specifiers = self._create_column_specifiers(data)
         id_columns: List[str] = list(column_specifiers.get("id_columns", []))
         if episode_col and episode_col not in id_columns:
             id_columns = [episode_col] + id_columns
@@ -1017,7 +1036,7 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
         """Create column specifiers for TimeSeriesPreprocessor.
 
         Args:
-            data: DataFrame containing time series data
+            data: DataFrame with a column for every covariate the config lists
 
         Returns:
             ColumnSpecifiers with properly typed column configuration
@@ -1036,31 +1055,15 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
             "static_categorical_columns": [],
         }
 
-        # Filter to only include columns that exist in the data AND have
-        # at least some non-NaN values (e.g. Brown 2019 has cob/carb_availability
-        # columns as all-NaN placeholders because no meal data exists)
-        available_columns = set(data.columns)
-
-        for key, columns in column_specifiers.items():
-            if isinstance(columns, list):
-                column_specifiers[key] = [
-                    col
-                    for col in columns
-                    if col in available_columns and not data[col].isna().all()
-                ]
-
-        dropped = [
-            col
-            for col in self.config.covariate_cols
-            if col not in column_specifiers["observable_columns"]
-        ]
-        if dropped:
-            logger.warning(
-                "TTM: covariate column(s) %s missing or all-NaN in the data; "
-                "using %s without them.",
-                dropped,
-                column_specifiers["observable_columns"],
-            )
+        # The covariates stay as listed: fitting and predicting check them first
+        # (_require_training_covariates, _require_prediction_covariates). The id
+        # and target columns are kept only where this data has values for them.
+        for key in ("id_columns", "target_columns"):
+            column_specifiers[key] = [
+                col
+                for col in column_specifiers[key]
+                if col in data.columns and not data[col].isna().all()
+            ]
 
         return column_specifiers
 

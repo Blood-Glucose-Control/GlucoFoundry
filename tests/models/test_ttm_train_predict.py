@@ -129,6 +129,37 @@ class TestDefaultShape:
         _assert_one_glucose_forecast(forecast, 96)
 
 
+def _covariates_observed(model, window: pd.DataFrame) -> list[bool]:
+    """Per covariate the weights were given: did it have any observed value?"""
+    seen: list[torch.Tensor] = []
+
+    def _record(_module, _args, kwargs) -> None:
+        # Channel 0 is glucose, the covariates follow.
+        seen.append(kwargs["past_observed_mask"][..., 1:].bool().any(dim=(0, 1)))
+
+    hook = model.model.register_forward_pre_hook(_record, with_kwargs=True)
+    try:
+        forecast = model.predict(window)
+    finally:
+        hook.remove()
+    _assert_one_glucose_forecast(forecast, model.config.forecast_length)
+    return seen[0].tolist()
+
+
+# At forecast length 12 the zero-shot pipeline is built another way: the weights
+# need a frequency token.
+@pytest.mark.parametrize("forecast_length", [96, 12])
+def test_zero_shot_gives_the_weights_every_listed_covariate(
+    panel: pd.DataFrame, forecast_length: int
+) -> None:
+    """An all-NaN covariate goes in as unobserved, and only for its own window (#265)."""
+    model = _zero_shot(covariate_cols=COVARIATES, forecast_length=forecast_length)
+    window = _one_window(panel, 512)
+
+    assert _covariates_observed(model, window.assign(iob=np.nan)) == [False, True]
+    assert _covariates_observed(model, window) == [True, True]
+
+
 @pytest.mark.parametrize("context_length", [512, 52])
 class TestShortForecast:
     """Forecast length 12 loads a revision that needs a frequency token."""
