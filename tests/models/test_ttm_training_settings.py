@@ -121,3 +121,15 @@ def test_training_clips_gradients_at_gradient_clip_val(
     _forecaster(**settings).fit(_panel(), output_dir=str(tmp_path))
 
     assert seen == clipped_at
+
+
+def test_training_logs_its_loss_every_logging_steps(tmp_path: Path) -> None:
+    """The first step is always logged; the last entry sums up the run."""
+    model = _forecaster(batch_size=64, fewshot_percent=100, logging_steps=3)
+
+    model.fit(_panel(), output_dir=str(tmp_path))
+
+    history = model.training_history
+    logged = [entry["step"] for entry in history["log_history"] if "loss" in entry]
+    assert history["global_step"] >= 6
+    assert logged == [1, *range(3, history["global_step"] + 1, 3)]
