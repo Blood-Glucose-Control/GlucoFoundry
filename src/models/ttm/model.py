@@ -5,6 +5,7 @@ This module provides a concrete implementation of TTM that inherits from
 the base TSFM framework, demonstrating how to integrate existing models.
 """
 
+import copy
 import logging
 import os
 from typing import Any, Dict, List, Optional, Tuple, TypedDict, cast
@@ -252,7 +253,7 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
         """Initialize the TTM model architecture.
 
         Loads the pre-trained model, with the parameters the config freezes
-        frozen.
+        frozen. For ``from_scratch``, its weights are replaced by random ones.
 
         Raises:
             Exception: If model initialization fails
@@ -260,6 +261,9 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
         try:
             info_print(f"Initializing TTM model from {self.config.model_path}")
             ttm_model = self._load_ttm_model(cast(str, self.config.model_path))
+            if self.config.training_mode == "from_scratch":
+                info_print("Replacing the pretrained weights with random ones")
+                ttm_model = self._with_random_weights(ttm_model)
 
             self.model = ttm_model
             info_print("TTM model initialized successfully")
@@ -407,7 +411,15 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
 
         Returns:
             Predictions as numpy array (in original scale if inverse_scale=True).
+
+        Raises:
+            RuntimeError: If the model is ``from_scratch`` and not fitted.
         """
+        if self.config.training_mode == "from_scratch" and not self.is_fitted:
+            raise RuntimeError(
+                "TTM with training_mode=from_scratch has random weights until it "
+                "is trained. Call fit() or load() before predicting."
+            )
         self._warn_quantiles_not_supported(quantile_levels)
 
         if kwargs:
@@ -639,6 +651,19 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
             )
         self._freeze_parameters(ttm_model)
         return ttm_model
+
+    @staticmethod
+    def _with_random_weights(ttm_model: Any) -> Any:
+        """Return a new model of the same architecture with random weights.
+
+        They are the same each time, like the rest of a fit: the seed is the
+        Trainer's default. The caller's random state is left as it was.
+        """
+        import torch
+
+        with torch.random.fork_rng(devices=[]):
+            torch.default_generator.manual_seed(42)
+            return type(ttm_model)(copy.deepcopy(ttm_model.config))
 
     def _freeze_parameters(self, ttm_model: Any) -> None:
         """Freeze what the config says training must not change.
