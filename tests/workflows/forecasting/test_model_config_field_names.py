@@ -62,6 +62,16 @@ def test_ttm_names_its_target_target_col() -> None:
     assert config_class("ttm")().target_col == ColumnNames.BG.value
 
 
+@pytest.mark.parametrize("setting", ["use_tracking_callback", "find_optimal_lr"])
+def test_ttm_rejects_settings_it_never_read(setting: str) -> None:
+    """TTM accepted these and did nothing with them (#297)."""
+    assert setting not in _schema_fields("ttm")
+    with pytest.raises(ValueError, match=setting):
+        build_model_runtime_config("ttm", {setting: True})
+    with pytest.raises(TypeError, match=setting):
+        config_class("ttm")(**{setting: True})
+
+
 @pytest.mark.parametrize("model_type", sorted(MODEL_REGISTRY))
 def test_default_covariates_are_known_columns(model_type: str) -> None:
     """A default covariate the data never has is dropped without a word."""
