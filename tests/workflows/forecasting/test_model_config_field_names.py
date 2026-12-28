@@ -72,6 +72,24 @@ def test_ttm_rejects_settings_it_never_read(setting: str) -> None:
         config_class("ttm")(**{setting: True})
 
 
+@pytest.mark.parametrize(
+    "setting",
+    [
+        "eval_strategy",
+        "eval_steps",
+        "early_stopping_patience",
+        "metric_for_best_model",
+        "greater_is_better",
+        "save_steps",
+    ],
+)
+def test_ttm_rejects_settings_for_an_evaluation_it_does_not_run(setting: str) -> None:
+    """TTM does not evaluate while it trains, and saves once an epoch (#297)."""
+    assert setting not in _schema_fields("ttm")
+    with pytest.raises(ValueError, match=setting):
+        build_model_runtime_config("ttm", {setting: 1})
+
+
 @pytest.mark.parametrize("model_type", sorted(MODEL_REGISTRY))
 def test_default_covariates_are_known_columns(model_type: str) -> None:
     """A default covariate the data never has is dropped without a word."""

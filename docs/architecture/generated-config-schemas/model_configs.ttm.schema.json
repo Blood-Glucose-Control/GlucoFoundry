@@ -58,28 +58,6 @@
       "title": "Dataloader Num Workers",
       "type": "integer"
     },
-    "early_stopping_patience": {
-      "default": 10,
-      "minimum": 0,
-      "title": "Early Stopping Patience",
-      "type": "integer"
-    },
-    "eval_steps": {
-      "default": 1000,
-      "exclusiveMinimum": 0,
-      "title": "Eval Steps",
-      "type": "integer"
-    },
-    "eval_strategy": {
-      "default": "steps",
-      "enum": [
-        "steps",
-        "epoch",
-        "no"
-      ],
-      "title": "Eval Strategy",
-      "type": "string"
-    },
     "fewshot_percent": {
       "default": 5,
       "maximum": 100,
@@ -108,11 +86,6 @@
       "minimum": 0.0,
       "title": "Gradient Clip Val",
       "type": "number"
-    },
-    "greater_is_better": {
-      "default": false,
-      "title": "Greater Is Better",
-      "type": "boolean"
     },
     "interval_mins": {
       "default": 5,
@@ -155,12 +128,6 @@
       "title": "Loss Function",
       "type": "string"
     },
-    "metric_for_best_model": {
-      "default": "eval_loss",
-      "minLength": 1,
-      "title": "Metric For Best Model",
-      "type": "string"
-    },
     "model_path": {
       "default": "ibm-granite/granite-timeseries-ttm-r2",
       "minLength": 1,
@@ -191,12 +158,6 @@
       ],
       "default": null,
       "title": "Prediction Filter Length"
-    },
-    "save_steps": {
-      "default": 2000,
-      "exclusiveMinimum": 0,
-      "title": "Save Steps",
-      "type": "integer"
     },
     "scaler_type": {
       "default": "standard",
