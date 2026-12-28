@@ -58,13 +58,8 @@ class ModelConfig:
         warmup_steps: Number of warmup steps for learning rate scheduler.
         weight_decay: L2 regularization coefficient.
         gradient_clip_val: Maximum gradient norm for clipping.
-        eval_strategy: When to evaluate - "steps" or "epoch".
-        eval_steps: Number of steps between evaluations (if eval_strategy="steps").
-        save_steps: Number of steps between checkpoint saves.
         logging_steps: Number of steps between logging updates.
         early_stopping_patience: Epochs without improvement before stopping.
-        metric_for_best_model: Metric to monitor for best model selection.
-        greater_is_better: Whether higher metric values are better.
         fp16: Whether to use mixed precision (FP16) training.
         dataloader_num_workers: Number of worker processes for data loading.
         use_cpu: Force CPU usage even if GPU is available.
@@ -94,14 +89,8 @@ class ModelConfig:
     weight_decay: float = 0.01
     gradient_clip_val: float = 1.0
 
-    # Evaluation
-    eval_strategy: str = "steps"
-    eval_steps: int = 1000
-    save_steps: int = 2000
     logging_steps: int = 100
     early_stopping_patience: int = 10
-    metric_for_best_model: str = "eval_loss"
-    greater_is_better: bool = False
 
     # Hardware/Performance
     fp16: bool = True
@@ -692,14 +681,10 @@ class BaseTimeSeriesFoundationModel(ABC):
             Dict[str, Any]: Dictionary containing early stopping parameters:
                 - patience: Number of epochs without improvement before stopping.
                 - threshold: Minimum change to qualify as an improvement.
-                - metric: The metric to monitor for improvements.
-                - greater_is_better: Whether higher metric values are better.
         """
         return {
             "patience": self.config.early_stopping_patience,
             "threshold": 0.0,
-            "metric": self.config.metric_for_best_model,
-            "greater_is_better": self.config.greater_is_better,
         }
 
     def _save_training_metadata(self, output_dir: str, metrics: Dict[str, Any]) -> None:

@@ -51,6 +51,8 @@ class TTMConfig(ModelConfig):
     prediction_filter_length: Optional[int] = None
 
     # --- Training ---
+    # "from_scratch" trains the same architecture from random weights. Set
+    # fewshot_percent to 100 with it: the default trains on 5% of the rows.
     training_mode: str = "fine_tune"
     freeze_backbone: bool = False
     learning_rate: float = 1e-4
@@ -154,6 +156,11 @@ class TTMConfig(ModelConfig):
             )
         if self.training_mode == "zero_shot" and self.num_epochs != 0:
             errors.append("training_mode=zero_shot requires num_epochs=0")
+        if self.training_mode == "from_scratch" and self.freeze_backbone:
+            errors.append(
+                "freeze_backbone would keep a random backbone with "
+                "training_mode=from_scratch"
+            )
 
         if errors:
             raise ValueError(

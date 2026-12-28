@@ -91,6 +91,21 @@ def test_ttm_rejects_settings_for_an_evaluation_it_does_not_run(setting: str) ->
 
 
 @pytest.mark.parametrize("model_type", sorted(MODEL_REGISTRY))
+def test_no_config_has_the_evaluation_settings_no_model_reads(model_type: str) -> None:
+    """Every checkpoint's config.json listed them, as if they had been used."""
+    saved = config_class(model_type)().to_dict()
+
+    unread = {
+        "eval_strategy",
+        "eval_steps",
+        "save_steps",
+        "metric_for_best_model",
+        "greater_is_better",
+    }
+    assert not unread & set(saved)
+
+
+@pytest.mark.parametrize("model_type", sorted(MODEL_REGISTRY))
 def test_default_covariates_are_known_columns(model_type: str) -> None:
     """A default covariate the data never has is dropped without a word."""
     field = _schema_fields(model_type).get("covariate_cols")
