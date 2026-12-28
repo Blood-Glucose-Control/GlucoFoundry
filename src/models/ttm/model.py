@@ -251,8 +251,8 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
     def _initialize_model(self) -> None:
         """Initialize the TTM model architecture.
 
-        Loads pre-trained model and configures parameter gradients based
-        on training_mode.
+        Loads the pre-trained model, with the parameters the config freezes
+        frozen.
 
         Raises:
             Exception: If model initialization fails
@@ -260,19 +260,6 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
         try:
             info_print(f"Initializing TTM model from {self.config.model_path}")
             ttm_model = self._load_ttm_model(cast(str, self.config.model_path))
-
-            # Configure parameter gradients based on training strategy
-            if self.config.training_mode == "zero_shot":
-                info_print("Freezing all parameters for zero-shot evaluation")
-                for param in ttm_model.parameters():
-                    param.requires_grad = False
-            else:
-                # For any training scenario (fine_tune, from_scratch), enable gradients
-                info_print(
-                    f"Enabling gradients for all parameters ({self.config.training_mode} mode)"
-                )
-                for param in ttm_model.parameters():
-                    param.requires_grad = True
 
             self.model = ttm_model
             info_print("TTM model initialized successfully")
@@ -653,7 +640,25 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
                 f"{loaded_context_length}, or to another context length that "
                 "model has."
             )
+        self._freeze_parameters(ttm_model)
         return ttm_model
+
+    def _freeze_parameters(self, ttm_model: Any) -> None:
+        """Freeze what the config says training must not change.
+
+        ``zero_shot`` freezes every parameter. ``freeze_backbone`` freezes the
+        backbone, so that a fine-tune trains the decoder and the head only.
+        """
+        if self.config.training_mode == "zero_shot":
+            info_print("Freezing all TTM parameters (training_mode=zero_shot)")
+            frozen = ttm_model
+        elif self.config.freeze_backbone:
+            info_print("Freezing TTM's backbone (freeze_backbone=True)")
+            frozen = ttm_model.backbone
+        else:
+            return
+        for param in frozen.parameters():
+            param.requires_grad = False
 
     @staticmethod
     def _needs_frequency_token(model: Any) -> bool:
@@ -867,7 +872,6 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
             train_dataset=train_loader.dataset,
             eval_dataset=val_loader.dataset if val_loader else None,
             compute_metrics=self._compute_trainer_metrics,
-            callbacks=self._get_callbacks(),
         )
 
     def _capture_training_history(self, trainer: Trainer) -> Dict[str, Any]:
@@ -1165,27 +1169,6 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
             debug_print(traceback.format_exc())
             return {"custom_error": str(e)}
 
-    def _get_callbacks(self) -> List:
-        """Get training callbacks.
-
-        Returns:
-            List of callback instances for Trainer
-        """
-
-        callbacks = []
-
-        # Early stopping only works if evaluation is enabled
-        # Since we use eval_strategy="no" for speed, skip early stopping
-        # if self.config.early_stopping_patience > 0:
-        #     callbacks.append(
-        #         EarlyStoppingCallback(
-        #             early_stopping_patience=self.config.early_stopping_patience,
-        #             early_stopping_threshold=0.0,
-        #         )
-        #     )
-
-        return callbacks
-
     def _create_training_arguments(self, output_dir: str) -> TrainingArguments:
         """Create TrainingArguments for model training.
 
@@ -1212,14 +1195,10 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
             "logging_dir": self.config.logging_dir
             if self.config.logging_dir
             else os.path.join(output_dir, "logs"),
-            "logging_steps": 1000,  # Log every 1000 steps (reduces log verbosity significantly)
-            "eval_strategy": "no",  # Disable evaluation during training for speed
+            "logging_steps": self.config.logging_steps,
+            # No evaluation while training, so no early stopping and no best epoch.
+            "eval_strategy": "no",
             "save_strategy": "epoch",  # Only save at end of epoch
-            "eval_steps": None,
-            "save_steps": self.config.save_steps,
-            "metric_for_best_model": self.config.metric_for_best_model,
-            "greater_is_better": self.config.greater_is_better,
-            "load_best_model_at_end": False,  # Disabled since eval is off
             "fp16": self.config.fp16,
             "dataloader_num_workers": self.config.dataloader_num_workers,
             # Tell Trainer that 'future_values' in the batch is the labels field
