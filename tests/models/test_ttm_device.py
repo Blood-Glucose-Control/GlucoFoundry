@@ -59,7 +59,9 @@ def test_predict_gives_the_pipeline_its_device(
     )
     if route == "fitted":
         model.is_fitted = True
-        model.preprocessor = SimpleNamespace(target_columns=["bg_mM"])
+        model.preprocessor = SimpleNamespace(
+            target_columns=["bg_mM"], observable_columns=[]
+        )
 
     model._predict(_panel(n_rows=8))
 
