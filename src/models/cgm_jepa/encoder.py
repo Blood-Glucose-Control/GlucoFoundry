@@ -31,9 +31,13 @@ JEPA predictor / pre-training code is not needed for forecasting. Module and
 parameter names are kept identical to upstream so the published
 ``CRUISEResearchGroup/CGM-JEPA`` safetensors load with ``strict=True``.
 
-The encoder consumes a 24 h CGM window at 5-minute resolution (288 steps,
-raw mg/dL, *not* z-scored: upstream pre-trains with ``normalize_x=False``),
+The encoder consumes a 24 h CGM window at 5-minute resolution (288 steps),
 splits it into hourly patches of 12 steps, and returns one 96-d token per patch.
+Input must be **z-scored** glucose, as in the model card and the authors'
+downstream evaluation (mean and sd of the training data). Upstream's pretraining
+config defaults to ``normalize_x=False``, but the published weights behave as if
+trained on z-scored input: with raw mg/dL the tokens barely change between
+windows.
 """
 
 from __future__ import annotations
