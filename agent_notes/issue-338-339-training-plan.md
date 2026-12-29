@@ -57,7 +57,7 @@ copy of those rules and only cuts windows, or passes the series to its library.
 ```python
 @dataclass(frozen=True)
 class TrainingSeries:
-    series_id: str          # "<patient_id>_seg_<n>"
+    series_id: str          # "<patient_id>_seg_<n>", n counts every stretch, also dropped ones
     patient_id: str
     frame: pd.DataFrame     # DatetimeIndex named like time_col, no gaps, no patient column
 
