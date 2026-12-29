@@ -100,6 +100,15 @@ def _darts(model: Any, data: Any) -> Windows:
     return Windows(_every_window(s.values().ravel() for s in series), None)
 
 
+def _cgm_jepa(model: Any, data: Any) -> Windows:
+    def glucose(loader: Any) -> list[np.ndarray]:
+        windows = np.concatenate(loader.dataset.tensors, axis=1)
+        return list(windows.astype(float) / 18.018)  # it works in mg/dL
+
+    train, early_stopping, _ = model._prepare_training_data(data)
+    return Windows(glucose(train), glucose(early_stopping))
+
+
 def _moment(model: Any, data: Any) -> Windows:
     def glucose(loader: Any) -> list[np.ndarray]:
         return [
@@ -137,6 +146,7 @@ def _timesfm3(model: Any, data: Any) -> Windows:
 
 #: The windows each family trains on, given its model and what fit() hands it.
 CASES: dict[str, Callable[[Any, Any], Windows]] = {
+    "cgm_jepa": _cgm_jepa,
     "chronos2": _autogluon,
     "deepar": _autogluon,
     "gbm": _autogluon,
