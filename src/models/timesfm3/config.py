@@ -55,7 +55,6 @@ class TimesFM3Config(ModelConfig):
         """
         timesfm3_specific_params = {
             "device",
-            "target_col",
             "covariate_cols",
             "make_positive",
             "quantiles",
@@ -84,8 +83,6 @@ class TimesFM3Config(ModelConfig):
         # Inference wiring.
         # Preferred device string (e.g. "cuda", "cpu"). None -> auto-select.
         self.device: Optional[str] = kwargs.get("device", None)
-        # Target column read from the context DataFrame (mmol/L, NOT mg/dL).
-        self.target_col: str = kwargs.get("target_col", "bg_mM")
         # Past-only covariate columns supplied to TimesFM 3.0 (context window
         # only). Empty (glucose only) unless set. Missing columns are ignored
         # gracefully at runtime.

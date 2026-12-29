@@ -78,7 +78,8 @@ EXAMPLES: dict[tuple[str, str], dict[str, Any]] = {
     ("ttm", "training_mode"): {"training_mode": "zero_shot", "num_epochs": 0},
 }
 
-#: Fields with one allowed value, so there is nothing to change.
+#: Fields with one allowed value, so there is nothing to change. So has
+#: ``imputation_method``, for every model.
 SINGLE_VALUED = {
     ("sundial", "training_mode"),
     ("tide", "scaling"),
@@ -89,7 +90,8 @@ SETTINGS = [
     (model_type, field)
     for model_type in MODEL_TYPES
     for field in MODEL_REGISTRY[model_type].schema_type.model_fields
-    if field != "model_type" and (model_type, field) not in SINGLE_VALUED
+    if field not in ("model_type", "imputation_method")
+    and (model_type, field) not in SINGLE_VALUED
 ]
 
 

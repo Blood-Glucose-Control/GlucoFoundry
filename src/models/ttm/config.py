@@ -72,8 +72,6 @@ class TTMConfig(ModelConfig):
     # Past covariates (TSFM's observable columns), empty (glucose only) unless
     # set. Fitting fails if the training data lacks one of them.
     covariate_cols: List[str] = field(default_factory=list)
-    target_col: str = "bg_mM"
-    interval_mins: int = 5
 
     # --- Data splitting ---
     split_config: Dict[str, float] = field(

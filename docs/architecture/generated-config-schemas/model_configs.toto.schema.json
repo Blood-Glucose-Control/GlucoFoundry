@@ -27,6 +27,19 @@
       "title": "Decay Steps",
       "type": "integer"
     },
+    "early_stopping_participants": {
+      "default": 0.1,
+      "exclusiveMaximum": 1.0,
+      "minimum": 0.0,
+      "title": "Early Stopping Participants",
+      "type": "number"
+    },
+    "early_stopping_seed": {
+      "default": 42,
+      "minimum": 0,
+      "title": "Early Stopping Seed",
+      "type": "integer"
+    },
     "eval_batch_size": {
       "anyOf": [
         {
@@ -56,6 +69,24 @@
       "title": "Freeze Backbone",
       "type": "boolean"
     },
+    "imputation_method": {
+      "const": "linear",
+      "default": "linear",
+      "title": "Imputation Method",
+      "type": "string"
+    },
+    "imputation_threshold_mins": {
+      "default": 45,
+      "minimum": 0,
+      "title": "Imputation Threshold Mins",
+      "type": "integer"
+    },
+    "interval_mins": {
+      "default": 5,
+      "exclusiveMinimum": 0,
+      "title": "Interval Mins",
+      "type": "integer"
+    },
     "learning_rate": {
       "default": 0.0001,
       "exclusiveMinimum": 0.0,
@@ -80,6 +111,19 @@
       "minimum": 0.0,
       "title": "Min Lr",
       "type": "number"
+    },
+    "min_segment_length": {
+      "anyOf": [
+        {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Min Segment Length"
     },
     "model_path": {
       "default": "Datadog/Toto-Open-Base-1.0",
@@ -112,6 +156,12 @@
       "default": null,
       "title": "Num Samples"
     },
+    "patient_col": {
+      "default": "patient_id",
+      "minLength": 1,
+      "title": "Patient Col",
+      "type": "string"
+    },
     "samples_per_batch": {
       "default": 10,
       "exclusiveMinimum": 0,
@@ -123,6 +173,18 @@
       "minimum": 0,
       "title": "Stable Steps",
       "type": "integer"
+    },
+    "target_col": {
+      "default": "bg_mM",
+      "minLength": 1,
+      "title": "Target Col",
+      "type": "string"
+    },
+    "time_col": {
+      "default": "datetime",
+      "minLength": 1,
+      "title": "Time Col",
+      "type": "string"
     },
     "train_batch_size": {
       "default": 4,

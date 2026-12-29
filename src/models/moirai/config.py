@@ -89,8 +89,6 @@ class MoiraiConfig(ModelConfig):
             ``"head_only"`` (only train the output projection head).
 
         --- Data helpers ---
-        interval_mins: CGM sampling interval in minutes (5 for BrisT1D).
-        target_col: Name of the target blood-glucose column.
         covariate_cols: Ordered list of covariate column names matching
             ``past_covariate_dim`` (e.g. ``["iob", "cob"]``).
 
@@ -125,8 +123,6 @@ class MoiraiConfig(ModelConfig):
             "beta2",
             "min_mask_ratio",
             "max_mask_ratio",
-            "interval_mins",
-            "target_col",
             "covariate_cols",
             "known_covariate_cols",
             "d_model",
@@ -167,8 +163,6 @@ class MoiraiConfig(ModelConfig):
         self.max_mask_ratio: float = kwargs.get("max_mask_ratio", 0.5)
 
         # Data helpers
-        self.interval_mins: int = kwargs.get("interval_mins", 5)
-        self.target_col: str = kwargs.get("target_col", "bg_mM")
         self.covariate_cols: List[str] = kwargs.get("covariate_cols", [])
         # Ordered known-future covariate column names (len == known_covariate_dim).
         self.known_covariate_cols: List[str] = kwargs.get("known_covariate_cols", [])
@@ -225,8 +219,6 @@ class MoiraiConfig(ModelConfig):
                 "beta2": self.beta2,
                 "min_mask_ratio": self.min_mask_ratio,
                 "max_mask_ratio": self.max_mask_ratio,
-                "interval_mins": self.interval_mins,
-                "target_col": self.target_col,
                 "covariate_cols": self.covariate_cols,
                 "known_covariate_cols": self.known_covariate_cols,
                 "d_model": self.d_model,

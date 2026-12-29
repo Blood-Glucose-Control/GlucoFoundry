@@ -117,7 +117,6 @@ class MomentConfig(ModelConfig):
             "covariate_cols",
             "training_config",
             "data_config",
-            "target_col",
             "window_stride",
             "max_train_windows",
         }
@@ -154,7 +153,6 @@ class MomentConfig(ModelConfig):
         self.dropout = kwargs.get("dropout", 0.1)
         self.mask_ratio = kwargs.get("mask_ratio", 0.15)
         self.covariate_cols = kwargs.get("covariate_cols", [])
-        self.target_col: str = kwargs.get("target_col", "bg_mM")
         # Training windows: the step between them (None: one forecast length)
         # and the most that are built.
         self.window_stride: Optional[int] = kwargs.get("window_stride")
@@ -186,7 +184,6 @@ class MomentConfig(ModelConfig):
                 "dropout": self.dropout,
                 "mask_ratio": self.mask_ratio,
                 "covariate_cols": list(self.covariate_cols or []),
-                "target_col": self.target_col,
                 "window_stride": self.window_stride,
                 "max_train_windows": self.max_train_windows,
                 "training_config": asdict(self.training_config),

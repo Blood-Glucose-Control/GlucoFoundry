@@ -27,4 +27,3 @@ target_col: bg_mM
 patient_col: patient_id
 time_col: datetime
 interval_mins: 5
-imputation_threshold_mins: 45

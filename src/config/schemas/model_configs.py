@@ -25,7 +25,28 @@ def _coerce_numeric_string(value: Any, field_name: str) -> Any:
     return value
 
 
-class TSMixerModelConfigSchema(BaseConfigSchema):
+class ModelConfigSchema(BaseConfigSchema):
+    """What every model's config has: how ``fit()`` prepares the training table.
+
+    The gap limit and the two early-stopping settings are the same for every
+    model of a study, so set them for the study and not per model.
+    """
+
+    target_col: str = Field(default="bg_mM", min_length=1)
+    patient_col: str = Field(default="patient_id", min_length=1)
+    time_col: str = Field(default="datetime", min_length=1)
+    interval_mins: int = Field(default=5, gt=0)
+    # Longest gap in glucose to fill, in minutes; 0 fills nothing.
+    imputation_threshold_mins: int = Field(default=45, ge=0)
+    imputation_method: Literal["linear"] = Field(default="linear")
+    # Shortest series to train on; None is what the model needs.
+    min_segment_length: Optional[int] = Field(default=None, gt=0)
+    # Share of the participants held out for early stopping; 0 is nobody.
+    early_stopping_participants: float = Field(default=0.1, ge=0.0, lt=1.0)
+    early_stopping_seed: int = Field(default=42, ge=0)
+
+
+class TSMixerModelConfigSchema(ModelConfigSchema):
     """Schema contract for TSMixer model YAML configs."""
 
     model_type: str = Field(default="tsmixer")
@@ -55,15 +76,9 @@ class TSMixerModelConfigSchema(BaseConfigSchema):
     )
 
     covariate_cols: list[str] = Field(default_factory=list)
-    target_col: str = Field(default="bg_mM")
-    patient_col: str = Field(default="patient_id")
-    time_col: str = Field(default="datetime")
-    interval_mins: int = Field(default=5, gt=0)
-    imputation_threshold_mins: int = Field(default=45, gt=0)
-    min_segment_length: Optional[int] = Field(default=None, gt=0)
 
 
-class SundialModelConfigSchema(BaseConfigSchema):
+class SundialModelConfigSchema(ModelConfigSchema):
     """Schema contract for Sundial model YAML configs."""
 
     model_type: Literal["sundial"] = Field(default="sundial")
@@ -77,7 +92,7 @@ class SundialModelConfigSchema(BaseConfigSchema):
     fp16: bool = Field(default=True)
 
 
-class MoiraiModelConfigSchema(BaseConfigSchema):
+class MoiraiModelConfigSchema(ModelConfigSchema):
     """Schema contract for Moirai model YAML configs."""
 
     model_type: Literal["moirai"] = Field(default="moirai")
@@ -104,8 +119,6 @@ class MoiraiModelConfigSchema(BaseConfigSchema):
     beta2: float = Field(default=0.98, gt=0.0, lt=1.0)
     min_mask_ratio: float = Field(default=0.15, ge=0.0, lt=1.0)
     max_mask_ratio: float = Field(default=0.5, gt=0.0, le=1.0)
-    interval_mins: int = Field(default=5, gt=0)
-    target_col: str = Field(default="bg_mM", min_length=1)
     covariate_cols: list[str] = Field(default_factory=list)
     known_covariate_cols: list[str] = Field(default_factory=list)
 
@@ -154,7 +167,7 @@ class Moirai2ModelConfigSchema(MoiraiModelConfigSchema):
     )
 
 
-class TimeGradModelConfigSchema(BaseConfigSchema):
+class TimeGradModelConfigSchema(ModelConfigSchema):
     """Schema contract for TimeGrad model YAML configs."""
 
     model_type: Literal["timegrad"] = Field(default="timegrad")
@@ -190,7 +203,7 @@ class TimeGradModelConfigSchema(BaseConfigSchema):
         return _coerce_numeric_string(value, field_name)
 
 
-class MomentModelConfigSchema(BaseConfigSchema):
+class MomentModelConfigSchema(ModelConfigSchema):
     """Schema contract for MOMENT model YAML configs."""
 
     model_type: Literal["moment"] = Field(default="moment")
@@ -212,7 +225,6 @@ class MomentModelConfigSchema(BaseConfigSchema):
     dropout: float = Field(default=0.1, ge=0.0, le=1.0)
     mask_ratio: float = Field(default=0.15, ge=0.0, le=1.0)
     covariate_cols: list[str] = Field(default_factory=list)
-    target_col: Optional[str] = Field(default="bg_mM")
     window_stride: Optional[int] = Field(default=None, gt=0)
     max_train_windows: int = Field(default=2048, gt=0)
     training_config: Optional[dict[str, Any]] = Field(default=None)
@@ -224,7 +236,7 @@ class MomentModelConfigSchema(BaseConfigSchema):
         return _coerce_numeric_string(value, "learning_rate")
 
 
-class TotoModelConfigSchema(BaseConfigSchema):
+class TotoModelConfigSchema(ModelConfigSchema):
     """Schema contract for Toto model YAML configs."""
 
     model_type: Literal["toto"] = Field(default="toto")
@@ -261,7 +273,7 @@ class TotoModelConfigSchema(BaseConfigSchema):
         return _coerce_numeric_string(value, field_name)
 
 
-class TimesFMModelConfigSchema(BaseConfigSchema):
+class TimesFMModelConfigSchema(ModelConfigSchema):
     """Schema contract for TimesFM model YAML configs."""
 
     model_type: Literal["timesfm"] = Field(default="timesfm")
@@ -294,9 +306,6 @@ class TimesFMModelConfigSchema(BaseConfigSchema):
     dilate_gamma: float = Field(default=0.01, gt=0.0)
     dilate_weight: float = Field(default=0.5, ge=0.0)
 
-    target_col: str = Field(default="bg_mM", min_length=1)
-    interval_mins: int = Field(default=5, gt=0)
-    imputation_threshold_mins: int = Field(default=45, gt=0)
     freq_type: int = Field(default=0, ge=0)
 
     eval_during_training: bool = Field(default=True)
@@ -335,7 +344,7 @@ class TimesFMModelConfigSchema(BaseConfigSchema):
         return levels
 
 
-class TimesFM3ModelConfigSchema(BaseConfigSchema):
+class TimesFM3ModelConfigSchema(ModelConfigSchema):
     """Schema contract for standalone TimesFM 3.0 model YAML configs.
 
     Separate from :class:`TimesFMModelConfigSchema` (the published HF-Transformers
@@ -366,7 +375,6 @@ class TimesFM3ModelConfigSchema(BaseConfigSchema):
     max_train_windows: int = Field(default=2048, gt=0)
     covariate_jitter: float = Field(default=1e-3, ge=0.0)
 
-    target_col: str = Field(default="bg_mM", min_length=1)
     covariate_cols: list[str] = Field(default_factory=list)
     make_positive: bool = Field(default=True)
     quantiles: list[float] = Field(
@@ -407,21 +415,14 @@ class TimesFM3ModelConfigSchema(BaseConfigSchema):
         return levels
 
 
-class AutoGluonModelConfigSchema(BaseConfigSchema):
+class AutoGluonModelConfigSchema(ModelConfigSchema):
     """Shared schema surface for AutoGluon-backed model families."""
 
     context_length: int = Field(default=512, gt=0)
     forecast_length: int = Field(default=96, gt=0)
     training_mode: str = Field(default="from_scratch")
 
-    min_segment_length: Optional[int] = Field(default=None, gt=0)
-    imputation_threshold_mins: int = Field(default=45, gt=0)
-
     covariate_cols: list[str] = Field(default_factory=list)
-    target_col: str = Field(default="bg_mM", min_length=1)
-    patient_col: str = Field(default="patient_id", min_length=1)
-    time_col: str = Field(default="datetime", min_length=1)
-    interval_mins: int = Field(default=5, gt=0)
 
     eval_metric: str = Field(default="WQL", min_length=1)
     enable_ensemble: bool = Field(default=False)
@@ -672,7 +673,7 @@ class GBMModelConfigSchema(AutoGluonModelConfigSchema):
         return values
 
 
-class BaselinesModelConfigSchema(BaseConfigSchema):
+class BaselinesModelConfigSchema(ModelConfigSchema):
     """Schema contract for the dependency-light ``baselines`` family.
 
     A single schema whose ``model_name`` selects one of five point-forecast
@@ -693,10 +694,6 @@ class BaselinesModelConfigSchema(BaseConfigSchema):
     ridge_alpha: float = Field(default=1.0, gt=0.0)
 
     covariate_cols: list[str] = Field(default_factory=list)
-    target_col: str = Field(default="bg_mM", min_length=1)
-    patient_col: str = Field(default="patient_id", min_length=1)
-    time_col: str = Field(default="datetime", min_length=1)
-    interval_mins: int = Field(default=5, gt=0)
 
     @field_validator("ridge_alpha", mode="before")
     @classmethod
@@ -719,7 +716,7 @@ class TTMSplitConfigSchema(BaseConfigSchema):
         return self
 
 
-class TTMModelConfigSchema(BaseConfigSchema):
+class TTMModelConfigSchema(ModelConfigSchema):
     """Schema contract for TTM (TinyTimeMixer) YAML configs."""
 
     model_type: Literal["ttm"] = Field(default="ttm")
@@ -750,8 +747,6 @@ class TTMModelConfigSchema(BaseConfigSchema):
     fewshot_percent: int = Field(default=5, ge=0, le=100)
     logging_dir: Optional[str] = Field(default=None)
     covariate_cols: list[str] = Field(default_factory=list)
-    target_col: str = Field(default="bg_mM", min_length=1)
-    interval_mins: int = Field(default=5, gt=0)
     split_config: TTMSplitConfigSchema = Field(default_factory=TTMSplitConfigSchema)
 
     @field_validator("learning_rate", mode="before")
@@ -760,7 +755,7 @@ class TTMModelConfigSchema(BaseConfigSchema):
         return _coerce_numeric_string(value, "learning_rate")
 
 
-class CgmJepaModelConfigSchema(BaseConfigSchema):
+class CgmJepaModelConfigSchema(ModelConfigSchema):
     """Schema contract for CGM-JEPA (encoder + quantile head) YAML configs.
 
     The encoder was pre-trained on 24 h windows (288 steps at 5 min) split into

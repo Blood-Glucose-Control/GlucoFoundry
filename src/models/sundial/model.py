@@ -116,7 +116,7 @@ class SundialForecaster(BaseTimeSeriesFoundationModel):
         forecast_length = self.config.forecast_length
 
         # Extract BG values from DataFrame
-        bg_col = "bg_mM"
+        bg_col = self.config.target_col
         if bg_col not in data.columns:
             raise ValueError(f"DataFrame must contain '{bg_col}' column")
 

@@ -33,6 +33,19 @@
       "title": "Dilate Weight",
       "type": "number"
     },
+    "early_stopping_participants": {
+      "default": 0.1,
+      "exclusiveMaximum": 1.0,
+      "minimum": 0.0,
+      "title": "Early Stopping Participants",
+      "type": "number"
+    },
+    "early_stopping_seed": {
+      "default": 42,
+      "minimum": 0,
+      "title": "Early Stopping Seed",
+      "type": "integer"
+    },
     "eval_during_training": {
       "default": true,
       "title": "Eval During Training",
@@ -86,9 +99,15 @@
       "title": "Gradient Accumulation Steps",
       "type": "integer"
     },
+    "imputation_method": {
+      "const": "linear",
+      "default": "linear",
+      "title": "Imputation Method",
+      "type": "string"
+    },
     "imputation_threshold_mins": {
       "default": 45,
-      "exclusiveMinimum": 0,
+      "minimum": 0,
       "title": "Imputation Threshold Mins",
       "type": "integer"
     },
@@ -117,6 +136,19 @@
       "title": "Loss Fn",
       "type": "string"
     },
+    "min_segment_length": {
+      "anyOf": [
+        {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Min Segment Length"
+    },
     "model_path": {
       "default": "google/timesfm-2.0-500m-pytorch",
       "minLength": 1,
@@ -135,6 +167,12 @@
       "title": "Num Epochs",
       "type": "integer"
     },
+    "patient_col": {
+      "default": "patient_id",
+      "minLength": 1,
+      "title": "Patient Col",
+      "type": "string"
+    },
     "quantiles": {
       "items": {
         "type": "number"
@@ -146,6 +184,12 @@
       "default": "bg_mM",
       "minLength": 1,
       "title": "Target Col",
+      "type": "string"
+    },
+    "time_col": {
+      "default": "datetime",
+      "minLength": 1,
+      "title": "Time Col",
       "type": "string"
     },
     "torch_dtype": {

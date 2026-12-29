@@ -56,19 +56,6 @@ def _make_flat_df(n_patients=2, n_days=3, include_iob=False):
 class TestAutoGluonBaseModel:
     """Tests for AutoGluonBaseModel via NaiveBaselineForecaster."""
 
-    def test_config_post_init_sets_min_segment_length(self):
-        """min_segment_length defaults to forecast_length when None."""
-        cfg = NaiveBaselineConfig(context_length=512, forecast_length=96)
-        # Default min_segment_length = forecast_length
-        assert cfg.min_segment_length == 96
-
-    def test_config_min_segment_length_explicit(self):
-        """Explicit min_segment_length is respected."""
-        cfg = NaiveBaselineConfig(
-            context_length=512, forecast_length=96, min_segment_length=200
-        )
-        assert cfg.min_segment_length == 200
-
     def test_model_instantiation(self):
         """Model can be instantiated and is initially unfitted."""
         cfg = NaiveBaselineConfig(context_length=512, forecast_length=96)

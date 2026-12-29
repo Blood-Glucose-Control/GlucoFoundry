@@ -67,9 +67,6 @@ class TimesFMConfig(ModelConfig):
     # Data sampling
     window_stride: Optional[int] = None
 
-    # Gap handling (applied before windowing)
-    imputation_threshold_mins: int = 45
-
     # In-training eval callback (writes epoch_metrics.csv to the artifact dir)
     eval_during_training: bool = True
     # Fraction of each patient series reserved (chronologically, from the end)
@@ -79,10 +76,6 @@ class TimesFMConfig(ModelConfig):
     # Maximum number of eval windows to use per epoch (None = all).  Set to a
     # few hundred to cap callback runtime without losing metric accuracy.
     eval_subsample: Optional[int] = None
-
-    # Data column names
-    target_col: str = "bg_mM"
-    interval_mins: int = 5  # CGM sampling interval in minutes; used for gap-length calculations (e.g. imputation_threshold_mins // interval_mins)
 
     def __post_init__(self):
         """Post-initialization to handle defaults and validation."""

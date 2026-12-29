@@ -41,7 +41,7 @@ class _StubModel(BaseTimeSeriesFoundationModel):
 
     def __init__(self, config=None, *, zero_shot: bool = True):
         self._zero_shot = zero_shot
-        super().__init__(config or ModelConfig())
+        super().__init__(config or ModelConfig(context_length=5, forecast_length=5))
 
     @property
     def training_backend(self) -> TrainingBackend:
@@ -58,10 +58,10 @@ class _StubModel(BaseTimeSeriesFoundationModel):
     def _initialize_model(self) -> None:
         pass
 
-    def _prepare_training_data(self, train_data):
+    def _prepare_training_data(self, data):
         return None, None, None
 
-    def _train_model(self, train_data, output_dir, **kwargs):
+    def _train_model(self, data, output_dir, **kwargs):
         return {}
 
     def _predict(self, data, **kwargs):
@@ -77,11 +77,17 @@ class _StubModel(BaseTimeSeriesFoundationModel):
 class _FailingTrainModel(_StubModel):
     """Stub whose _train_model always raises."""
 
-    def _train_model(self, train_data, output_dir, **kwargs):
+    def _train_model(self, data, output_dir, **kwargs):
         raise RuntimeError("training exploded")
 
 
-_DUMMY_DF = pd.DataFrame({"bg_mM": np.random.default_rng(42).uniform(4, 12, size=10)})
+_DUMMY_DF = pd.DataFrame(
+    {
+        "patient_id": "p1",
+        "datetime": pd.date_range("2024-01-01", periods=10, freq="5min"),
+        "bg_mM": np.random.default_rng(42).uniform(4, 12, size=10),
+    }
+)
 
 
 # ---------------------------------------------------------------------------
