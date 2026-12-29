@@ -43,22 +43,15 @@ class MoiraiDataConfig:
     models, particularly for blood glucose forecasting applications.
 
     Attributes:
-        split_config: Dictionary defining train/val/test split ratios.
-            Must sum to 1.0. Example: {"train": 0.7, "val": 0.2, "test": 0.1}.
         num_input_channels: Number of input feature channels.
         num_output_channels: Number of output prediction channels.
         prediction_filter_length: Optional filter length for predictions.
             If None, uses full forecast_length.
     """
 
-    split_config: Dict[str, float] | None = None
     num_input_channels: int = 5
     num_output_channels: int = 1
     prediction_filter_length: Optional[int] = None
-
-    def __post_init__(self):
-        if self.split_config is None:
-            self.split_config = {"train": 0.7, "val": 0.2, "test": 0.1}
 
 
 class MoiraiConfig(ModelConfig):
@@ -201,7 +194,6 @@ class MoiraiConfig(ModelConfig):
         data_config_dict = {}
         if hasattr(self, "data_config") and self.data_config:
             data_config_dict = {
-                "split_config": self.data_config.split_config,
                 "num_input_channels": self.data_config.num_input_channels,
                 "num_output_channels": self.data_config.num_output_channels,
                 "prediction_filter_length": self.data_config.prediction_filter_length,
