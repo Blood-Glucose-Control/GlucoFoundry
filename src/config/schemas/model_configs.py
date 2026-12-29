@@ -226,7 +226,7 @@ class MomentModelConfigSchema(ModelConfigSchema):
     mask_ratio: float = Field(default=0.15, ge=0.0, le=1.0)
     covariate_cols: list[str] = Field(default_factory=list)
     window_stride: Optional[int] = Field(default=None, gt=0)
-    max_train_windows: int = Field(default=2048, gt=0)
+    max_train_windows: Optional[int] = Field(default=None, gt=0)
     training_config: Optional[dict[str, Any]] = Field(default=None)
     data_config: Optional[dict[str, Any]] = Field(default=None)
 

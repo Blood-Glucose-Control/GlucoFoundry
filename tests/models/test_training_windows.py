@@ -100,6 +100,17 @@ def _darts(model: Any, data: Any) -> Windows:
     return Windows(_every_window(s.values().ravel() for s in series), None)
 
 
+def _moment(model: Any, data: Any) -> Windows:
+    def glucose(loader: Any) -> list[np.ndarray]:
+        return [
+            np.concatenate([window["context"][:, 0], window["target"]])
+            for window in loader.dataset
+        ]
+
+    train, early_stopping, _ = model._prepare_training_data(data)
+    return Windows(glucose(train), glucose(early_stopping))
+
+
 def _moirai(model: Any, data: Any) -> Windows:
     # Before the uni2ts model packs them into patches.
     past, future, *_ = model._prepare_training_tensors(data.train)
@@ -131,6 +142,7 @@ CASES: dict[str, Callable[[Any, Any], Windows]] = {
     "gbm": _autogluon,
     "moirai": _moirai,
     "moirai2": _moirai,
+    "moment": _moment,
     "naive_baseline": _autogluon,
     "patchtst": _autogluon,
     "statistical": _autogluon,

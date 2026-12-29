@@ -51,7 +51,6 @@ MOMENT_TRAINING = {
     "scaler_type": "minmax",
 }
 MOMENT_DATA = {
-    "split_config": {"train": 0.8, "val": 0.1, "test": 0.1},
     "num_input_channels": 3,
     "num_output_channels": 2,
     "prediction_filter_length": 48,

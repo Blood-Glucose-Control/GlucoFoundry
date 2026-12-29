@@ -108,10 +108,17 @@
       "type": "number"
     },
     "max_train_windows": {
-      "default": 2048,
-      "exclusiveMinimum": 0,
-      "title": "Max Train Windows",
-      "type": "integer"
+      "anyOf": [
+        {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Max Train Windows"
     },
     "min_segment_length": {
       "anyOf": [
