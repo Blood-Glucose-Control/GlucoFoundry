@@ -5,6 +5,7 @@ This module provides a concrete implementation of Moment that inherits from
 the base TSFM framework, demonstrating how to integrate foundation models.
 """
 
+import copy
 import json
 import os
 from collections.abc import Sequence
@@ -44,6 +45,20 @@ def _optional_moment_import():
             "MOMENT model requires the 'momentfm' package. "
             "Install with: pip install momentfm"
         ) from e
+
+
+def _cpu_copy(value: Any) -> Any:
+    """A copy of a model's or an optimizer's state, with its tensors on the CPU.
+
+    ``state_dict()`` returns the live tensors, which training changes in place.
+    """
+    if isinstance(value, torch.Tensor):
+        return value.detach().cpu().clone()
+    if isinstance(value, dict):
+        return {key: _cpu_copy(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return type(value)(_cpu_copy(item) for item in value)
+    return copy.deepcopy(value)
 
 
 class _ContextTargetDataset(Dataset):
@@ -607,6 +622,11 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
         Uses masked reconstruction training: given context + target, masks the target
         portion and trains the model to reconstruct it.
 
+        The best epoch is the one with the lowest validation loss, or the
+        lowest training loss when nobody is held out. When training ends the
+        model holds that epoch's weights, and ``best_model.pt`` holds them too.
+        ``final_model.pt`` holds the last epoch's.
+
         Args:
             data: The series to train on, and those of the participants held out
                 for early stopping.
@@ -733,25 +753,20 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
                 + (f", Val Loss: {val_loss:.6f}" if val_loss is not None else "")
             )
 
-            # Save best model
+            # Keep the best epoch. state_dict() returns the live tensors, which
+            # the next epoch changes in place, so they are copied.
             current_loss = val_loss if val_loss is not None else avg_train_loss
             if current_loss < best_val_loss:
                 best_val_loss = current_loss
                 best_model_state = {
-                    "model_state_dict": self.model.state_dict(),
-                    "optimizer_state_dict": optimizer.state_dict(),
+                    "model_state_dict": _cpu_copy(self.model.state_dict()),
+                    "optimizer_state_dict": _cpu_copy(optimizer.state_dict()),
                     "epoch": epoch + 1,
                     "loss": current_loss,
                 }
                 info_print(f"New best model (loss: {best_val_loss:.6f})")
 
-        # Save final model
-        if best_model_state:
-            checkpoint_path = os.path.join(output_dir, "best_model.pt")
-            torch.save(best_model_state, checkpoint_path)
-            info_print(f"Saved best model to {checkpoint_path}")
-
-        # Save final checkpoint
+        # final_model.pt: the last epoch.
         final_checkpoint = {
             "model_state_dict": self.model.state_dict(),
             "optimizer_state_dict": optimizer.state_dict(),
@@ -761,6 +776,18 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
         final_path = os.path.join(output_dir, "final_model.pt")
         torch.save(final_checkpoint, final_path)
         info_print(f"Saved final model to {final_path}")
+
+        # best_model.pt: the best epoch, which is also what the model holds
+        # from here on, so save() and predict() after fit() use it too.
+        if best_model_state:
+            checkpoint_path = os.path.join(output_dir, "best_model.pt")
+            torch.save(best_model_state, checkpoint_path)
+            info_print(f"Saved best model to {checkpoint_path}")
+            self.model.load_state_dict(best_model_state["model_state_dict"])
+            info_print(
+                f"Loaded the best epoch ({best_model_state['epoch']} of "
+                f"{num_epochs}) back into the model"
+            )
 
         # Save training history
         history_path = os.path.join(output_dir, "training_history.json")
@@ -774,6 +801,8 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
             "train_metrics": {
                 "final_train_loss": avg_train_loss,
                 "best_val_loss": best_val_loss if val_loss is not None else None,
+                # The epoch whose weights the model holds.
+                "best_epoch": best_model_state["epoch"] if best_model_state else None,
             },
             "training_history": training_history,
         }
