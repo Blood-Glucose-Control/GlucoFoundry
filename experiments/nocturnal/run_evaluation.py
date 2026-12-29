@@ -65,6 +65,7 @@ from experiments.nocturnal.storage import (
     write_nocturnal_results,
 )
 from src.config.schemas import MODEL_REGISTRY
+from src.data.preprocessing.gap_handling import DEFAULT_IMPUTATION_THRESHOLD_MINS
 from src.data.utils import get_patient_column
 from src.data.versioning.dataset_registry import DatasetRegistry
 from src.experiments.registry import get_experiment_paths
@@ -239,6 +240,16 @@ def parse_arguments() -> argparse.Namespace:
             "length (a fixed anchor set) while the model only sees "
             "--context-length steps — enabling apples-to-apples context-ablation "
             "comparisons. Defaults to --context-length."
+        ),
+    )
+    parser.add_argument(
+        "--episode-imputation-threshold-mins",
+        type=int,
+        default=DEFAULT_IMPUTATION_THRESHOLD_MINS,
+        help=(
+            "Longest gap in glucose, in minutes, that is filled in a night "
+            "(default: %(default)s; 0 fills nothing). Nights with a longer gap are "
+            "not scored. Use one value for every model that is compared."
         ),
     )
     parser.add_argument(
@@ -648,6 +659,7 @@ def main() -> int:
             anchor=anchor,
             sleep_evidence=SleepEvidenceConfig(),
             flop_probe_episodes=args.flop_probe_episodes,
+            episode_imputation_threshold_mins=args.episode_imputation_threshold_mins,
         )
         # Episodes, prediction and metrics (plus DILATE and the FLOP probe).
         timings["evaluate_seconds"] = time.perf_counter() - phase_start
@@ -770,6 +782,9 @@ def main() -> int:
                 "context_length": args.context_length,
                 "forecast_length": args.forecast_length,
                 "anchor": anchor_lbl,
+                "episode_imputation_threshold_mins": (
+                    args.episode_imputation_threshold_mins
+                ),
                 "patients": args.patients or [],
                 "cuda_device": args.cuda_device,
                 "probabilistic": args.probabilistic,

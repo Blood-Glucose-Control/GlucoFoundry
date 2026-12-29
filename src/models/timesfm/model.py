@@ -6,6 +6,7 @@ Supports zero-shot inference and fine-tuning with per-window normalized loss.
 import contextlib
 import logging
 import os
+from collections.abc import Sequence
 from typing import Any, Dict, List, Optional, Tuple, cast
 
 import numpy as np
@@ -15,6 +16,11 @@ import torch.nn as nn
 from torch.utils.data import DataLoader, Dataset
 from transformers import TrainerCallback as _TrainerCallbackBase
 
+from ...data.preprocessing.gap_handling import (
+    TrainingData,
+    TrainingSeries,
+    list_windows,
+)
 from ...utils.logging_helper import error_print, info_print
 from ..base import BaseTimeSeriesFoundationModel, TrainingBackend
 from ..base.checkpoint_helpers import (
@@ -46,82 +52,45 @@ def _longest_nan_run(mask: np.ndarray) -> int:
     return max_run
 
 
-def _split_train_val_patients(
-    patient_ids: List[str], val_patient_ratio: float, seed: int = 42
-) -> Tuple[set[str], set[str]]:
-    """Split patient IDs into train/validation with at least one train patient."""
-    if not patient_ids:
-        return set(), set()
-
-    shuffled = list(patient_ids)
-    np.random.default_rng(seed).shuffle(shuffled)
-
-    # Single-patient personalization runs must keep the lone patient in train.
-    if len(shuffled) == 1:
-        return {shuffled[0]}, set()
-
-    requested_val = int(len(shuffled) * val_patient_ratio)
-    n_val = min(max(requested_val, 1), len(shuffled) - 1)
-    val_pids = set(shuffled[:n_val])
-    train_pids = set(shuffled[n_val:])
-    return train_pids, val_pids
-
-
 class TimesFMDataset(Dataset):
-    """Per-patient sliding-window dataset for TimesFM fine-tuning.
-
-    Creates windows within each patient's series independently, ensuring no
-    window spans patient boundaries or data gaps. Windows with NaN values
-    are skipped (matching evaluate() behavior).
+    """Sliding windows for TimesFM fine-tuning, each cut from one series.
 
     Args:
-        patient_series: List of 1D numpy arrays, one per patient.
+        series: Glucose of each series, without missing values.
         context_length: Number of past timesteps for context.
         forecast_length: Number of future timesteps to predict.
         freq_type: Frequency type (0=high/5-min, 1=medium/hourly, 2=low/weekly+).
         stride: Step size between windows (default=forecast_length, non-overlapping).
+        max_windows: Use only this many windows, drawn at random from all series.
     """
 
     def __init__(
         self,
-        patient_series: List[np.ndarray],
+        series: Sequence[np.ndarray],
         context_length: int,
         forecast_length: int,
         freq_type: int = 0,
         stride: Optional[int] = None,
+        max_windows: Optional[int] = None,
     ):
         if freq_type not in [0, 1, 2]:
             raise ValueError("freq_type must be 0, 1, or 2")
 
-        self.context_length = context_length
-        self.forecast_length = forecast_length
         self.freq_type = freq_type
-        self.stride = stride if stride is not None else forecast_length
-        self._build_windows(patient_series)
-
-    def _build_windows(self, patient_series: List[np.ndarray]) -> None:
-        """Create windows per-patient, skipping windows with NaN values."""
-        self.samples: List[Tuple[np.ndarray, np.ndarray]] = []
-        total_length = self.context_length + self.forecast_length
-        skipped_nan = 0
-
-        for series in patient_series:
-            series = series.astype(np.float32)
-            if len(series) < total_length:
-                continue
-
-            for start in range(0, len(series) - total_length + 1, self.stride):
-                context = series[start : start + self.context_length]
-                future = series[start + self.context_length : start + total_length]
-
-                if np.isnan(context).any() or np.isnan(future).any():
-                    skipped_nan += 1
-                    continue
-
-                self.samples.append((context, future))
-
-        if skipped_nan > 0:
-            info_print(f"Skipped {skipped_nan} windows with NaN values")
+        values = [np.asarray(one, dtype=np.float32) for one in series]
+        window = context_length + forecast_length
+        self.samples: List[Tuple[np.ndarray, np.ndarray]] = [
+            (
+                values[number][start : start + context_length],
+                values[number][start + context_length : start + window],
+            )
+            for number, start in list_windows(
+                [len(one) for one in values],
+                window,
+                stride or forecast_length,
+                max_windows=max_windows,
+            )
+        ]
 
     def __len__(self) -> int:
         return len(self.samples)
@@ -336,10 +305,8 @@ class TimesFMForTrainer(nn.Module):
 class MidTrainingEvalCallback(_TrainerCallbackBase):
     """Writes per-epoch WQL / coverage / MACE / RMSE to epoch_metrics.csv.
 
-    The eval set is the temporal eval slice built in _prepare_training_data:
-    last eval_temporal_frac of each patient series (split at raw-series
-    level before windowing, so forecast targets never overlap with
-    training targets).
+    The eval set is the windows of the participants that ``fit()`` holds out of
+    training (``early_stopping_participants``).
 
     Defined at module level for testability; referenced directly in
     TimesFMForecaster._train_model.
@@ -760,295 +727,54 @@ class TimesFMForecaster(BaseTimeSeriesFoundationModel):
             f"TimesFM initialized on {self.device} (dtype={self.config.torch_dtype})"
         )
 
-    def _extract_patient_dataframes(
+    def _build_data_loader(
         self,
-        train_data: Any,
+        series: Sequence[TrainingSeries],
         *,
-        target_col: str,
-    ) -> Dict[str, pd.DataFrame]:
-        """Normalize training input into a patient->DataFrame mapping."""
-        if isinstance(train_data, dict):
-            patient_dfs = {}
-            for pid, df in train_data.items():
-                if target_col in df.columns:
-                    patient_dfs[str(pid)] = df
-        elif isinstance(train_data, pd.DataFrame):
-            if target_col not in train_data.columns:
-                raise ValueError(f"DataFrame must contain '{target_col}' column")
-            patient_col = next(
-                (c for c in ["patient_id", "id"] if c in train_data.columns), None
-            )
-            if patient_col:
-                patient_dfs = {
-                    str(pid): group for pid, group in train_data.groupby(patient_col)
-                }
-            else:
-                patient_dfs = {"single": train_data}
-        else:
-            raise ValueError(
-                f"train_data must be DataFrame or dict, got {type(train_data)}"
-            )
-
-        total_samples = sum(len(df) for df in patient_dfs.values())
-        info_print(
-            f"Total samples: {total_samples:,} across {len(patient_dfs)} patients"
-        )
-        return patient_dfs
-
-    def _ensure_datetime_index(
-        self,
-        patient_dfs: Dict[str, pd.DataFrame],
-    ) -> Dict[str, pd.DataFrame]:
-        """Ensure each patient frame has DatetimeIndex when available."""
-        for pid, df in patient_dfs.items():
-            if isinstance(df.index, pd.DatetimeIndex):
-                continue
-            if "datetime" in df.columns:
-                patient_dfs[pid] = df.set_index("datetime")
-            else:
-                info_print(
-                    f"Patient {pid}: no datetime index or column, skipping gap handling"
-                )
-        return patient_dfs
-
-    def _segment_patient_data(
-        self,
-        *,
-        patient_dfs: Dict[str, pd.DataFrame],
-        target_col: str,
-    ) -> Tuple[Dict[str, pd.DataFrame], int]:
-        """Apply gap handling and segment data by patient."""
-        from ...data.preprocessing.gap_handling import segment_all_patients
-
-        min_seg_length = self.config.context_length + self.config.forecast_length
-        segments = segment_all_patients(
-            patient_dfs,
-            imputation_threshold_mins=self.config.imputation_threshold_mins,
-            min_segment_length=min_seg_length,
-            bg_col=target_col,
-        )
-        info_print(
-            f"Gap handling: {len(segments)} segments from "
-            f"{len(patient_dfs)} patients "
-            f"(interpolated gaps <= {self.config.imputation_threshold_mins} min, "
-            f"min segment length = {min_seg_length})"
-        )
-        return segments, min_seg_length
-
-    @staticmethod
-    def _group_segments_by_patient(
-        *,
-        segments: Dict[str, pd.DataFrame],
-        target_col: str,
-    ) -> Dict[str, List[np.ndarray]]:
-        """Group segmented arrays by original patient id."""
-        from collections import defaultdict
-
-        patient_to_segments: Dict[str, List[np.ndarray]] = defaultdict(list)
-        for seg_id, seg_df in segments.items():
-            original_pid = seg_id.rsplit("_seg_", 1)[0]
-            patient_to_segments[original_pid].append(seg_df[target_col].values)
-        return patient_to_segments
-
-    def _truncate_segment_for_training(self, segment: np.ndarray) -> np.ndarray:
-        n = len(segment)
-        eval_samples = max(
-            self.config.forecast_length,
-            int(n * self.config.eval_temporal_frac),
-        )
-        return segment[: n - eval_samples]
-
-    def _build_train_val_arrays(
-        self,
-        *,
-        patient_to_segments: Dict[str, List[np.ndarray]],
-        min_seg_length: int,
-    ) -> Tuple[List[np.ndarray], List[np.ndarray], set[str], set[str]]:
-        """Split patient segments into training and validation arrays."""
-        pids = sorted(patient_to_segments.keys(), key=str)
-        train_pids, val_pids = _split_train_val_patients(
-            pids,
-            self.config.val_patient_ratio,
-            seed=42,
-        )
-
-        if self.config.eval_during_training and self.config.eval_temporal_frac > 0:
-            train_arrays = [
-                truncated
-                for pid in train_pids
-                for arr in patient_to_segments[pid]
-                if len(truncated := self._truncate_segment_for_training(arr))
-                >= min_seg_length
-            ]
-            val_arrays = [
-                truncated
-                for pid in val_pids
-                for arr in patient_to_segments[pid]
-                if len(truncated := self._truncate_segment_for_training(arr))
-                >= min_seg_length
-            ]
-        else:
-            train_arrays = [
-                arr for pid in train_pids for arr in patient_to_segments[pid]
-            ]
-            val_arrays = [arr for pid in val_pids for arr in patient_to_segments[pid]]
-
-        return train_arrays, val_arrays, train_pids, val_pids
-
-    def _build_window_dataset(
-        self,
-        *,
-        patient_series: List[np.ndarray],
         stride: int,
-    ) -> TimesFMDataset:
-        return TimesFMDataset(
-            patient_series=patient_series,
+        shuffle: bool,
+        max_windows: Optional[int] = None,
+    ) -> DataLoader:
+        dataset = TimesFMDataset(
+            [one.frame[self.config.target_col].to_numpy() for one in series],
             context_length=self.config.context_length,
             forecast_length=self.config.forecast_length,
             freq_type=self.config.freq_type,
             stride=stride,
+            max_windows=max_windows,
         )
-
-    def _build_temporal_eval_dataset(
-        self,
-        *,
-        patient_to_segments: Dict[str, List[np.ndarray]],
-    ) -> Optional[Dataset]:
-        """Build temporal eval windows for mid-training callback."""
-        if not (
-            self.config.eval_during_training and self.config.eval_temporal_frac > 0
-        ):
-            return None
-
-        from torch.utils.data import Subset
-
-        temporal_eval_arrays = []
-        for pid in sorted(patient_to_segments.keys()):
-            for seg in patient_to_segments[pid]:
-                n = len(seg)
-                eval_samples = max(
-                    self.config.forecast_length,
-                    int(n * self.config.eval_temporal_frac),
-                )
-                slice_start = max(0, n - eval_samples - self.config.context_length)
-                eval_slice = seg[slice_start:]
-                if (
-                    len(eval_slice)
-                    >= self.config.context_length + self.config.forecast_length
-                ):
-                    temporal_eval_arrays.append(eval_slice)
-
-        if not temporal_eval_arrays:
-            return None
-
-        temporal_eval_all = TimesFMDataset(
-            patient_series=temporal_eval_arrays,
-            context_length=self.config.context_length,
-            forecast_length=self.config.forecast_length,
-            freq_type=self.config.freq_type,
-            stride=self.config.forecast_length,
-        )
-        if (
-            self.config.eval_subsample is not None
-            and len(temporal_eval_all) > self.config.eval_subsample
-        ):
-            indices = np.linspace(
-                0,
-                len(temporal_eval_all) - 1,
-                self.config.eval_subsample,
-                dtype=int,
-            ).tolist()
-            temporal_eval_dataset: Dataset = Subset(temporal_eval_all, indices)
-        else:
-            temporal_eval_dataset = temporal_eval_all
-
-        info_print(
-            f"Temporal eval slice: {len(temporal_eval_dataset)} windows "
-            f"(last {self.config.eval_temporal_frac:.0%} of each series)"
-        )
-        return temporal_eval_dataset
-
-    def _build_data_loader(self, dataset: Dataset, *, shuffle: bool) -> DataLoader:
-        return DataLoader(
-            dataset,
-            batch_size=self.config.batch_size,
-            shuffle=shuffle,
-        )
+        return DataLoader(dataset, batch_size=self.config.batch_size, shuffle=shuffle)
 
     def _prepare_training_data(
-        self, train_data: Any
-    ) -> Tuple[DataLoader, Optional[DataLoader], Optional[Dataset]]:
-        """Prepare DataLoaders with gap handling and per-patient windowing.
-
-        Pipeline: extract per-patient DataFrames → gap handling (interpolate
-        small gaps, segment at large gaps) → patient-level train/val split →
-        sliding windows within each segment.
+        self, data: TrainingData
+    ) -> Tuple[DataLoader, Optional[DataLoader], None]:
+        """Cut the series into windows.
 
         Returns:
-            (train_loader, val_loader, temporal_eval_dataset) where the third
-            element is a Dataset/Subset reserved for the mid-training eval
-            callback (not yet wrapped in a DataLoader).
+            (train_loader, evaluation_loader, None). The second has the windows
+            of the held-out participants for the evaluation after each epoch, or
+            is None when that is off or nobody is held out.
         """
-        info_print("Preparing data for TimesFM finetuning...")
-        target_col = self.config.target_col
-        patient_dfs = self._extract_patient_dataframes(
-            train_data, target_col=target_col
+        horizon = self.config.forecast_length
+        train_loader = self._build_data_loader(
+            data.train,
+            stride=self.config.window_stride or horizon,
+            shuffle=True,
         )
-        patient_dfs = self._ensure_datetime_index(patient_dfs)
-        segments, min_seg_length = self._segment_patient_data(
-            patient_dfs=patient_dfs,
-            target_col=target_col,
-        )
-        patient_to_segments = self._group_segments_by_patient(
-            segments=segments,
-            target_col=target_col,
-        )
-        train_arrays, val_arrays, train_pids, val_pids = self._build_train_val_arrays(
-            patient_to_segments=patient_to_segments,
-            min_seg_length=min_seg_length,
-        )
-
-        stride = self.config.window_stride or self.config.forecast_length
-
-        train_dataset = self._build_window_dataset(
-            patient_series=train_arrays,
-            stride=stride,
-        )
-        val_dataset = self._build_window_dataset(
-            patient_series=val_arrays,
-            stride=stride,
-        )
-
+        evaluation_loader = None
+        if self.config.eval_during_training and data.early_stopping:
+            evaluation_loader = self._build_data_loader(
+                data.early_stopping,
+                stride=horizon,
+                shuffle=False,
+                max_windows=self.config.eval_subsample,
+            )
         info_print(
-            f"Patients: {len(train_pids)} train, {len(val_pids)} val | "
-            f"Windows: {len(train_dataset):,} train, {len(val_dataset):,} val"
+            f"Windows: {len(cast(Any, train_loader.dataset)):,} to train on, "
+            f"{len(cast(Any, evaluation_loader.dataset)) if evaluation_loader else 0:,}"
+            " to evaluate on after each epoch"
         )
-
-        if len(train_dataset) == 0:
-            raise ValueError(
-                "TimesFM generated 0 training windows after patient split/windowing. "
-                f"patients={len(patient_to_segments)}, "
-                f"train_patients={len(train_pids)}, val_patients={len(val_pids)}, "
-                f"context_length={self.config.context_length}, "
-                f"forecast_length={self.config.forecast_length}, stride={stride}. "
-                "Try reducing context/horizon lengths or val_patient_ratio."
-            )
-
-        train_loader = self._build_data_loader(train_dataset, shuffle=True)
-        val_loader = None
-        if len(val_dataset) > 0:
-            val_loader = self._build_data_loader(val_dataset, shuffle=False)
-        elif len(val_pids) > 0:
-            info_print(
-                "Validation patient split produced 0 windows; continuing without "
-                "patient-level validation loader."
-            )
-
-        temporal_eval_dataset = self._build_temporal_eval_dataset(
-            patient_to_segments=patient_to_segments
-        )
-
-        return train_loader, val_loader, temporal_eval_dataset
+        return train_loader, evaluation_loader, None
 
     @staticmethod
     def _collate_fn(batch: List[Dict[str, torch.Tensor]]) -> Dict[str, Any]:
@@ -1115,19 +841,16 @@ class TimesFMForecaster(BaseTimeSeriesFoundationModel):
     def _build_training_callbacks(
         self,
         *,
-        temporal_eval_dataset: Optional[Dataset],
+        evaluation_loader: Optional[DataLoader],
         output_dir: str,
     ) -> List[_TrainerCallbackBase]:
-        if not (self.config.eval_during_training and temporal_eval_dataset is not None):
-            return []
-
-        if self.hf_model is None:
+        if evaluation_loader is None or self.hf_model is None:
             return []
 
         q_levels = list(cast(Any, self.hf_model).config.quantiles)
         callbacks: List[_TrainerCallbackBase] = [
             MidTrainingEvalCallback(
-                eval_dataset=temporal_eval_dataset,
+                eval_dataset=evaluation_loader.dataset,
                 output_dir=output_dir,
                 horizon=self.config.forecast_length,
                 quantile_levels=q_levels,
@@ -1137,8 +860,7 @@ class TimesFMForecaster(BaseTimeSeriesFoundationModel):
             )
         ]
         info_print(
-            f"In-training eval: {len(cast(Any, temporal_eval_dataset))} temporal windows. "
-            f"Metrics → {os.path.join(output_dir, 'epoch_metrics.csv')}"
+            f"In-training eval metrics → {os.path.join(output_dir, 'epoch_metrics.csv')}"
         )
         return callbacks
 
@@ -1148,7 +870,6 @@ class TimesFMForecaster(BaseTimeSeriesFoundationModel):
         trainer_model: TimesFMForTrainer,
         training_args: Any,
         train_loader: DataLoader,
-        val_loader: Optional[DataLoader],
         callbacks: List[_TrainerCallbackBase],
     ) -> Any:
         from transformers import Trainer
@@ -1157,13 +878,12 @@ class TimesFMForecaster(BaseTimeSeriesFoundationModel):
             model=trainer_model,
             args=training_args,
             train_dataset=train_loader.dataset,
-            eval_dataset=val_loader.dataset if val_loader else None,
             data_collator=TimesFMForecaster._collate_fn,
             callbacks=callbacks if callbacks else None,
         )
 
     def _train_model(
-        self, train_data: Any, output_dir: str, **kwargs
+        self, data: TrainingData, output_dir: str, **kwargs
     ) -> Dict[str, Any]:
         """Fine-tune TimesFM using HF Trainer with per-window normalized loss."""
         if kwargs:
@@ -1171,21 +891,18 @@ class TimesFMForecaster(BaseTimeSeriesFoundationModel):
         info_print("Starting TimesFM finetuning with HF Trainer...")
         os.makedirs(output_dir, exist_ok=True)
 
-        train_loader, val_loader, temporal_eval_dataset = self._prepare_training_data(
-            train_data
-        )
+        train_loader, evaluation_loader, _ = self._prepare_training_data(data)
         input_dtype = self._resolve_training_input_dtype()
         trainer_model = self._build_trainer_model(input_dtype=input_dtype)
         training_args = self._create_training_arguments(output_dir=output_dir)
         callbacks = self._build_training_callbacks(
-            temporal_eval_dataset=temporal_eval_dataset,
+            evaluation_loader=evaluation_loader,
             output_dir=output_dir,
         )
         trainer = self._build_hf_trainer(
             trainer_model=trainer_model,
             training_args=training_args,
             train_loader=train_loader,
-            val_loader=val_loader,
             callbacks=callbacks,
         )
 

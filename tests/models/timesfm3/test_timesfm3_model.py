@@ -36,7 +36,6 @@ def _make_config(**overrides) -> TimesFM3Config:
         covariate_cols=["iob"],
         num_epochs=2,
         batch_size=8,
-        val_fraction=0.25,
         early_stopping_patience=0,  # run both epochs for the smoke
     )
     params.update(overrides)
@@ -44,12 +43,19 @@ def _make_config(**overrides) -> TimesFM3Config:
 
 
 def _synthetic_frame(n_rows: int, seed: int = 0) -> pd.DataFrame:
-    """Build a CGM-like series (bg_mM) with a past-only IOB covariate."""
+    """Build one participant's record (bg_mM) with a past-only IOB covariate."""
     rng = np.random.default_rng(seed)
     t = np.arange(n_rows)
     bg = 7.0 + 2.0 * np.sin(t / 12.0) + rng.standard_normal(n_rows) * 0.3
     iob = np.clip(rng.standard_normal(n_rows).cumsum() * 0.05 + 1.0, 0.0, None)
-    return pd.DataFrame({"bg_mM": bg.astype(float), "iob": iob.astype(float)})
+    return pd.DataFrame(
+        {
+            "patient_id": f"p{seed}",
+            "datetime": pd.date_range("2024-01-01", periods=n_rows, freq="5min"),
+            "bg_mM": bg.astype(float),
+            "iob": iob.astype(float),
+        }
+    )
 
 
 def test_timesfm3_zero_shot_predict_smoke() -> None:
@@ -72,14 +78,18 @@ def test_timesfm3_finetune_smoke(tmp_path) -> None:
     """A 2-epoch LoRA fine-tune produces finite loss, trains adapters, and saves."""
     model = TimesFM3Forecaster(_make_config())
 
-    # ~16 windows: context + horizon + 15 * stride(=horizon) rows.
-    train_df = _synthetic_frame(CTX + H + 15 * H, seed=1)
+    # 8 windows each: context + horizon + 7 * stride(=horizon) rows.
+    train_df = pd.concat(
+        [_synthetic_frame(CTX + H + 7 * H, seed=seed) for seed in (1, 2, 3)],
+        ignore_index=True,
+    )
     metrics = model.fit(train_df, output_dir=str(tmp_path))
 
     history = metrics["training_history"]
     assert len(history) == 2  # both epochs ran (early stopping disabled)
     for entry in history:
         assert np.isfinite(entry["train_loss"])
+        assert np.isfinite(entry["val_loss"])
     assert np.isfinite(metrics["train_metrics"]["final_train_loss"])
 
     # LoRA adapters were injected and marked trainable.
