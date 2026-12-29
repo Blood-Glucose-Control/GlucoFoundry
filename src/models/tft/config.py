@@ -45,19 +45,9 @@ class TFTConfig(ModelConfig):
     early_stopping_patience: int = 20
     gradient_clip_val: float = 1.0
 
-    # Minimal segment length to keep after gap handling
-    min_segment_length: Optional[int] = None
-
-    # Gap handling
-    imputation_threshold_mins: int = 45
-
     # Covariate config
     # IOB/COB are past-only features (not known at forecast origin).
     covariate_cols: List[str] = field(default_factory=list)
-    target_col: str = "bg_mM"
-    patient_col: str = "patient_id"
-    time_col: str = "datetime"
-    interval_mins: int = 5
 
     # AutoGluon settings
     eval_metric: str = "WQL"
@@ -66,10 +56,6 @@ class TFTConfig(ModelConfig):
 
     # Quantile levels for probabilistic output
     quantile_levels: Optional[List[float]] = None
-
-    def __post_init__(self):
-        if self.min_segment_length is None:
-            self.min_segment_length = self.context_length + self.forecast_length
 
     def get_autogluon_hyperparameters(self) -> Dict:
         """Build hyperparameters dict for TimeSeriesPredictor.fit()."""

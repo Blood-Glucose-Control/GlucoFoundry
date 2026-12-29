@@ -13,11 +13,13 @@ from src.data.diabetes_datasets.lynch_2022.data_cleaner import (
     clean_dataset_data,
     load_raw_dataset_data,
     parse_device_datetime,
+    process_single_patient_data,
 )
 from src.data.diabetes_datasets.lynch_2022.lynch_2022 import Lynch2022DataLoader
 
 START = pd.Timestamp("2020-01-01 06:00:00")
 MEAL_TIME = START + pd.Timedelta(minutes=60)
+STEP = pd.Timedelta(minutes=5)
 
 
 def _device_dttm(ts: pd.Timestamp) -> str:
@@ -99,6 +101,41 @@ def test_cleaner_maps_columns_and_units(
     assert (patient["carbohydrate_g"] == 0).all()
     assert patient["age_at_diagnosis"].iloc[0] == 12
     assert patient["sex"].iloc[0] == "F"
+
+
+def test_readings_in_one_step_are_averaged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Two glucose readings in one 5-minute step give their mean."""
+    cm = CacheManager(cache_root=str(tmp_path))
+    monkeypatch.setattr(cleaner_module, "get_cache_manager", lambda: cm)
+    data_tables = tmp_path / "Data Tables"
+    _write_raw_files(data_tables)
+    ilet_path = data_tables / "IOBP2DeviceiLet.txt"
+    ilet = pd.read_csv(ilet_path, sep="|")
+    # 07:00 holds 112 mg/dL and 3.07 U. Add 142 mg/dL and 0.5 U a minute later.
+    second = pd.DataFrame(
+        {
+            "PtID": [270],
+            "DeviceDtTm": [_device_dttm(MEAL_TIME + pd.Timedelta(minutes=1))],
+            "CGMVal": [142.0],
+            "BolusDelivPrev": [0.5],
+        }
+    )
+    pd.concat([ilet, second]).to_csv(ilet_path, sep="|", index=False)
+
+    out = clean_dataset_data(load_raw_dataset_data(data_tables))
+    patient = out[out["patient_id"] == "lyn_270"]
+    _, processed = process_single_patient_data(("lyn_270", patient, None))
+
+    step = processed.loc[MEAL_TIME]
+    assert step["bg_mM"] == pytest.approx(127.0 / 18.01559)
+    # The insulin of both rows, counted once.
+    assert step["dose_units"] == pytest.approx(3.57)
+    # Neighbouring steps keep their own reading.
+    before, after = MEAL_TIME - STEP, MEAL_TIME + STEP
+    assert processed.loc[before, "bg_mM"] == pytest.approx(111.0 / 18.01559)
+    assert processed.loc[after, "bg_mM"] == pytest.approx(113.0 / 18.01559)
 
 
 def test_loader_processes_and_reloads_cache(

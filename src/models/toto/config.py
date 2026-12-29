@@ -4,6 +4,9 @@ Toto configuration classes.
 
 from ..base import ModelConfig, TrainingBackend
 
+#: Steps in one of Toto's patches. Training predicts one patch after the context.
+PATCH_SIZE = 64
+
 
 class TotoConfig(ModelConfig):
     """Configuration class for Toto models.
@@ -80,3 +83,8 @@ class TotoConfig(ModelConfig):
 
         # Covariates — past-only exogenous variables (e.g., ["iob"])
         self.covariate_cols = kwargs.get("covariate_cols", None) or []
+
+    @property
+    def required_series_length(self) -> int:
+        """The context, and a forecast or a patch, whichever is longer."""
+        return self.context_length + max(self.forecast_length, PATCH_SIZE)

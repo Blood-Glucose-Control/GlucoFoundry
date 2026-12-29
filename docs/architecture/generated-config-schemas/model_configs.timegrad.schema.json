@@ -38,6 +38,19 @@
       "title": "Diff Steps",
       "type": "integer"
     },
+    "early_stopping_participants": {
+      "default": 0.1,
+      "exclusiveMaximum": 1.0,
+      "minimum": 0.0,
+      "title": "Early Stopping Participants",
+      "type": "number"
+    },
+    "early_stopping_seed": {
+      "default": 42,
+      "minimum": 0,
+      "title": "Early Stopping Seed",
+      "type": "integer"
+    },
     "forecast_length": {
       "default": 96,
       "exclusiveMinimum": 0,
@@ -60,6 +73,24 @@
       "title": "Freq",
       "type": "string"
     },
+    "imputation_method": {
+      "const": "linear",
+      "default": "linear",
+      "title": "Imputation Method",
+      "type": "string"
+    },
+    "imputation_threshold_mins": {
+      "default": 45,
+      "minimum": 0,
+      "title": "Imputation Threshold Mins",
+      "type": "integer"
+    },
+    "interval_mins": {
+      "default": 5,
+      "exclusiveMinimum": 0,
+      "title": "Interval Mins",
+      "type": "integer"
+    },
     "learning_rate": {
       "default": 0.0001,
       "exclusiveMinimum": 0.0,
@@ -71,6 +102,19 @@
       "minLength": 1,
       "title": "Loss Type",
       "type": "string"
+    },
+    "min_segment_length": {
+      "anyOf": [
+        {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Min Segment Length"
     },
     "model_path": {
       "anyOf": [
@@ -120,6 +164,12 @@
       "title": "Num Samples",
       "type": "integer"
     },
+    "patient_col": {
+      "default": "patient_id",
+      "minLength": 1,
+      "title": "Patient Col",
+      "type": "string"
+    },
     "residual_channels": {
       "default": 8,
       "exclusiveMinimum": 0,
@@ -136,6 +186,18 @@
       "default": true,
       "title": "Scaling",
       "type": "boolean"
+    },
+    "target_col": {
+      "default": "bg_mM",
+      "minLength": 1,
+      "title": "Target Col",
+      "type": "string"
+    },
+    "time_col": {
+      "default": "datetime",
+      "minLength": 1,
+      "title": "Time Col",
+      "type": "string"
     },
     "training_mode": {
       "default": "from_scratch",
