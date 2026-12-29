@@ -15,7 +15,7 @@ DILATE are logged as trial user attributes.
 The covariates a model sees come from the study's fixed ``input_set`` (see
 :mod:`experiments.nocturnal.hpo._shared.covariates`), never from the search
 space. The same holds for what ``fit()`` does with the training rows (see
-``STUDY_FIT_SETTINGS``).
+``STUDY_FIT_SETTINGS``). The validation nights have the study's gap limit too.
 """
 
 from __future__ import annotations
@@ -265,6 +265,9 @@ class NocturnalObjective:
                 probabilistic=True,
                 compute_dilate=self.compute_dilate,
                 flop_probe_episodes=self.flop_probe_episodes,
+                episode_imputation_threshold_mins=self.fit_settings[
+                    "imputation_threshold_mins"
+                ],
             )
             trial.set_user_attr("eval_seconds", time.perf_counter() - fitted_at)
             proxy = results.get("compute_proxy")

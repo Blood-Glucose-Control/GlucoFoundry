@@ -74,8 +74,9 @@ _BASE_CONFIG: Dict[str, Any] = {
         # Validation split carved from training rows; see
         # experiments.nocturnal.hpo._shared.data.ValidationSplitConfig.
         "validation": {},
-        # The longest gap that fit() fills and whom it holds out for early
-        # stopping can also be set here, for every model of the study; see
+        # The longest gap that is filled, in fit() and in the validation nights,
+        # and whom fit() holds out for early stopping can also be set here, for
+        # every model of the study; see
         # experiments.nocturnal.hpo._shared.data.STUDY_FIT_SETTINGS.
     },
     "search_space": {},
@@ -162,6 +163,7 @@ def selection_config(
     """
     data = config.get("data", {}) or {}
     split = ValidationSplitConfig.from_config(data.get("validation"))
+    fit_settings = study_fit_settings(data)
     bounds = _search_space(config, bounds_cls)
     metric_names, directions = _parse_objectives(config)
     selection = {
@@ -177,8 +179,15 @@ def selection_config(
             ),
             "forecast_length": int(data.get("forecast_length", 96)),
             "patient_limit": data.get("patient_limit"),
-            "validation": dataclasses.asdict(split),
-            **study_fit_settings(data),
+            "validation": {
+                **dataclasses.asdict(split),
+                # Which nights are scored. A study recorded without it scored
+                # others.
+                "episode_imputation_threshold_mins": fit_settings[
+                    "imputation_threshold_mins"
+                ],
+            },
+            **fit_settings,
         },
         "search_space": dataclasses.asdict(bounds),
     }

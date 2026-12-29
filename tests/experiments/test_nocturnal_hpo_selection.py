@@ -662,6 +662,27 @@ class TestTrainingDataSettings:
         # The model takes them.
         build_model_runtime_config(family, model_kwargs)
 
+    @pytest.mark.parametrize(("given", "limit"), [(None, 45), (30, 30)])
+    def test_validation_nights_have_the_same_limit(
+        self, given, limit, tmp_path, fake_pipeline
+    ):
+        data = {"imputation_threshold_mins": given} if given else {}
+        self._model_kwargs("tft", tmp_path, fake_pipeline, data=data)
+
+        (scored,) = fake_pipeline["eval"]
+        assert scored["episode_imputation_threshold_mins"] == limit
+
+    def test_a_study_scored_on_other_nights_is_not_resumed(self):
+        """Sweeps used to fill up to 55 minutes in their validation nights."""
+        study = optuna.create_study()
+        _family("tft").apply_dashboard_metadata(study, _family_config("tft"))
+        recorded = study.user_attrs["selection_config"]
+        del recorded["data"]["validation"]["episode_imputation_threshold_mins"]
+        study.set_user_attr("selection_config", recorded)
+
+        with pytest.raises(ValueError, match="episode_imputation_threshold_mins"):
+            _family("tft").apply_dashboard_metadata(study, _family_config("tft"))
+
     @pytest.mark.parametrize("name", DEFAULTS)
     def test_a_trial_cannot_choose_its_own(self, name, tmp_path, fake_pipeline):
         point = {"context_length": 64, name: self.DEFAULTS[name]}
@@ -783,6 +804,8 @@ class TestExport:
             "256",
             "--forecast-length",
             "96",
+            "--episode-imputation-threshold-mins",
+            "45",
             "--covariate-cols",
             "iob",
             "--strict-covariates",
