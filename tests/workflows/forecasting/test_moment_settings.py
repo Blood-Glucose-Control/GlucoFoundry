@@ -27,20 +27,18 @@ NEVER_READ: dict[str, Any] = {
     "dropout": 0.2,
     "mask_ratio": 0.3,
 }
-#: The same, for settings that were keys of ``training_config``. None was
-#: read, so ``training_config`` itself is no longer a setting.
-NEVER_READ_IN_TRAINING_CONFIG: dict[str, Any] = {
-    "freeze_backbone": True,  # read, but in place of the top-level setting
-    "use_tracking_callback": False,
-    "find_optimal_lr": True,
-    "loss_function": "mae",
-    "scaler_type": "minmax",
-}
-#: The same, for keys of ``data_config``, which still holds ``split_config``.
-NEVER_READ_IN_DATA_CONFIG: dict[str, Any] = {
-    "num_input_channels": 3,
-    "num_output_channels": 2,
-    "prediction_filter_length": 48,
+#: The same, for settings that were keys of a nested config. None was read, so
+#: ``training_config`` and ``data_config`` are no longer settings themselves.
+NEVER_READ_IN_A_NESTED_CONFIG: dict[tuple[str, str], Any] = {
+    # Read, but in place of the top-level setting.
+    ("training_config", "freeze_backbone"): True,
+    ("training_config", "use_tracking_callback"): False,
+    ("training_config", "find_optimal_lr"): True,
+    ("training_config", "loss_function"): "mae",
+    ("training_config", "scaler_type"): "minmax",
+    ("data_config", "num_input_channels"): 3,
+    ("data_config", "num_output_channels"): 2,
+    ("data_config", "prediction_filter_length"): 48,
 }
 
 
@@ -56,40 +54,21 @@ def test_a_setting_the_model_never_read_is_rejected(setting: str) -> None:
         create_model("moment", {setting: NEVER_READ[setting]})
 
 
-@pytest.mark.parametrize("setting", sorted(NEVER_READ_IN_TRAINING_CONFIG))
-def test_a_training_config_is_rejected(setting: str) -> None:
-    assert "training_config" not in MODEL_REGISTRY["moment"].schema_type.model_fields
-    training_config = {setting: NEVER_READ_IN_TRAINING_CONFIG[setting]}
-    with pytest.raises(ValueError, match="training_config"):
-        create_model("moment", {"training_config": training_config})
+@pytest.mark.parametrize(("nested", "setting"), sorted(NEVER_READ_IN_A_NESTED_CONFIG))
+def test_a_nested_config_is_rejected(nested: str, setting: str) -> None:
+    assert nested not in MODEL_REGISTRY["moment"].schema_type.model_fields
+    given = {nested: {setting: NEVER_READ_IN_A_NESTED_CONFIG[nested, setting]}}
+    with pytest.raises(ValueError, match=nested):
+        create_model("moment", given)
 
 
-def test_the_config_does_not_hold_a_training_config() -> None:
+@pytest.mark.parametrize("nested", ["training_config", "data_config"])
+def test_the_config_does_not_hold_a_nested_config(nested: str) -> None:
     moment_config = config_class("moment")
-    assert not hasattr(moment_config(), "training_config")
-    assert "training_config" not in moment_config().to_dict()
-    with pytest.raises(TypeError, match="training_config"):
-        moment_config(training_config={"loss_function": "mae"})
-
-
-@pytest.mark.parametrize("setting", sorted(NEVER_READ_IN_DATA_CONFIG))
-def test_a_removed_data_config_setting_is_rejected(setting: str) -> None:
-    data_config = {setting: NEVER_READ_IN_DATA_CONFIG[setting]}
-    with pytest.raises(TypeError, match=rf"data_config\.{setting}"):
-        create_model("moment", {"data_config": data_config})
-
-
-def test_the_split_reaches_the_model() -> None:
-    split_config = {"train": 0.8, "val": 0.1, "test": 0.1}
-
-    model = create_model("moment", {"data_config": {"split_config": split_config}})
-
-    assert model.config.data_config.split_config == split_config
-
-
-def test_an_unknown_data_config_setting_is_rejected() -> None:
-    with pytest.raises(TypeError, match=r"data_config\.not_a_setting"):
-        create_model("moment", {"data_config": {"not_a_setting": 1}})
+    assert not hasattr(moment_config(), nested)
+    assert nested not in moment_config().to_dict()
+    with pytest.raises(TypeError, match=nested):
+        moment_config(**{nested: {}})
 
 
 def test_the_config_does_not_hold_mask_ratio() -> None:
@@ -112,10 +91,3 @@ def test_freeze_backbone_reaches_the_model(freeze_backbone: bool) -> None:
     config = create_model("moment", {"freeze_backbone": freeze_backbone}).config
 
     assert config.freeze_backbone is freeze_backbone
-
-
-def test_there_is_one_freeze_backbone() -> None:
-    saved = config_class("moment")().to_dict()
-
-    assert saved["freeze_backbone"] is True
-    assert "freeze_backbone" not in saved["data_config"]

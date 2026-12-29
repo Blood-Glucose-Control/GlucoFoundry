@@ -5,46 +5,10 @@ This module provides configuration classes specific to Moment models,
 extending the base model configuration with Moment-specific parameters.
 """
 
-from dataclasses import asdict, dataclass, fields
+from dataclasses import fields
 from typing import Any, Dict, Optional
 
 from ..base import ModelConfig, TrainingBackend
-
-
-@dataclass
-class MomentDataConfig:
-    """Moment-specific data configuration.
-
-    Attributes:
-        split_config: Dictionary defining train/val/test split ratios.
-            Must sum to 1.0. Example: {"train": 0.7, "val": 0.2, "test": 0.1}.
-    """
-
-    # Data splitting
-    split_config: Dict[str, float] | None = None
-
-    def __post_init__(self):
-        if self.split_config is None:
-            self.split_config = {"train": 0.7, "val": 0.2, "test": 0.1}
-
-
-def _data_config(given: Any) -> MomentDataConfig:
-    """Build MomentConfig's ``data_config`` from what was given for it.
-
-    A key it does not have is an error that names it, as an unknown top-level
-    setting is.
-    """
-    if given is None:
-        return MomentDataConfig()
-    if not isinstance(given, dict):
-        return given
-    unknown = sorted(set(given) - {f.name for f in fields(MomentDataConfig)})
-    if unknown:
-        raise TypeError(
-            f"MomentConfig has no setting(s) {[f'data_config.{key}' for key in unknown]}. "
-            "A config saved with a setting that no longer exists cannot be loaded."
-        )
-    return MomentDataConfig(**given)
 
 
 class MomentConfig(ModelConfig):
@@ -62,8 +26,6 @@ class MomentConfig(ModelConfig):
             unless given. False trains every part of the model.
         covariate_cols: Optional list of covariate columns to stack with
             target as additional input channels.
-        data_config: How the training windows are split into train, validation
-            and test.
     """
 
     def __init__(self, **kwargs):
@@ -82,8 +44,6 @@ class MomentConfig(ModelConfig):
         # Extract Moment-specific parameters before calling parent
         moment_specific_params = {
             "covariate_cols",
-            "data_config",
-            "target_col",
             "window_stride",
             "max_train_windows",
         }
@@ -115,14 +75,11 @@ class MomentConfig(ModelConfig):
         self.model_type = "moment"
 
         self.covariate_cols = kwargs.get("covariate_cols", [])
-        self.target_col: str = kwargs.get("target_col", "bg_mM")
         # Training windows: the step between them (None: one forecast length)
-        # and the most that are built.
+        # and the most to train on, drawn at random from all series, and to pick
+        # the best epoch by (None: every window).
         self.window_stride: Optional[int] = kwargs.get("window_stride")
-        self.max_train_windows: int = kwargs.get("max_train_windows", 2048)
-
-        # A dict when it comes from a YAML or a checkpoint's config.json.
-        self.data_config: MomentDataConfig = _data_config(kwargs.get("data_config"))
+        self.max_train_windows: Optional[int] = kwargs.get("max_train_windows")
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert configuration to dictionary (JSON-serializable).
@@ -134,10 +91,8 @@ class MomentConfig(ModelConfig):
         base_dict.update(
             {
                 "covariate_cols": list(self.covariate_cols or []),
-                "target_col": self.target_col,
                 "window_stride": self.window_stride,
                 "max_train_windows": self.max_train_windows,
-                "data_config": asdict(self.data_config),
             }
         )
         return base_dict

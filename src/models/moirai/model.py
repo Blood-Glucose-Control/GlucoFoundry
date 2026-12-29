@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Sequence
 from typing import Any, Callable, Optional, cast
 
 import numpy as np
@@ -22,6 +23,11 @@ from uni2ts.model.moirai import (  # pyright: ignore[reportMissingImports]
     MoiraiModule,
 )
 
+from ...data.preprocessing.gap_handling import (
+    TrainingData,
+    TrainingSeries,
+    list_windows,
+)
 from ...utils.logging_helper import info_print
 
 # Local imports
@@ -305,19 +311,18 @@ class MoiraiForecaster(BaseTimeSeriesFoundationModel):
         return means[0] if single else means
 
     def _prepare_training_data(
-        self, train_data: Any, split: str | None = None
-    ) -> tuple[DataLoader, DataLoader | None, DataLoader | None]:
-        """Prepare patched training loader used by Moirai fine-tuning."""
-        del split
+        self, data: TrainingData
+    ) -> tuple[DataLoader, None, None]:
+        """Prepare patched training loader used by Moirai fine-tuning.
+
+        Moirai keeps the weights with the lowest training loss, so the held-out
+        participants of ``data`` are not used.
+        """
         if self.model is None:
             self.model = self._initialize_model()
         model = cast(Any, self.model)
 
-        tensors = self._prepare_training_tensors(train_data)
-        sample_count = len(tensors[0])
-        if sample_count == 0:
-            raise ValueError("No valid training samples could be extracted")
-
+        tensors = self._prepare_training_tensors(data.train)
         patch_size = self._select_patch_size()
         self.config.patch_size = patch_size
         dataset = self._convert_tensors_to_patched_dataset(
@@ -335,7 +340,7 @@ class MoiraiForecaster(BaseTimeSeriesFoundationModel):
 
     def _train_model(
         self,
-        train_data: Any,
+        data: TrainingData,
         output_dir: str,
         epoch_callback: Optional[Callable[[int, float], None]] = None,
         **kwargs,
@@ -351,14 +356,7 @@ class MoiraiForecaster(BaseTimeSeriesFoundationModel):
         fine-tuned weights.
 
         Args:
-            train_data: One of:
-
-                * ``pd.DataFrame`` — multi-patient DataFrame from the holdout
-                  workflow (columns: ``patient_id``, ``datetime``, ``bg_mM``, …).
-                * ``dict`` — ``{patient_id: [episode_list]}`` with episode dicts
-                  containing ``context_df`` and ``target_bg``.
-                * ``list[dict]`` — flat list of episode dicts.
-
+            data: The series to train on.
             output_dir: Directory for training outputs and checkpoints.
             epoch_callback: Optional ``(epoch_index, avg_train_loss) -> None``
                 hook invoked after each epoch (0-based ``epoch_index``). Used by
@@ -379,7 +377,7 @@ class MoiraiForecaster(BaseTimeSeriesFoundationModel):
         # Step 1: Build patched training loader from normalized input contracts
         # ------------------------------------------------------------------
         info_print("Step 1: Preparing training loader...")
-        loader, _, _ = self._prepare_training_data(train_data)
+        loader, _, _ = self._prepare_training_data(data)
         train_dataset = cast(_MoiraiPatchedDataset, loader.dataset)
         N = len(train_dataset)
         info_print(f"   Prepared {N} training samples")
@@ -719,20 +717,6 @@ class MoiraiForecaster(BaseTimeSeriesFoundationModel):
                 return ps
         return available[-1]
 
-    def _iter_episode_dicts(self, train_data: Any) -> list[dict[str, Any]]:
-        """Normalize dict/list training payloads to a flat episode list."""
-        if isinstance(train_data, dict):
-            episodes: list[dict[str, Any]] = []
-            for value in train_data.values():
-                if isinstance(value, list):
-                    episodes.extend(value)
-                else:
-                    episodes.append(value)
-            return episodes
-        if isinstance(train_data, list):
-            return cast(list[dict[str, Any]], train_data)
-        return []
-
     @staticmethod
     def _validate_covariate_columns(
         *,
@@ -746,32 +730,6 @@ class MoiraiForecaster(BaseTimeSeriesFoundationModel):
                 f"Covariate columns {missing} not found in {source_name}. "
                 f"Available: {available_columns}"
             )
-
-    @staticmethod
-    def _empty_training_tensors() -> tuple[
-        torch.Tensor,
-        torch.Tensor,
-        torch.Tensor,
-        torch.Tensor,
-        torch.Tensor,
-        torch.Tensor,
-        torch.Tensor | None,
-        torch.Tensor | None,
-        torch.Tensor | None,
-        torch.Tensor | None,
-    ]:
-        return (
-            torch.empty(0),
-            torch.empty(0),
-            torch.empty(0),
-            torch.empty(0),
-            torch.empty(0),
-            torch.empty(0),
-            None,
-            None,
-            None,
-            None,
-        )
 
     def _convert_tensors_to_patched_dataset(
         self,
@@ -859,7 +817,7 @@ class MoiraiForecaster(BaseTimeSeriesFoundationModel):
         )
 
     def _prepare_training_tensors(
-        self, train_data: Any
+        self, series: Sequence[TrainingSeries]
     ) -> tuple[
         torch.Tensor,
         torch.Tensor,
@@ -872,7 +830,7 @@ class MoiraiForecaster(BaseTimeSeriesFoundationModel):
         torch.Tensor | None,
         torch.Tensor | None,
     ]:
-        """Convert training data to aligned tensor batches on CPU.
+        """Cut the series into windows, as aligned tensor batches on CPU.
 
         Returns:
             Tuple of ``(past_target, future_target, past_observed,
@@ -891,69 +849,33 @@ class MoiraiForecaster(BaseTimeSeriesFoundationModel):
         cov_cols = self.config.covariate_cols or []
         known_cols = self.config.known_covariate_cols or []
 
+        for cols, source_name in (
+            (cov_cols, "training data"),
+            (known_cols, "training data (known-future)"),
+        ):
+            self._validate_covariate_columns(
+                available_columns=list(series[0].frame.columns),
+                covariate_cols=cols,
+                source_name=source_name,
+            )
+
         contexts: list[np.ndarray] = []
         targets: list[np.ndarray] = []
         covariates: list[np.ndarray] = []
         known_covariates: list[np.ndarray] = []
-
-        if isinstance(train_data, pd.DataFrame):
+        for number, start in list_windows(
+            [len(one.frame) for one in series], total_len, total_len
+        ):
+            window = series[number].frame.iloc[start : start + total_len]
+            bg = window[target_col].to_numpy(dtype=np.float32)
+            contexts.append(bg[:ctx_len])
+            targets.append(bg[ctx_len:])
             if cov_cols:
-                self._validate_covariate_columns(
-                    available_columns=list(train_data.columns),
-                    covariate_cols=cov_cols,
-                    source_name="training DataFrame",
-                )
+                covariates.append(window[cov_cols].to_numpy(dtype=np.float32)[:ctx_len])
             if known_cols:
-                self._validate_covariate_columns(
-                    available_columns=list(train_data.columns),
-                    covariate_cols=known_cols,
-                    source_name="training DataFrame (known-future)",
-                )
-            for _, pat_df in train_data.groupby("patient_id"):
-                if "datetime" in pat_df.columns:
-                    pat_df = pat_df.set_index("datetime").sort_index()
-                elif not isinstance(pat_df.index, pd.DatetimeIndex):
-                    continue
-                pat_df = pat_df.dropna(subset=[target_col])
-                bg = pat_df[target_col].to_numpy(dtype=np.float32)
-                cov = pat_df[cov_cols].to_numpy(dtype=np.float32) if cov_cols else None
-                kcov = (
-                    pat_df[known_cols].to_numpy(dtype=np.float32)
-                    if known_cols
-                    else None
-                )
-                for s in range(0, len(bg) - total_len + 1, total_len):
-                    contexts.append(bg[s : s + ctx_len])
-                    targets.append(bg[s + ctx_len : s + total_len])
-                    if cov is not None:
-                        covariates.append(cov[s : s + ctx_len])
-                    if kcov is not None:
-                        # Known-future covariates span the FULL context+horizon
-                        # window (their future values are known at forecast time).
-                        known_covariates.append(kcov[s : s + total_len])
-
-        elif isinstance(train_data, (dict, list)):
-            for ep in self._iter_episode_dicts(train_data):
-                ctx_df = ep["context_df"]
-                tgt_bg = ep["target_bg"]
-                ctx_bg = ctx_df[target_col].values[-ctx_len:]
-                tgt_bg = tgt_bg[:fh_len]
-                if len(ctx_bg) != ctx_len or len(tgt_bg) != fh_len:
-                    continue
-                contexts.append(ctx_bg.astype(np.float32))
-                targets.append(tgt_bg.astype(np.float32))
-                if cov_cols:
-                    self._validate_covariate_columns(
-                        available_columns=list(ctx_df.columns),
-                        covariate_cols=cov_cols,
-                        source_name="episode context_df",
-                    )
-                    covariates.append(
-                        ctx_df[cov_cols].values[-ctx_len:].astype(np.float32)
-                    )
-
-        if not contexts:
-            return self._empty_training_tensors()
+                # Known-future covariates span the FULL context+horizon
+                # window (their future values are known at forecast time).
+                known_covariates.append(window[known_cols].to_numpy(dtype=np.float32))
 
         # Shape: (N, length, 1) for univariate BG
         past_target = torch.tensor(np.stack(contexts), dtype=torch.float32).unsqueeze(
@@ -975,14 +897,14 @@ class MoiraiForecaster(BaseTimeSeriesFoundationModel):
 
         past_covariates: torch.Tensor | None = None
         past_observed_covariates: torch.Tensor | None = None
-        if covariates and len(covariates) == len(contexts):
+        if covariates:
             past_covariates = torch.tensor(np.stack(covariates), dtype=torch.float32)
             past_observed_covariates = ~torch.isnan(past_covariates)
             past_covariates = torch.nan_to_num(past_covariates, nan=0.0)
 
         known_cov_t: torch.Tensor | None = None
         known_observed_cov_t: torch.Tensor | None = None
-        if known_covariates and len(known_covariates) == len(contexts):
+        if known_covariates:
             known_cov_t = torch.tensor(np.stack(known_covariates), dtype=torch.float32)
             known_observed_cov_t = ~torch.isnan(known_cov_t)
             known_cov_t = torch.nan_to_num(known_cov_t, nan=0.0)
