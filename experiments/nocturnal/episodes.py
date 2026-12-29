@@ -25,7 +25,10 @@ import numpy as np
 import pandas as pd
 
 from src.data.preprocessing.data_splitting import split_multipatient_dataframe
-from src.data.preprocessing.gap_handling import interpolate_small_gaps
+from src.data.preprocessing.gap_handling import (
+    DEFAULT_IMPUTATION_THRESHOLD_MINS,
+    interpolate_small_gaps,
+)
 from src.data.utils import get_patient_column
 from src.evaluation.episode_builders import SAMPLING_INTERVAL_MINUTES
 
@@ -249,7 +252,7 @@ def build_overnight_episodes(
     target_col: str = "bg_mM",
     covariate_cols: Optional[List[str]] = None,
     interval_mins: int = SAMPLING_INTERVAL_MINUTES,
-    max_bg_gap_steps: int = 11,
+    imputation_threshold_mins: int = DEFAULT_IMPUTATION_THRESHOLD_MINS,
     anchor: Anchor = time(0, 0),
     sleep_evidence: Optional[SleepEvidenceConfig] = None,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
@@ -257,6 +260,12 @@ def build_overnight_episodes(
 
     Extracts context windows ending at the anchor with covariate values
     (e.g., IOB, COB) for both context and forecast horizon.
+
+    A night is an episode when its glucose is complete after short gaps are
+    filled with a straight line, and its last context step is a reading. Without
+    that reading the gap spans the forecast start, and its filled values would
+    lean towards a reading the model must not know. A gap inside the forecast is
+    filled up to the same limit and scored like readings.
 
     Each episode contains:
         - anchor: the anchor timestamp (context/forecast boundary)
@@ -276,17 +285,18 @@ def build_overnight_episodes(
             that wall-clock time every day (default midnight); a
             :class:`MealRelativeAnchor` anchors a fixed lead before the first
             meal of each day.
-        max_bg_gap_steps: Maximum consecutive missing BG steps to fill via
-            linear interpolation before considering an episode invalid.
-            Default is 11 (fills gaps up to 55 min at 5-min sampling).
-            Set to 0 to disable interpolation entirely.
+        imputation_threshold_mins: Longest gap in BG to fill, as in ``fit()``. A
+            night with a longer one is skipped. 0 fills nothing.
 
     Returns:
         Tuple of (episodes, skip_stats):
             - episodes: List of episode dicts. Empty if no valid windows exist.
             - skip_stats: Dict with keys:
                 - total_anchors: Total midnight anchors considered
-                - skipped_bg_nan: Count skipped due to missing BG values
+                - skipped_bg_nan: Count skipped due to a gap in BG that is too
+                  long, or that reaches the edge of the window
+                - skipped_start_gap: Count skipped only because the last context
+                  step has no reading
                 - interpolated_episodes: Count of episodes where gaps were filled
                 - skipped_anchors: List of skipped anchor timestamps
 
@@ -296,9 +306,16 @@ def build_overnight_episodes(
         (e.g., COB=0 when patient didn't eat) are valid data, not missing data.
         Episodes are only skipped when BG values are missing (required for eval).
     """
+    if imputation_threshold_mins < 0:
+        raise ValueError(
+            f"imputation_threshold_mins must be 0 or more, "
+            f"got {imputation_threshold_mins}"
+        )
+    max_gap_rows = imputation_threshold_mins // interval_mins
     skip_stats = {
         "total_anchors": 0,
         "skipped_bg_nan": 0,
+        "skipped_start_gap": 0,
         "interpolated_episodes": 0,
         "skipped_anchors": [],
     }
@@ -375,22 +392,20 @@ def build_overnight_episodes(
         full_window = df.reindex(window_index)
         window_df = full_window[cols_to_get]
 
-        # Interpolate short BG gaps using the shared gap handling module.
-        # Uses all-or-nothing semantics: a gap is only filled if its entire
-        # length fits within max_bg_gap_steps. This avoids V-shaped artifacts
-        # from partial filling at large gap boundaries.
-        if max_bg_gap_steps > 0 and window_df[target_col].isna().any():
-            window_df = interpolate_small_gaps(
-                window_df, max_gap_rows=max_bg_gap_steps, bg_col=target_col
-            )
-            if not window_df[target_col].isna().any():
-                skip_stats["interpolated_episodes"] += 1
-
-        # Skip if BG gaps remain after interpolation (gap too long)
+        # A gap is filled whole or not at all, as in fit().
+        recorded = window_df[target_col].notna().to_numpy()
+        window_df = interpolate_small_gaps(window_df, max_gap_rows, target_col)
+        skipped_for = None
         if window_df[target_col].isna().any():
-            skip_stats["skipped_bg_nan"] += 1
+            skipped_for = "skipped_bg_nan"
+        elif not recorded[context_length - 1]:
+            skipped_for = "skipped_start_gap"
+        if skipped_for:
+            skip_stats[skipped_for] += 1
             skip_stats["skipped_anchors"].append(anchor_ts)
             continue
+        if not recorded.all():
+            skip_stats["interpolated_episodes"] += 1
 
         context_df = window_df.iloc[:context_length].copy()
         forecast_df = window_df.iloc[context_length:].copy()

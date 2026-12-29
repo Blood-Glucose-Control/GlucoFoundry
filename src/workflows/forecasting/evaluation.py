@@ -124,14 +124,15 @@ def _generate_forecasts(
                 logger.warning(
                     f"  No valid midnight episodes for patient {first_patient} "
                     f"in {dataset_name} (checked {ep_stats['total_anchors']} "
-                    f"anchors, {ep_stats['skipped_bg_nan']} had BG gaps). Skipping."
+                    f"anchors, {len(ep_stats['skipped_anchors'])} had BG gaps). "
+                    f"Skipping."
                 )
                 continue
 
             episode = episodes[0]
             logger.info(
                 f"  Using midnight episode anchored at {episode['anchor']} "
-                f"({len(episodes)} valid, {ep_stats['skipped_bg_nan']} skipped)"
+                f"({len(episodes)} valid, {len(ep_stats['skipped_anchors'])} skipped)"
             )
 
             historical_glucose = episode["context_df"][glucose_col].values

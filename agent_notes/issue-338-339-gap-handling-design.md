@@ -252,7 +252,11 @@ Episodes that remain, with 512 steps of context and 96 of forecast, midnight anc
 | `lynch_2022` | 15,703 | 13,277 | 12,928 | **-17.7%** |
 | `shah_2019` | 483 | 448 | 435 | -9.9% |
 
-The 45-minute limit alone takes all episodes from two Shah participants, and from nobody in the other three.
+The 45-minute limit alone takes all episodes from two Shah participants, and from nobody in the other three. The rule
+for the forecast start takes them from one more Shah participant.
+
+The setting is called `episode_imputation_threshold_mins` in the evaluator, its command and its results, to tell it from
+the model's own limit. In a sweep, the validation nights use the study's `data.imputation_threshold_mins`.
 
 ### 7. Loaders
 
