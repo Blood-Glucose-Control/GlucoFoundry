@@ -58,8 +58,8 @@ class NaiveBaselineConfig(ModelConfig):
 
     @property
     def required_series_length(self) -> int:
-        """Naive and Average carry a value forward: they need no context."""
-        return self.forecast_length
+        """Naive and Average carry a value forward: one reading and a forecast."""
+        return 1 + self.forecast_length
 
     def get_autogluon_hyperparameters(self) -> Dict:
         """Build hyperparameters dict for TimeSeriesPredictor.fit().

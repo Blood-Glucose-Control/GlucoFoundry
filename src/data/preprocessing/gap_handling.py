@@ -142,7 +142,7 @@ def build_training_data(
     participants: list[str] = []
     longest = 0
     for patient_id, patient_rows in rows.groupby(patient_col, observed=True):
-        patient_id = str(patient_id)
+        patient_id = _participant_name(patient_id)
         participants.append(patient_id)
         frame = _on_the_full_grid(
             patient_rows.drop(columns=patient_col), patient_id, interval_mins
@@ -234,6 +234,13 @@ def _rows_by_time(
     # Plain floats: a nullable column cannot be interpolated in every pandas.
     rows[target_col] = rows[target_col].astype("float64")
     return rows.sort_index(kind="stable")
+
+
+def _participant_name(patient_id: object) -> str:
+    """Some sources read participant 7 as 7.0."""
+    if isinstance(patient_id, (float, np.floating)) and patient_id.is_integer():
+        return str(int(patient_id))
+    return str(patient_id)
 
 
 def _on_the_full_grid(

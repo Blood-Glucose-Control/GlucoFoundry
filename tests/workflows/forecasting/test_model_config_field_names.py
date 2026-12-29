@@ -306,6 +306,6 @@ def test_what_a_model_needs_is_a_context_and_a_forecast() -> None:
         if model_type != "timegrad"
     }
 
-    # Naive and Average carry a value forward: they need no context.
-    assert needs.pop("naive_baseline") == 24
+    # Naive and Average carry a value forward: one reading and a forecast.
+    assert needs.pop("naive_baseline") == 25
     assert set(needs.values()) == {312}

@@ -164,8 +164,10 @@ def test_the_order_of_the_rows_does_not_matter() -> None:
     assert [s.series_id for s in out_of_order] == [s.series_id for s in in_order]
 
 
-def test_participant_ids_may_be_numbers() -> None:
-    series = _build(_table({7: _steps(10), 8: _steps(10)})).train
+@pytest.mark.parametrize("kind", [int, float])
+def test_participant_ids_may_be_numbers(kind) -> None:
+    """Some loaders give 7.0, which is participant 7."""
+    series = _build(_table({kind(7): _steps(10), kind(8): _steps(10)})).train
 
     assert [s.patient_id for s in series] == ["7", "8"]
 
