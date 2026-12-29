@@ -368,9 +368,8 @@ class TimesFM3ModelConfigSchema(ModelConfigSchema):
     weight_decay: float = Field(default=0.01, ge=0.0)
     grad_clip_norm: float = Field(default=1.0, ge=0.0)
     early_stopping_patience: int = Field(default=3, ge=0)
-    val_fraction: float = Field(default=0.2, ge=0.0, lt=1.0)
     window_stride: Optional[int] = Field(default=None, gt=0)
-    max_train_windows: int = Field(default=2048, gt=0)
+    max_train_windows: Optional[int] = Field(default=None, gt=0)
     covariate_jitter: float = Field(default=1e-3, ge=0.0)
 
     covariate_cols: list[str] = Field(default_factory=list)
@@ -388,7 +387,6 @@ class TimesFM3ModelConfigSchema(ModelConfigSchema):
         "learning_rate",
         "weight_decay",
         "grad_clip_norm",
-        "val_fraction",
         "covariate_jitter",
         "lora_dropout",
         mode="before",

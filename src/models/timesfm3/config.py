@@ -62,7 +62,6 @@ class TimesFM3Config(ModelConfig):
             "lora_alpha",
             "lora_dropout",
             "lora_target_modules",
-            "val_fraction",
             "window_stride",
             "max_train_windows",
             "grad_clip_norm",
@@ -99,13 +98,11 @@ class TimesFM3Config(ModelConfig):
         self.lora_target_modules = kwargs.get("lora_target_modules", "all-linear")
 
         # Fine-tuning / early-stopping controls.
-        # Fraction of training windows held out for validation-based early
-        # stopping. 0.0 disables the val split (best-by-train-loss fallback).
-        self.val_fraction: float = kwargs.get("val_fraction", 0.2)
         # Sliding-window stride when building training windows. None -> horizon.
         self.window_stride: Optional[int] = kwargs.get("window_stride", None)
-        # Cap on the number of training windows built from the input data.
-        self.max_train_windows: int = kwargs.get("max_train_windows", 2048)
+        # Train on at most this many windows, drawn at random from all series, and
+        # use at most as many for early stopping. None -> every window.
+        self.max_train_windows: Optional[int] = kwargs.get("max_train_windows", None)
         # Max-norm gradient clip applied to trainable LoRA parameters.
         self.grad_clip_norm: float = kwargs.get("grad_clip_norm", 1.0)
         # Tiny jitter added to covariate windows during training. All-zero

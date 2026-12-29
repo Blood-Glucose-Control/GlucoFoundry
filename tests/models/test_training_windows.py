@@ -108,6 +108,14 @@ def _timesfm(model: Any, data: Any) -> Windows:
     return Windows(glucose(train), glucose(evaluation))
 
 
+def _timesfm3(model: Any, data: Any) -> Windows:
+    def glucose(windows: Any) -> list[np.ndarray]:
+        return [np.concatenate([context, future]) for context, _, future in windows]
+
+    train, early_stopping, _ = model._prepare_training_data(data)
+    return Windows(glucose(train), glucose(early_stopping))
+
+
 #: The windows each family trains on, given its model and what fit() hands it.
 CASES: dict[str, Callable[[Any, Any], Windows]] = {
     "chronos2": _autogluon,
@@ -119,6 +127,7 @@ CASES: dict[str, Callable[[Any, Any], Windows]] = {
     "tft": _autogluon,
     "tide": _autogluon,
     "timesfm": _timesfm,
+    "timesfm3": _timesfm3,
     "tsmixer": _darts,
 }
 
