@@ -154,6 +154,18 @@ def _timesfm3(model: Any, data: Any) -> Windows:
     return Windows(glucose(train), glucose(early_stopping))
 
 
+def _toto(model: Any, data: Any) -> Windows:
+    # It learns to predict one patch at a time.
+    model._patch_size = FORECAST
+
+    def glucose(loader: Any) -> list[np.ndarray]:
+        dataset = loader.dataset
+        return [dataset[i].series[0].numpy() for i in range(len(dataset))]
+
+    train, early_stopping, _ = model._prepare_training_data(data)
+    return Windows(glucose(train), glucose(early_stopping))
+
+
 #: The windows each family trains on, given its model and what fit() hands it.
 CASES: dict[str, Callable[[Any, Any], Windows]] = {
     "baselines": _baselines,
@@ -172,6 +184,7 @@ CASES: dict[str, Callable[[Any, Any], Windows]] = {
     "timegrad": _timegrad,
     "timesfm": _timesfm,
     "timesfm3": _timesfm3,
+    "toto": _toto,
     "tsmixer": _darts,
 }
 

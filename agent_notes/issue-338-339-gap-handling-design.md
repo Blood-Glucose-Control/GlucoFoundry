@@ -148,7 +148,7 @@ The study config in #345 should then hold them for all stages.
 **Different: the recipe.** These belong to the model. Making them equal would mean not using the model as designed.
 
 - context length;
-- how windows are drawn from a series: at random (AutoGluon, TimeGrad, Toto), or at a fixed stride (the others);
+- how windows are drawn from a series: at random (AutoGluon, TimeGrad), or at a fixed stride (the others);
 - number of steps or epochs, learning rate and batch size, which the sweep tunes;
 - scaling of the inputs;
 - whether it takes covariates, and how it marks missing ones.
@@ -213,7 +213,8 @@ Each model loses its own copy of the data rules and reads the shared series inst
 | Moirai, Moirai 2 | dropping rows without glucose | window length and stride |
 | MOMENT | dropping rows without glucose or covariates, random validation windows, cap | rolling windows, which it always uses at 96 steps. A missing covariate takes the last value, then 0, as in AutoGluon and Darts. `predict()` stops using the training step |
 | CGM-JEPA | the single joined series | stride |
-| Toto, TimeGrad | grouping of rows | the library's window sampling |
+| TimeGrad | grouping of rows | the library's window sampling |
+| Toto | the library's data module. It validates on the end of every series, drops short ones, and draws about one window from each series for the whole training | the library's model inputs. Windows are cut at a fixed stride, and training by steps validates 20 times |
 | Ridge baseline | grouping of rows | stride |
 | TTM | the library's split of each participant, which pads short series with zeros | the library's dataset class, once for training and once for early stopping |
 
@@ -296,7 +297,6 @@ These open pull requests change the same files as the first one and will probabl
 
 - Names of helpers, and how a model states its minimum length.
 - Whether Toto's and Moirai's fixed 5-minute constants also move to `interval_mins`.
-- How Toto is given early-stopping series: its library cuts its own validation part from each series. If that cannot be replaced cleanly, Toto keeps it, inside the training participants only, and the README says so.
 
 ## Not known
 
