@@ -95,6 +95,11 @@ def _autogluon(model: Any, data: Any) -> Windows:
     return Windows(_every_window(items(train)), _every_window(items(tuning)))
 
 
+def _darts(model: Any, data: Any) -> Windows:
+    series, _, _ = model._prepare_training_data(data)
+    return Windows(_every_window(s.values().ravel() for s in series), None)
+
+
 #: The windows each family trains on, given its model and what fit() hands it.
 CASES: dict[str, Callable[[Any, Any], Windows]] = {
     "chronos2": _autogluon,
@@ -105,6 +110,7 @@ CASES: dict[str, Callable[[Any, Any], Windows]] = {
     "statistical": _autogluon,
     "tft": _autogluon,
     "tide": _autogluon,
+    "tsmixer": _darts,
 }
 
 #: Settings a family needs for the small windows here.

@@ -18,9 +18,8 @@ from typing import Any, Dict, List, Optional, Protocol, Tuple, cast
 import numpy as np
 import pandas as pd
 
-from ..data.preprocessing.gap_handling import segment_all_patients
+from ..data.preprocessing.gap_handling import TrainingData
 from ..utils.logging_helper import info_print
-from .autogluon_data_utils import convert_to_patient_dict
 from .base import BaseTimeSeriesFoundationModel, TrainingBackend
 
 logger = logging.getLogger(__name__)
@@ -37,9 +36,6 @@ class DartsRuntimeConfig(Protocol):
     time_col: str
     target_col: str
     interval_mins: int
-    patient_col: str
-    min_segment_length: Optional[int]
-    imputation_threshold_mins: int
 
 
 class DartsForecast(Protocol):
@@ -165,137 +161,27 @@ class DartsGlobalModelBase(BaseTimeSeriesFoundationModel):
         return target_series, past_covariates
 
     def _prepare_training_data(
-        self,
-        train_data: Any,
-    ) -> Tuple[List[Any], Optional[List[Any]], Optional[Any]]:
-        """Prepare segmented per-series Darts training inputs."""
-        if not isinstance(train_data, pd.DataFrame):
-            raise TypeError(
-                f"{self.__class__.__name__} expects train_data as pandas DataFrame, "
-                f"got {type(train_data).__name__}"
-            )
-
-        config = self._cfg
-        patient_dict = convert_to_patient_dict(
-            train_data,
-            patient_col=config.patient_col,
-            time_col=config.time_col,
-        )
-        info_print(f"Converted to {len(patient_dict)} patient dicts")
-
-        assert config.min_segment_length is not None
-        segments = segment_all_patients(
-            patient_dict,
-            imputation_threshold_mins=config.imputation_threshold_mins,
-            min_segment_length=config.min_segment_length,
-            bg_col=config.target_col,
-        )
-        info_print(f"Gap handling: {len(segments)} segments")
-        if not segments:
-            raise ValueError(
-                "No usable segments after gap handling. "
-                "Check imputation_threshold_mins/min_segment_length."
-            )
-
-        train_series: List[Any] = []
-        covariate_series: List[Any] = []
-        expected_delta = pd.Timedelta(minutes=config.interval_mins)
-        split_segments = 0
-        dropped_short_chunks = 0
-        for segment_key, segment_df in segments.items():
-            contiguous_chunks = self._split_segment_on_time_gaps(
-                segment_df=segment_df,
-                expected_delta=expected_delta,
-                min_chunk_length=config.min_segment_length,
-            )
-            split_segments += len(contiguous_chunks)
-            if not contiguous_chunks:
-                dropped_short_chunks += 1
-                logger.warning(
-                    "Dropped segment %s after time-gap splitting: no chunk met "
-                    "min_segment_length=%s",
-                    segment_key,
-                    config.min_segment_length,
-                )
-                continue
-
-            for chunk_df in contiguous_chunks:
-                target_ts, cov_ts = self._to_target_and_covariates(chunk_df)
-                target_values = np.asarray(target_ts.values(copy=False))
-                if not np.isfinite(target_values).all():
-                    raise ValueError(
-                        "Non-finite target values detected in Darts training series "
-                        f"for segment {segment_key}."
-                    )
-                train_series.append(target_ts)
-                if cov_ts is not None:
-                    cov_values = np.asarray(cov_ts.values(copy=False))
-                    if not np.isfinite(cov_values).all():
-                        raise ValueError(
-                            "Non-finite covariate values detected in Darts training "
-                            f"series for segment {segment_key}."
-                        )
-                    covariate_series.append(cov_ts)
-
-        if not train_series:
-            raise ValueError(
-                "No trainable series produced from segmented training data."
-            )
-
-        if split_segments != len(segments):
-            info_print(
-                f"Time-gap split expanded {len(segments)} segments into "
-                f"{split_segments} contiguous chunks "
-                f"(dropped: {dropped_short_chunks})"
-            )
-        info_print(f"Prepared {len(train_series)} Darts training series")
-        return train_series, (covariate_series or None), None
-
-    def _split_segment_on_time_gaps(
-        self,
-        segment_df: pd.DataFrame,
-        expected_delta: pd.Timedelta,
-        min_chunk_length: Optional[int],
-    ) -> List[pd.DataFrame]:
-        """Split a segment into contiguous chunks where timestamp deltas stay regular."""
-        if segment_df.empty:
-            return []
-
-        config = self._cfg
-        if isinstance(segment_df.index, pd.DatetimeIndex):
-            ordered = segment_df.sort_index()
-            ordered = ordered[~ordered.index.duplicated(keep="last")]
-            deltas = ordered.index.to_series().diff()
-            gap_breaks = deltas.notna() & (deltas != expected_delta)
-            group_ids = gap_breaks.cumsum()
-            chunks = [chunk for _, chunk in ordered.groupby(group_ids)]
-        elif config.time_col in segment_df.columns:
-            ordered = segment_df.copy()
-            ordered[config.time_col] = pd.to_datetime(ordered[config.time_col])
-            ordered = ordered.sort_values(config.time_col)
-            ordered = ordered.drop_duplicates(subset=[config.time_col], keep="last")
-            deltas = ordered[config.time_col].diff()
-            gap_breaks = deltas.notna() & (deltas != expected_delta)
-            group_ids = gap_breaks.cumsum()
-            chunks = [chunk for _, chunk in ordered.groupby(group_ids)]
-        else:
-            raise ValueError(
-                f"Expected DatetimeIndex or '{config.time_col}' column in segment."
-            )
-
-        if min_chunk_length is None:
-            return chunks
-        return [chunk for chunk in chunks if len(chunk) >= min_chunk_length]
+        self, data: TrainingData
+    ) -> Tuple[List[Any], Optional[List[Any]], None]:
+        """The training series, and their past covariates, as Darts TimeSeries."""
+        pairs = [self._to_target_and_covariates(s.frame) for s in data.train]
+        targets = [target for target, _ in pairs]
+        covariates = [covariate for _, covariate in pairs if covariate is not None]
+        return targets, covariates or None, None
 
     def _train_model(
         self,
-        train_data: Any,
+        data: TrainingData,
         output_dir: str,
         **kwargs,
     ) -> Dict[str, Any]:
+        """Train on the series of ``data.train``, for all epochs.
+
+        The participants held out for early stopping are not used.
+        """
         del output_dir, kwargs
 
-        train_series, covariate_series, _ = self._prepare_training_data(train_data)
+        train_series, covariate_series, _ = self._prepare_training_data(data)
         self.model = self._create_darts_model()
         if self.model is None:
             raise RuntimeError("Failed to create Darts model instance.")

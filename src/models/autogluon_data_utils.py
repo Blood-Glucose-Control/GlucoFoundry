@@ -7,49 +7,13 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, List, Optional, Tuple
 
-import numpy as np
 import pandas as pd
 
 from ..data.preprocessing.gap_handling import TrainingData, TrainingSeries
 
 logger = logging.getLogger(__name__)
-
-
-def convert_to_patient_dict(
-    flat_df: pd.DataFrame,
-    patient_col: str = "patient_id",
-    time_col: str = "datetime",
-) -> Dict[str, pd.DataFrame]:
-    """Convert flat patient rows into per-patient DataFrames with DatetimeIndex."""
-    patient_dict: Dict[str, pd.DataFrame] = {}
-
-    for pid, group in flat_df.groupby(patient_col):
-        pdf = group.copy()
-
-        if time_col in pdf.columns:
-            pdf[time_col] = pd.to_datetime(pdf[time_col])
-            pdf = pdf.set_index(time_col).sort_index()
-        elif isinstance(pdf.index, pd.DatetimeIndex):
-            pdf = pdf.sort_index()
-        else:
-            raise ValueError(
-                f"Patient {pid!r}: expected '{time_col}' column or "
-                f"DatetimeIndex, got {type(pdf.index).__name__}"
-            )
-
-        if patient_col in pdf.columns:
-            pdf = pdf.drop(columns=[patient_col])
-
-        if isinstance(pid, (int, np.integer, float, np.floating)) and pid == int(pid):
-            key = str(int(pid))
-        else:
-            key = str(pid)
-        patient_dict[key] = pdf
-
-    logger.debug("Converted flat DataFrame to %d patient dicts", len(patient_dict))
-    return patient_dict
 
 
 def build_autogluon_context_frame(
