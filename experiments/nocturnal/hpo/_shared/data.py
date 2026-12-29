@@ -20,11 +20,12 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
 
+from src.config.schemas.model_configs import ModelConfigSchema
 from src.data.versioning.dataset_registry import DatasetRegistry
 
 logger = logging.getLogger(__name__)
@@ -34,6 +35,30 @@ TIME_COL = "datetime"
 
 DEFAULT_DATASETS: Sequence[str] = ("aleppo_2017", "brown_2019", "lynch_2022")
 DEFAULT_HOLDOUT_CONFIG_DIR = "configs/data/holdout_10pct"
+
+#: Model settings that decide what a model learns from. They belong to the study,
+#: under ``data``, so that every model of it trains on the same series.
+STUDY_FIT_SETTINGS = (
+    "imputation_threshold_mins",
+    "early_stopping_participants",
+    "early_stopping_seed",
+)
+
+
+def study_fit_settings(data_cfg: Mapping[str, Any]) -> Dict[str, Any]:
+    """The study's ``STUDY_FIT_SETTINGS``: from *data_cfg*, or the usual defaults."""
+    given = {name: data_cfg[name] for name in STUDY_FIT_SETTINGS if name in data_cfg}
+    return ModelConfigSchema(**given).model_dump(include=set(STUDY_FIT_SETTINGS))
+
+
+def refuse_study_fit_settings(names: Iterable[str], owner: str) -> None:
+    """Fail when *owner*, one model's part of a study, sets one of them."""
+    own = sorted(set(names) & set(STUDY_FIT_SETTINGS))
+    if own:
+        raise ValueError(
+            f"{owner} must not set {', '.join(own)}. Set it under data, for every "
+            "model of the study."
+        )
 
 
 @dataclass(frozen=True)

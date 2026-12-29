@@ -11,6 +11,5 @@ num_epochs: 5
 
 # Window generation controls for lightweight vs full runs
 window_stride: 96
-max_train_windows: 4096
 
 target_col: "bg_mM"

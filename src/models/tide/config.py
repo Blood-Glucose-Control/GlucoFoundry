@@ -20,7 +20,7 @@ class TiDEConfig(ModelConfig):
     """Configuration for TiDE model using AutoGluon's TimeSeriesPredictor.
 
     Inherits from ModelConfig and adds TiDE-specific attributes for
-    AutoGluon training, gap handling, and covariate configuration.
+    AutoGluon training and covariate configuration.
 
     Critical constraints:
       - training_mode MUST be "from_scratch"
@@ -52,10 +52,6 @@ class TiDEConfig(ModelConfig):
     gradient_clip_val: float = 1.0
     precision: str = "16-mixed"
 
-    # Gap handling
-    imputation_threshold_mins: int = 45
-    min_segment_length: Optional[int] = None
-
     # Additional TiDE architecture params
     layer_norm: bool = True
     decoder_output_dim: int = 16
@@ -66,10 +62,6 @@ class TiDEConfig(ModelConfig):
 
     # Covariates
     covariate_cols: List[str] = field(default_factory=list)
-    target_col: str = "bg_mM"
-    patient_col: str = "patient_id"
-    time_col: str = "datetime"
-    interval_mins: int = 5
 
     # AutoGluon settings
     eval_metric: str = "WQL"
@@ -89,8 +81,6 @@ class TiDEConfig(ModelConfig):
                 f"got {self.encoder_hidden_dim} != {self.decoder_hidden_dim}. "
                 f"This is a hard architectural constraint (see GluonTS source)."
             )
-        if self.min_segment_length is None:
-            self.min_segment_length = self.context_length + self.forecast_length
 
     def get_autogluon_hyperparameters(self) -> Dict[str, Dict[str, Any]]:
         """Build hyperparameters dict for TimeSeriesPredictor.fit().

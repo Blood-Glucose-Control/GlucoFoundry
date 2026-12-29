@@ -14,7 +14,7 @@ carry model-specific logic (LoRA shadow checkpoints, zero-shot pipeline, archite
 constraints). Those classes may migrate to this base in a future cleanup PR.
 
 Data pipeline (training):
-    flat_df -> patient_dict -> gap-handled segments -> TimeSeriesDataFrame
+    training series from fit() -> TimeSeriesDataFrame
     -> TimeSeriesPredictor.fit()
 
 Data pipeline (inference):
@@ -30,12 +30,9 @@ from typing import Any, Dict, List, Optional, Protocol, Tuple, cast
 import numpy as np
 import pandas as pd
 
-from ..data.preprocessing.gap_handling import segment_all_patients
+from ..data.preprocessing.gap_handling import TrainingData
 from ..utils.logging_helper import info_print, prune_stale_file_handlers
-from .autogluon_data_utils import (
-    convert_to_patient_dict,
-    format_segments_for_autogluon,
-)
+from .autogluon_data_utils import training_frames_for_autogluon
 from .base import BaseTimeSeriesFoundationModel, TrainingBackend
 from .base.checkpoint_helpers import (
     CHECKPOINT_PATH_KEY,
@@ -60,8 +57,6 @@ class AutoGluonRuntimeConfig(Protocol):
     quantile_levels: Optional[List[float]]
     enable_ensemble: bool
     time_limit: Optional[int]
-    min_segment_length: Optional[int]
-    imputation_threshold_mins: int
 
     def get_autogluon_hyperparameters(self) -> Dict[str, Any]: ...
 
@@ -84,8 +79,6 @@ class AutoGluonBaseModel(BaseTimeSeriesFoundationModel):
         - quantile_levels (Optional[List[float]])
         - enable_ensemble (bool)
         - time_limit (Optional[int])
-        - min_segment_length (Optional[int])  — set in __post_init__
-        - imputation_threshold_mins (int)
         - get_autogluon_hyperparameters() -> Dict
     """
 
@@ -131,46 +124,20 @@ class AutoGluonBaseModel(BaseTimeSeriesFoundationModel):
     # Training
     # ------------------------------------------------------------------
 
-    def _prepare_training_data(
-        self,
-        train_data: Any,
-    ) -> Tuple[Any, None, None]:
-        """Convert flat DataFrame to AutoGluon TimeSeriesDataFrame.
-
-        Pipeline: flat_df -> patient_dict -> gap-handled segments ->
-        TimeSeriesDataFrame with covariates.
+    def _prepare_training_data(self, data: TrainingData) -> Tuple[Any, Any, None]:
+        """The training series, and the held-out ones or None, for AutoGluon.
 
         Args:
-            train_data: Flat DataFrame from the registry (all patients
-                concatenated with patient_col column).
+            data: What ``fit()`` made of the participant table.
 
         Returns:
-            Tuple of (TimeSeriesDataFrame, None, None). The Nones satisfy the
-            base-class signature (train, val, test); AutoGluon handles
-            validation internally via sliding windows.
+            ``(train_data, tuning_data, None)`` for ``TimeSeriesPredictor.fit()``.
         """
         config = self._cfg
-
-        patient_dict = convert_to_patient_dict(
-            train_data, config.patient_col, config.time_col
+        train, tuning = training_frames_for_autogluon(
+            data, config.target_col, config.covariate_cols
         )
-        info_print(f"Converted to {len(patient_dict)} patient dicts")
-
-        assert config.min_segment_length is not None
-        segments = segment_all_patients(
-            patient_dict,
-            imputation_threshold_mins=config.imputation_threshold_mins,
-            min_segment_length=config.min_segment_length,
-            bg_col=config.target_col,
-        )
-        info_print(f"Gap handling: {len(segments)} segments")
-
-        ts_train = format_segments_for_autogluon(
-            segments, config.target_col, config.covariate_cols
-        )
-        info_print(f"Training data: {ts_train.shape}")
-
-        return (ts_train, None, None)
+        return train, tuning, None
 
     def _train_model_info_log(self) -> None:
         """Override to emit a model-specific training-start banner."""
@@ -183,17 +150,14 @@ class AutoGluonBaseModel(BaseTimeSeriesFoundationModel):
 
     def _train_model(
         self,
-        train_data: Any,
+        data: TrainingData,
         output_dir: str,
         **kwargs,
     ) -> Dict[str, Any]:
         """Train via AutoGluon's TimeSeriesPredictor.
 
-        The base class fit() passes raw train_data here (not pre-processed)
-        for CUSTOM backends. We call _prepare_training_data ourselves.
-
         Args:
-            train_data: Flat DataFrame from the registry.
+            data: The series to learn from, and those for early stopping.
             output_dir: Directory for AutoGluon to save the predictor.
             **kwargs: Passed through from fit().
 
@@ -205,7 +169,7 @@ class AutoGluonBaseModel(BaseTimeSeriesFoundationModel):
         )
 
         config = self._cfg
-        ts_train, _, _ = self._prepare_training_data(train_data)
+        ts_train, ts_tuning, _ = self._prepare_training_data(data)
 
         freq = f"{config.interval_mins}min"
         info_print(f"Creating TimeSeriesPredictor at {output_dir} (freq={freq})")
@@ -235,6 +199,8 @@ class AutoGluonBaseModel(BaseTimeSeriesFoundationModel):
             "hyperparameters": config.get_autogluon_hyperparameters(),
             "enable_ensemble": config.enable_ensemble,
         }
+        if ts_tuning is not None:
+            fit_kwargs["tuning_data"] = ts_tuning
         if config.time_limit is not None:
             fit_kwargs["time_limit"] = config.time_limit
 

@@ -9,23 +9,25 @@ Gaps occur due to sensor outages, sensor changes, or other interruptions. Withou
 proper handling, sliding window approaches (e.g., TSFM's ForecastDFDataset) will
 create training windows that silently span these gaps, corrupting the data.
 
-Assumes input data is already on a regular time grid (e.g., 5-min intervals).
-This is the data loader's responsibility — Brown uses
-ensure_regular_time_intervals_with_aggregation(), other loaders have equivalent steps.
-
 Strategy (based on GlucoBench literature):
-1. Small gaps (≤ threshold): Fill via linear interpolation
-2. Large gaps (> threshold): Split into separate continuous segments
-3. Short segments (< min length): Discard as unusable
+1. Absent rows: Put back on the time grid, so that every gap is seen
+2. Small gaps (≤ threshold): Fill via linear interpolation
+3. Large gaps (> threshold): Split into separate continuous segments
+4. Short segments (< min length): Discard as unusable
+5. Early stopping: Hold out the segments of a few participants
 
 Each resulting segment is a continuous time series with no temporal gaps,
 suitable for sliding window approaches.
 
 Functions:
-    segment_all_patients: Main entry point for gap handling across all patients
+    build_training_data: All five steps. What every model's ``fit()`` trains on.
+    list_windows: Fixed-stride windows over such series.
+    segment_all_patients: Steps 2 to 4 for data that is already on a regular
+        time grid, one frame per patient. MetaboNet's data preparation uses it.
 """
 
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -39,6 +41,287 @@ DEFAULT_IMPUTATION_THRESHOLD_MINS = 45
 DEFAULT_MIN_SEGMENT_LENGTH = 608
 DEFAULT_BG_COL = "bg_mM"
 DEFAULT_FALLBACK_INTERVAL_MINS = 5
+IMPUTATION_METHODS = ("linear",)
+
+
+@dataclass(frozen=True)
+class TrainingSeries:
+    """Consecutive steps of one participant, with glucose at every step.
+
+    Attributes:
+        series_id: ``"<patient_id>_seg_<n>"``, where n counts the participant's
+            stretches of glucose in order of time.
+        patient_id: Whose glucose it is. A participant can have several series.
+        frame: One row per step, indexed by time. Glucose is never missing; the
+            other columns are as the loader gave them.
+    """
+
+    series_id: str
+    patient_id: str
+    frame: pd.DataFrame
+
+
+@dataclass(frozen=True)
+class TrainingData:
+    """What a model trains on.
+
+    Attributes:
+        train: The series to learn from.
+        early_stopping: The series of the participants held out while training.
+        early_stopping_participants: Who was held out, including anyone without
+            a series long enough for the model.
+        filled_steps: Steps that got their glucose from the gap rule, over all
+            participants.
+        dropped_steps: Steps with glucose, recorded or filled, in stretches too
+            short for the model, over all participants.
+    """
+
+    train: list[TrainingSeries]
+    early_stopping: list[TrainingSeries]
+    early_stopping_participants: list[str]
+    filled_steps: int
+    dropped_steps: int
+
+
+def build_training_data(
+    table: pd.DataFrame,
+    *,
+    min_length: int,
+    imputation_threshold_mins: int = DEFAULT_IMPUTATION_THRESHOLD_MINS,
+    imputation_method: str = "linear",
+    early_stopping_participants: float = 0.1,
+    early_stopping_seed: int = 42,
+    interval_mins: int = 5,
+    target_col: str = DEFAULT_BG_COL,
+    patient_col: str = "patient_id",
+    time_col: str = "datetime",
+) -> TrainingData:
+    """Turn a participant table into series without gaps.
+
+    For each participant: put the rows on the full time grid, fill the gaps in
+    glucose that are within the limit, split at the longer ones, and drop what
+    is shorter than *min_length*. A row that is absent and a row without
+    glucose are the same thing.
+
+    Args:
+        table: One row per participant and time, in any order. Time is a column
+            or the index. Not modified.
+        min_length: Fewest steps a series must have.
+        imputation_threshold_mins: Longest gap to fill. 0 fills nothing.
+        imputation_method: How to fill it. Only ``"linear"``.
+        early_stopping_participants: Share of the participants to hold out, in
+            [0, 1). Above 0 it is at least one of them, and at least one is
+            left to learn from.
+        early_stopping_seed: Which participants those are. The choice does not
+            depend on *min_length*, so it is the same for every model.
+        interval_mins: Minutes between two steps.
+        target_col: Glucose column.
+        patient_col: Participant column.
+        time_col: Time column, or the name given to the time index.
+
+    Raises:
+        TypeError: If *table* is not a DataFrame.
+        ValueError: If a setting is out of range, a column or value is missing,
+            glucose is infinite, a participant has two rows at one time or a
+            time off the grid, or no series is long enough.
+    """
+    if imputation_method not in IMPUTATION_METHODS:
+        raise ValueError(
+            f"imputation_method must be one of {IMPUTATION_METHODS}, "
+            f"got {imputation_method!r}"
+        )
+    if imputation_threshold_mins < 0:
+        raise ValueError(
+            f"imputation_threshold_mins must be 0 or more, "
+            f"got {imputation_threshold_mins}"
+        )
+    if not 0 <= early_stopping_participants < 1:
+        raise ValueError(
+            f"early_stopping_participants must be at least 0 and below 1, "
+            f"got {early_stopping_participants}"
+        )
+    if interval_mins <= 0:
+        raise ValueError(f"interval_mins must be positive, got {interval_mins}")
+
+    rows = _rows_by_time(table, target_col, patient_col, time_col)
+
+    series: list[TrainingSeries] = []
+    participants: list[str] = []
+    longest = filled = dropped = 0
+    for patient_id, patient_rows in rows.groupby(patient_col):
+        patient_id = str(patient_id)
+        participants.append(patient_id)
+        frame = _on_the_full_grid(
+            patient_rows.drop(columns=patient_col), patient_id, interval_mins
+        )
+        frame = interpolate_small_gaps(
+            frame, imputation_threshold_mins // interval_mins, target_col
+        )
+        has_glucose = frame[target_col].notna().to_numpy()
+        filled += int(has_glucose.sum() - patient_rows[target_col].notna().sum())
+        stretches = _true_runs(has_glucose)
+        for number, (start, end, length) in enumerate(stretches):
+            longest = max(longest, length)
+            if length >= min_length:
+                series.append(
+                    TrainingSeries(
+                        series_id=f"{patient_id}_seg_{number}",
+                        patient_id=patient_id,
+                        frame=frame.iloc[start:end],
+                    )
+                )
+            else:
+                dropped += length
+    if not series:
+        raise ValueError(
+            f"No series is long enough to train on: the longest has {longest} "
+            f"steps of {interval_mins} minutes and the model needs {min_length}."
+        )
+
+    held_out = _choose_participants(
+        participants, early_stopping_participants, early_stopping_seed
+    )
+    train = [s for s in series if s.patient_id not in held_out]
+    early_stopping = [s for s in series if s.patient_id in held_out]
+    if not train:
+        raise ValueError(
+            f"Every series of {min_length} steps or more belongs to a participant "
+            f"held out for early stopping ({', '.join(held_out)}). Set "
+            f"early_stopping_participants to 0, or change early_stopping_seed."
+        )
+    if held_out and not early_stopping:
+        logger.warning(
+            "None of the participants held out for early stopping (%s) has a "
+            "series of %d steps. The model trains without early stopping.",
+            ", ".join(held_out),
+            min_length,
+        )
+    return TrainingData(train, early_stopping, held_out, filled, dropped)
+
+
+def _rows_by_time(
+    table: pd.DataFrame, target_col: str, patient_col: str, time_col: str
+) -> pd.DataFrame:
+    """A copy of *table*, indexed and sorted by time, with the needed columns checked.
+
+    Participants are named by text, so that how a source stores an id changes
+    neither the order of the series nor who is held out.
+    """
+    if not isinstance(table, pd.DataFrame):
+        raise TypeError(
+            f"Training data must be a pandas DataFrame with one row per participant "
+            f"and time, got {type(table).__name__}"
+        )
+    if time_col in table.columns:
+        rows = table.set_index(time_col)
+    elif isinstance(table.index, pd.DatetimeIndex):
+        rows = table.rename_axis(index=time_col)
+    else:
+        raise ValueError(
+            f"Training data has no '{time_col}' column and no time index. "
+            f"Available columns: {list(table.columns)}"
+        )
+    absent = [c for c in (patient_col, target_col) if c not in rows.columns]
+    if absent:
+        raise ValueError(
+            f"Training data has no {absent} column. "
+            f"Available columns: {list(table.columns)}"
+        )
+    if rows.empty:
+        raise ValueError("Training data has no rows")
+    for name, empty in (
+        (patient_col, rows[patient_col].isna().sum()),
+        (time_col, rows.index.isna().sum()),
+    ):
+        if empty:
+            raise ValueError(
+                f"Training data has {empty} row(s) without a value in '{name}'"
+            )
+    rows.index = pd.DatetimeIndex(rows.index, name=time_col)
+    # Plain floats: a nullable column cannot be interpolated in every pandas.
+    rows[target_col] = rows[target_col].astype("float64")
+    infinite = np.isinf(rows[target_col].to_numpy()).sum()
+    if infinite:
+        raise ValueError(
+            f"Training data has {infinite} row(s) with an infinite value in "
+            f"'{target_col}'"
+        )
+    numbers, ids = pd.factorize(rows[patient_col])
+    names = np.array([_participant_name(i) for i in ids], dtype=object)
+    rows[patient_col] = names[numbers]
+    return rows.sort_index(kind="stable")
+
+
+def _participant_name(patient_id: object) -> str:
+    """Some sources read participant 7 as 7.0."""
+    if isinstance(patient_id, (float, np.floating)) and patient_id.is_integer():
+        return str(int(patient_id))
+    return str(patient_id)
+
+
+def _on_the_full_grid(
+    frame: pd.DataFrame, patient_id: str, interval_mins: int
+) -> pd.DataFrame:
+    """One row per step from the first to the last, with empty rows where none was."""
+    times = frame.index
+    if times.has_duplicates:
+        again = times[times.duplicated()][0]
+        raise ValueError(f"Participant '{patient_id}' has two rows at {again}")
+    off_grid = (times - times[0]) % pd.Timedelta(minutes=interval_mins) != pd.Timedelta(
+        0
+    )
+    if off_grid.any():
+        raise ValueError(
+            f"Participant '{patient_id}' has {int(off_grid.sum())} row(s) off the "
+            f"{interval_mins}-minute grid that starts at {times[0]}, the first at "
+            f"{times[off_grid][0]}"
+        )
+    grid = pd.date_range(
+        times[0], times[-1], freq=f"{interval_mins}min", name=times.name
+    )
+    return frame if len(grid) == len(frame) else frame.reindex(grid)
+
+
+def _choose_participants(participants: list[str], share: float, seed: int) -> list[str]:
+    """The participants to hold out: at least one, and never all of them."""
+    if share == 0 or len(participants) < 2:
+        return []
+    ordered = sorted(participants)
+    count = min(max(1, round(len(ordered) * share)), len(ordered) - 1)
+    chosen = np.random.default_rng(seed).choice(len(ordered), count, replace=False)
+    return [ordered[i] for i in sorted(chosen)]
+
+
+def list_windows(
+    lengths: Sequence[int],
+    window: int,
+    stride: int,
+    max_windows: int | None = None,
+    seed: int = 0,
+) -> list[tuple[int, int]]:
+    """Where to cut windows of *window* steps, every *stride* steps.
+
+    Args:
+        lengths: Number of steps in each series.
+        window: Steps in a window.
+        stride: Steps between the starts of two windows of one series.
+        max_windows: Use only this many, drawn at random from all series.
+        seed: Seed for that draw.
+
+    Returns:
+        ``(series number, first step)`` of each window, in order.
+    """
+    windows = [
+        (number, start)
+        for number, length in enumerate(lengths)
+        for start in range(0, length - window + 1, stride)
+    ]
+    if max_windows is None or max_windows >= len(windows):
+        return windows
+    chosen = np.random.default_rng(seed).choice(
+        len(windows), max_windows, replace=False
+    )
+    return [windows[i] for i in sorted(chosen)]
 
 
 @dataclass
@@ -266,18 +549,21 @@ def _find_nan_runs(series: pd.Series) -> list[tuple[int, int, int]]:
         >>> _find_nan_runs(pd.Series([1.0, np.nan, np.nan, np.nan, 5.0, np.nan, 7.0]))
         [(1, 4, 3), (5, 6, 1)]
     """
-    is_nan = series.isna().values  # numpy bool array
+    return _true_runs(series.isna().to_numpy())
 
-    if not is_nan.any():
+
+def _true_runs(mask: np.ndarray) -> list[tuple[int, int, int]]:
+    """``(start, end_exclusive, length)`` of each run of True in a boolean array."""
+    if not mask.any():
         return []
 
-    # Compare each position with the one before it to find where NaN
-    # blocks begin and end, without looping in Python.
+    # Compare each position with the one before it to find where
+    # blocks of True begin and end, without looping in Python.
     #
     # Example: values = [1, NaN, NaN, NaN, 5]
-    #          is_nan = [F,  T,   T,   T,  F]
+    #          mask   = [F,  T,   T,   T,  F]
     #
-    # Problem: if a NaN block starts at index 0 or ends at the last
+    # Problem: if a block starts at index 0 or ends at the last
     # index, there's no neighbor to compare against.  Padding with
     # False on both sides guarantees every block has a boundary:
     #          padded = [F, F, T, T, T, F, F]
@@ -286,16 +572,16 @@ def _find_nan_runs(series: pd.Series) -> list[tuple[int, int, int]]:
     #   padded[:-1] = [F, F, T, T, T, F]   (left neighbor)
     #   padded[1:]  = [F, T, T, T, F, F]   (current position)
     #
-    # A NaN block STARTS where we go from F → T:
+    # A block STARTS where we go from F → T:
     #   current=T AND left=F  →  padded[1:] & ~padded[:-1]
     #   = [F, T, F, F, F, F]  →  start at index 1
     #
-    # A NaN block ENDS where we go from T → F:
+    # A block ENDS where we go from T → F:
     #   current=F AND left=T  →  ~padded[1:] & padded[:-1]
     #   = [F, F, F, F, T, F]  →  end at index 4 (exclusive)
     #
-    # Gap length = end - start = 4 - 1 = 3 ✓
-    padded = np.concatenate(([False], is_nan, [False]))
+    # Length = end - start = 4 - 1 = 3 ✓
+    padded = np.concatenate(([False], mask, [False]))
     starts = np.where(padded[1:] & ~padded[:-1])[0]
     ends = np.where(~padded[1:] & padded[:-1])[0]
     lengths = ends - starts
