@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -25,3 +27,22 @@ def test_sundial_forecasts_from_the_configured_column() -> None:
     model.model = RepeatsTheLastValue()
 
     assert model._predict(CONTEXT).tolist() == [6.0] * 3
+
+
+def test_timegrad_forecasts_from_the_configured_column() -> None:
+    pytest.importorskip("pts")
+    from src.models.timegrad.config import TimeGradConfig
+    from src.models.timegrad.model import TimeGradForecaster
+
+    class RepeatsTheLastValue:
+        def predict(self, dataset, num_samples):
+            for entry in dataset:
+                last = entry["target"][:, -1:]
+                yield SimpleNamespace(samples=np.tile(last, (num_samples, 3, 1)))
+
+    model = object.__new__(TimeGradForecaster)
+    model.config = TimeGradConfig(target_col="glucose", forecast_length=3)
+    model.predictor = RepeatsTheLastValue()
+    context = CONTEXT.assign(datetime=pd.date_range("2024", periods=6, freq="5min"))
+
+    assert model._predict(context).tolist() == [6.0] * 3

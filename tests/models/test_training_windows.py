@@ -100,6 +100,11 @@ def _darts(model: Any, data: Any) -> Windows:
     return Windows(_every_window(s.values().ravel() for s in series), None)
 
 
+def _baselines(model: Any, data: Any) -> Windows:
+    contexts, forecasts, _ = model._prepare_training_data(data)
+    return Windows(list(np.hstack([contexts, forecasts])), None)
+
+
 def _cgm_jepa(model: Any, data: Any) -> Windows:
     def glucose(loader: Any) -> list[np.ndarray]:
         windows = np.concatenate(loader.dataset.tensors, axis=1)
@@ -128,6 +133,11 @@ def _moirai(model: Any, data: Any) -> Windows:
     )
 
 
+def _timegrad(model: Any, data: Any) -> Windows:
+    dataset, _, _ = model._prepare_training_data(data)
+    return Windows(_every_window(entry["target"][0] for entry in dataset), None)
+
+
 def _timesfm(model: Any, data: Any) -> Windows:
     def glucose(loader: Any) -> list[np.ndarray]:
         return [np.concatenate(sample) for sample in loader.dataset.samples]
@@ -146,6 +156,7 @@ def _timesfm3(model: Any, data: Any) -> Windows:
 
 #: The windows each family trains on, given its model and what fit() hands it.
 CASES: dict[str, Callable[[Any, Any], Windows]] = {
+    "baselines": _baselines,
     "cgm_jepa": _cgm_jepa,
     "chronos2": _autogluon,
     "deepar": _autogluon,
@@ -158,13 +169,18 @@ CASES: dict[str, Callable[[Any, Any], Windows]] = {
     "statistical": _autogluon,
     "tft": _autogluon,
     "tide": _autogluon,
+    "timegrad": _timegrad,
     "timesfm": _timesfm,
     "timesfm3": _timesfm3,
     "tsmixer": _darts,
 }
 
 #: Settings a family needs for the small windows here.
-SETTINGS: dict[str, dict[str, Any]] = {}
+SETTINGS: dict[str, dict[str, Any]] = {
+    "baselines": {"model_name": "linear"},  # the only one that trains
+    # It asks for 48 steps more than a window, for its lags.
+    "timegrad": {"min_segment_length": WINDOW},
+}
 
 #: Families that never train.
 ZERO_SHOT_ONLY = {"sundial"}

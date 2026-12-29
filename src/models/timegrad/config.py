@@ -65,3 +65,13 @@ class TimeGradConfig(ModelConfig):
 
         # Time series frequency (GluonTS format, e.g. "5T" for 5-minute)
         self.freq = kwargs.get("freq", "5T")
+
+    @property
+    def required_series_length(self) -> int:
+        """Context, forecast, and the longest lag the encoder reads before them."""
+        from pts.feature import (  # pyright: ignore[reportMissingImports]
+            lags_for_fourier_time_features_from_frequency,
+        )
+
+        lags = lags_for_fourier_time_features_from_frequency(self.freq)
+        return super().required_series_length + max(lags)
