@@ -13,6 +13,7 @@ from transformers import (
     AutoModelForCausalLM,
 )
 
+from ...data.preprocessing.gap_handling import TrainingData
 from ...utils.logging_helper import error_print, info_print
 from ..base import BaseTimeSeriesFoundationModel, TrainingBackend
 
@@ -77,15 +78,15 @@ class SundialForecaster(BaseTimeSeriesFoundationModel):
         info_print(f"Sundial model initialized on {self.device}")
 
     def _prepare_training_data(
-        self, train_data: Any
+        self, data: TrainingData
     ) -> Tuple[DataLoader, Optional[DataLoader], Optional[DataLoader]]:
-        del train_data
+        del data
         raise NotImplementedError("Sundial zero-shot mode does not support training")
 
     def _train_model(
-        self, train_data: Any, output_dir: str, **kwargs
+        self, data: TrainingData, output_dir: str, **kwargs
     ) -> Dict[str, Any]:
-        del train_data, output_dir, kwargs
+        del data, output_dir, kwargs
         raise NotImplementedError("Sundial zero-shot mode does not support training")
 
     def _predict(

@@ -39,7 +39,7 @@ class ModelConfigSchema(BaseConfigSchema):
     # Longest gap in glucose to fill, in minutes; 0 fills nothing.
     imputation_threshold_mins: int = Field(default=45, ge=0)
     imputation_method: Literal["linear"] = Field(default="linear")
-    # Shortest series to train on; None is what the model needs.
+    # Shortest series to train on; None is what the model needs, and the least.
     min_segment_length: Optional[int] = Field(default=None, gt=0)
     # Share of the participants held out for early stopping; 0 is nobody.
     early_stopping_participants: float = Field(default=0.1, ge=0.0, lt=1.0)

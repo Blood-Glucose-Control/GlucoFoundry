@@ -171,9 +171,9 @@ The mid-training evaluation cuts 10% or 96 steps off the end of each series, so 
 
 **Files:** `src/models/timegrad/{model,config}.py`, `src/models/baselines/model.py`, their tests, `test_training_windows.py`.
 
-TimeGrad's `required_series_length` adds its longest lag, 48 steps.
+TimeGrad needs a window and no more: its sampler fills up the lags it reads before the context.
 
-- [ ] Tests first: both cases; `required_series_length` of TimeGrad is 512 + 96 + 48. Fail, implement, pass (main environment, `~/.conda/envs/timegrad3.11` where it can import), commit.
+- [ ] Tests first: both cases; TimeGrad trains on a series of one window. Fail, implement, pass (main environment, `~/.conda/envs/timegrad3.11` where it can import), commit.
 
 ### Task 11: Toto
 

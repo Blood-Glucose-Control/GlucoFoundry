@@ -101,9 +101,9 @@ For each participant, in `src/data/preprocessing/gap_handling.py`:
 1. Put the rows on the full grid (`interval_mins`). A removed row and a row without glucose are now the same thing.
 2. Fill a gap in glucose if the whole gap is within the limit. Never fill at the start or end of the record.
 3. Split at every longer gap.
-4. Drop stretches shorter than the model needs: context plus forecast, unless the model says otherwise (`naive_baseline` needs only the forecast, TimeGrad also needs its 48 lag steps).
+4. Drop stretches shorter than the model needs: context plus forecast, unless the model says otherwise (`naive_baseline` needs only the forecast and one reading, Toto needs whole patches of 64 steps).
 
-Errors, not guesses: a missing `patient_id`, two rows at one time, a time off the grid, or no stretch long enough. No cached dataset has duplicate or off-grid times today.
+Errors, not guesses: a missing `patient_id`, infinite glucose, two rows at one time, a time off the grid, or no stretch long enough. No cached dataset has duplicate or off-grid times today.
 
 The interval always comes from the config. Today it is guessed per participant, so the
 one Lynch participant on a 10-minute grid is trained as if on 5 minutes.

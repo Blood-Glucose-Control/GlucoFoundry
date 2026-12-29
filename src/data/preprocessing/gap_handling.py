@@ -10,18 +10,19 @@ proper handling, sliding window approaches (e.g., TSFM's ForecastDFDataset) will
 create training windows that silently span these gaps, corrupting the data.
 
 Strategy (based on GlucoBench literature):
-1. Small gaps (≤ threshold): Fill via linear interpolation
-2. Large gaps (> threshold): Split into separate continuous segments
-3. Short segments (< min length): Discard as unusable
+1. Absent rows: Put back on the time grid, so that every gap is seen
+2. Small gaps (≤ threshold): Fill via linear interpolation
+3. Large gaps (> threshold): Split into separate continuous segments
+4. Short segments (< min length): Discard as unusable
+5. Early stopping: Hold out the segments of a few participants
 
 Each resulting segment is a continuous time series with no temporal gaps,
 suitable for sliding window approaches.
 
 Functions:
-    build_training_data: What every model's ``fit()`` trains on. Also puts missing
-        rows back on the time grid and holds participants out for early stopping.
+    build_training_data: All five steps. What every model's ``fit()`` trains on.
     list_windows: Fixed-stride windows over such series.
-    segment_all_patients: The same gap rule for data that is already on a regular
+    segment_all_patients: Steps 2 to 4 for data that is already on a regular
         time grid, one frame per patient. MetaboNet's data preparation uses it.
 """
 
@@ -69,11 +70,17 @@ class TrainingData:
         early_stopping: The series of the participants held out while training.
         early_stopping_participants: Who was held out, including anyone without
             a series long enough for the model.
+        filled_steps: Steps that got their glucose from the gap rule, over all
+            participants.
+        dropped_steps: Steps with glucose, recorded or filled, in stretches too
+            short for the model, over all participants.
     """
 
     train: list[TrainingSeries]
     early_stopping: list[TrainingSeries]
     early_stopping_participants: list[str]
+    filled_steps: int
+    dropped_steps: int
 
 
 def build_training_data(
@@ -115,8 +122,8 @@ def build_training_data(
     Raises:
         TypeError: If *table* is not a DataFrame.
         ValueError: If a setting is out of range, a column or value is missing,
-            a participant has two rows at one time or a time off the grid, or
-            no series is long enough.
+            glucose is infinite, a participant has two rows at one time or a
+            time off the grid, or no series is long enough.
     """
     if imputation_method not in IMPUTATION_METHODS:
         raise ValueError(
@@ -140,9 +147,9 @@ def build_training_data(
 
     series: list[TrainingSeries] = []
     participants: list[str] = []
-    longest = 0
-    for patient_id, patient_rows in rows.groupby(patient_col, observed=True):
-        patient_id = _participant_name(patient_id)
+    longest = filled = dropped = 0
+    for patient_id, patient_rows in rows.groupby(patient_col):
+        patient_id = str(patient_id)
         participants.append(patient_id)
         frame = _on_the_full_grid(
             patient_rows.drop(columns=patient_col), patient_id, interval_mins
@@ -150,7 +157,9 @@ def build_training_data(
         frame = interpolate_small_gaps(
             frame, imputation_threshold_mins // interval_mins, target_col
         )
-        stretches = _true_runs(frame[target_col].notna().to_numpy())
+        has_glucose = frame[target_col].notna().to_numpy()
+        filled += int(has_glucose.sum() - patient_rows[target_col].notna().sum())
+        stretches = _true_runs(has_glucose)
         for number, (start, end, length) in enumerate(stretches):
             longest = max(longest, length)
             if length >= min_length:
@@ -161,6 +170,8 @@ def build_training_data(
                         frame=frame.iloc[start:end],
                     )
                 )
+            else:
+                dropped += length
     if not series:
         raise ValueError(
             f"No series is long enough to train on: the longest has {longest} "
@@ -185,21 +196,17 @@ def build_training_data(
             ", ".join(held_out),
             min_length,
         )
-    logger.info(
-        "Training data: %d series of %d participants to learn from, %d series of "
-        "%d participants for early stopping",
-        len(train),
-        len({s.patient_id for s in train}),
-        len(early_stopping),
-        len({s.patient_id for s in early_stopping}),
-    )
-    return TrainingData(train, early_stopping, held_out)
+    return TrainingData(train, early_stopping, held_out, filled, dropped)
 
 
 def _rows_by_time(
     table: pd.DataFrame, target_col: str, patient_col: str, time_col: str
 ) -> pd.DataFrame:
-    """A copy of *table*, indexed and sorted by time, with the needed columns checked."""
+    """A copy of *table*, indexed and sorted by time, with the needed columns checked.
+
+    Participants are named by text, so that how a source stores an id changes
+    neither the order of the series nor who is held out.
+    """
     if not isinstance(table, pd.DataFrame):
         raise TypeError(
             f"Training data must be a pandas DataFrame with one row per participant "
@@ -233,6 +240,15 @@ def _rows_by_time(
     rows.index = pd.DatetimeIndex(rows.index, name=time_col)
     # Plain floats: a nullable column cannot be interpolated in every pandas.
     rows[target_col] = rows[target_col].astype("float64")
+    infinite = np.isinf(rows[target_col].to_numpy()).sum()
+    if infinite:
+        raise ValueError(
+            f"Training data has {infinite} row(s) with an infinite value in "
+            f"'{target_col}'"
+        )
+    numbers, ids = pd.factorize(rows[patient_col])
+    names = np.array([_participant_name(i) for i in ids], dtype=object)
+    rows[patient_col] = names[numbers]
     return rows.sort_index(kind="stable")
 
 

@@ -182,6 +182,27 @@ def test_participant_ids_may_be_categories() -> None:
     assert [s.patient_id for s in series] == ["a", "b"]
 
 
+@pytest.mark.parametrize("kind", [str, int, "category"])
+def test_the_order_of_the_series_does_not_depend_on_the_kind_of_id(kind) -> None:
+    """A capped draw of windows goes by it."""
+    table = _table({number: _steps(10) for number in (10, 9, 2)})
+    table["patient_id"] = table["patient_id"].astype(kind)
+
+    assert [s.patient_id for s in _build(table).train] == ["10", "2", "9"]
+
+
+def test_two_spellings_of_an_id_are_one_participant() -> None:
+    """Not two people whose series have the same id."""
+    first, second = _table({"7": _steps(10)}), _table({7.0: _steps(10)})
+
+    with pytest.raises(ValueError, match="'7' has two rows"):
+        _build(pd.concat([first, second], ignore_index=True))
+
+    second["datetime"] += pd.Timedelta(days=1)
+    series = _build(pd.concat([first, second], ignore_index=True)).train
+    assert [s.series_id for s in series] == ["7_seg_0", "7_seg_1"]
+
+
 def test_time_may_be_the_index() -> None:
     table = _table({"a": _steps(20), "b": _steps(20)}).set_index("datetime")
 
@@ -248,6 +269,23 @@ def test_a_time_off_the_grid_is_an_error() -> None:
 
     with pytest.raises(ValueError, match="'a'.*5-minute grid"):
         _build(table)
+
+
+def test_infinite_glucose_is_an_error() -> None:
+    table = _table({"a": _steps(20)})
+    table.loc[[3, 4], "bg_mM"] = [np.inf, -np.inf]
+
+    with pytest.raises(ValueError, match="2 row.*infinite.*'bg_mM'"):
+        _build(table)
+
+
+def test_it_counts_what_was_filled_and_dropped() -> None:
+    # a: a filled gap of 3, then 4 steps that are too short. b: 3 steps.
+    table = _table({"a": _steps(44, [(10, 13), (30, 40)]), "b": _steps(3)})
+
+    data = _build(table)
+
+    assert (data.filled_steps, data.dropped_steps) == (3, 7)
 
 
 def test_no_series_long_enough_is_an_error() -> None:

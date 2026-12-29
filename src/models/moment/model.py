@@ -324,8 +324,8 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
     ) -> Tuple[DataLoader, Optional[DataLoader], None]:
         """Build DataLoaders of (context, target) batches.
 
-        The second has the windows of the held-out participants, whose loss
-        picks the best epoch, or is None when nobody is held out.
+        The second has the windows of the participants held out for early
+        stopping, or is None when nobody is held out.
         """
         val_loader = None
         if data.early_stopping:
@@ -608,7 +608,8 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
         portion and trains the model to reconstruct it.
 
         Args:
-            data: The series to train on, and those to pick the best epoch by.
+            data: The series to train on, and those of the participants held out
+                for early stopping.
             output_dir: Directory for saving checkpoints and logs
             **kwargs: Additional arguments (e.g., resume_from_checkpoint)
 

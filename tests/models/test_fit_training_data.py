@@ -96,6 +96,15 @@ def test_a_series_must_be_long_enough_for_the_model(tmp_path) -> None:
         told_to_keep_36.fit(_table(people=1), output_dir=str(tmp_path))
 
 
+def test_a_series_shorter_than_the_model_needs_cannot_be_asked_for(tmp_path) -> None:
+    """It would give no windows, and some models would then train on nothing."""
+    model = _model(context_length=26, min_segment_length=29)
+
+    with pytest.raises(ValueError, match="min_segment_length is 29.*needs 30"):
+        model.fit(_table(), output_dir=str(tmp_path))
+    assert model.received is None
+
+
 def test_two_models_hold_out_the_same_participants(tmp_path) -> None:
     held_out = []
     for context_length in (6, 40):
@@ -159,6 +168,17 @@ def test_fit_takes_a_table_and_nothing_else(tmp_path, data) -> None:
     assert not model.is_fitted
 
 
+def test_fit_says_what_the_model_trains_on(tmp_path, capsys) -> None:
+    """Printed, because the forecasting workflow silences the loggers in ``src``."""
+    table = pd.concat([_table(), _table(1, 8).assign(patient_id="short")])
+
+    _model().fit(table, output_dir=str(tmp_path))
+
+    printed = capsys.readouterr().err
+    assert "50 steps filled" in printed
+    assert "8 steps dropped" in printed
+
+
 def test_the_metadata_says_what_the_model_trained_on(tmp_path) -> None:
     model = _model()
 
@@ -169,6 +189,9 @@ def test_the_metadata_says_what_the_model_trained_on(tmp_path) -> None:
         "participants": 9,
         "series": 9,
         "steps": 9 * 60,
+        # Of all ten participants.
+        "filled_steps": 10 * 5,
+        "dropped_steps": 0,
         "early_stopping_series": 1,
         "early_stopping_participants": model.received.early_stopping_participants,
     }

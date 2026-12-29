@@ -208,8 +208,6 @@ CASES: dict[str, Callable[[Any, Any], Windows]] = {
 #: Settings a family needs for the small windows here.
 SETTINGS: dict[str, dict[str, Any]] = {
     "baselines": {"model_name": "linear"},  # the only one that trains
-    # It asks for 48 steps more than a window, for its lags.
-    "timegrad": {"min_segment_length": WINDOW},
 }
 
 #: Families that never train.
@@ -296,7 +294,10 @@ def test_no_window_has_a_filled_gap_over_the_limit(model_type, trained_on) -> No
 def test_the_model_learns_from_everyone_who_is_not_held_out(
     model_type, trained_on
 ) -> None:
-    """Participant 7 has exactly one window, which no library may drop."""
+    """Participant 7 has exactly one window, which is not dropped.
+
+    AutoGluon, Darts and TimeGrad are only seen to receive it.
+    """
     windows, held_out = trained_on(model_type)
 
     assert held_out == {4}

@@ -20,7 +20,7 @@ class Chronos2Config(ModelConfig):
     """Configuration for Chronos-2 model using AutoGluon's TimeSeriesPredictor.
 
     Inherits from ModelConfig and adds Chronos-2-specific attributes for
-    AutoGluon training, gap handling, and covariate configuration.
+    AutoGluon training and covariate configuration.
 
     Attributes:
         fine_tune_steps: Number of fine-tuning gradient steps.
@@ -121,8 +121,8 @@ class Chronos2Config(ModelConfig):
     eval_during_fine_tune: bool = True
     # min_past=1 is AutoGluon's default. It controls the minimum number of past
     # steps required when AutoGluon creates sliding windows from each segment.
-    # With gap-handled segments (each >= context_length + forecast_length rows),
-    # most windows naturally get full context regardless of this setting.
+    # A series has at least context_length + forecast_length steps, so the longer
+    # it is, the more of its windows have a full context.
     min_past: int = 1
 
     # Periodic checkpointing during fine-tuning.

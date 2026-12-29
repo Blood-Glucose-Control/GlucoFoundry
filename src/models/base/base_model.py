@@ -74,7 +74,7 @@ class ModelConfig:
             It splits the record at longer ones. 0 fills nothing.
         imputation_method: How ``fit()`` fills a gap. Only "linear".
         min_segment_length: Fewest consecutive steps a training series must have.
-            None means ``required_series_length``.
+            None means ``required_series_length``, and it cannot be less.
         early_stopping_participants: Share of the participants ``fit()`` holds
             out for early stopping, in [0, 1). 0 holds out nobody.
         early_stopping_seed: Which participants those are.
@@ -560,16 +560,26 @@ class BaseTimeSeriesFoundationModel(ABC):
 
         Raises:
             TypeError: If train_data is not a DataFrame.
-            ValueError: If train_data cannot be put on the time grid, or no
-                series in it is long enough for the model.
+            ValueError: If train_data cannot be put on the time grid, no series
+                in it is long enough for the model, or ``min_segment_length``
+                is less than the model needs.
         """
         info_print(f"Starting training for {self.__class__.__name__}")
         info_print(f"Training Backend: {self.training_backend.value}")
 
         config = self.config
+        min_length = config.required_series_length
+        if config.min_segment_length is not None:
+            if config.min_segment_length < min_length:
+                raise ValueError(
+                    f"min_segment_length is {config.min_segment_length}, but "
+                    f"{self.__class__.__name__} needs {min_length} steps. Leave it "
+                    f"out to keep every series the model can use."
+                )
+            min_length = config.min_segment_length
         data = build_training_data(
             train_data,
-            min_length=config.min_segment_length or config.required_series_length,
+            min_length=min_length,
             imputation_threshold_mins=config.imputation_threshold_mins,
             imputation_method=config.imputation_method,
             early_stopping_participants=config.early_stopping_participants,
@@ -578,6 +588,14 @@ class BaseTimeSeriesFoundationModel(ABC):
             target_col=config.target_col,
             patient_col=config.patient_col,
             time_col=config.time_col,
+        )
+        info_print(
+            f"Training data: {len(data.train)} series of "
+            f"{len({s.patient_id for s in data.train})} participants to learn from, "
+            f"{len(data.early_stopping)} series of "
+            f"{len({s.patient_id for s in data.early_stopping})} for early stopping; "
+            f"{data.filled_steps} steps filled, {data.dropped_steps} steps dropped "
+            f"in stretches shorter than {min_length}"
         )
 
         # Let each model handle its own training
@@ -752,8 +770,8 @@ class BaseTimeSeriesFoundationModel(ABC):
         Args:
             output_dir: Directory where training_metadata.json will be saved.
             metrics: Dictionary of training and evaluation metrics to record.
-            data: What the model trained on. Its size and the participants held
-                out are recorded.
+            data: What the model trained on. Its size, what was filled and
+                dropped, and the participants held out are recorded.
 
         Note:
             Git information (commit, branch, dirty state) is captured if
@@ -769,6 +787,8 @@ class BaseTimeSeriesFoundationModel(ABC):
                 "participants": len({s.patient_id for s in data.train}),
                 "series": len(data.train),
                 "steps": sum(len(s.frame) for s in data.train),
+                "filled_steps": data.filled_steps,
+                "dropped_steps": data.dropped_steps,
                 "early_stopping_series": len(data.early_stopping),
                 "early_stopping_participants": data.early_stopping_participants,
             },

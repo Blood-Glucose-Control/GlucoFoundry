@@ -164,9 +164,19 @@ class DartsGlobalModelBase(BaseTimeSeriesFoundationModel):
         self, data: TrainingData
     ) -> Tuple[List[Any], Optional[List[Any]], None]:
         """The training series, and their past covariates, as Darts TimeSeries."""
-        pairs = [self._to_target_and_covariates(s.frame) for s in data.train]
-        targets = [target for target, _ in pairs]
-        covariates = [covariate for _, covariate in pairs if covariate is not None]
+        targets: List[Any] = []
+        covariates: List[Any] = []
+        for series in data.train:
+            target, covariate = self._to_target_and_covariates(series.frame)
+            targets.append(target)
+            if covariate is None:
+                continue
+            if not np.isfinite(covariate.values(copy=False)).all():
+                raise ValueError(
+                    f"Series '{series.series_id}' has an infinite value in one of "
+                    f"its covariates {self._cfg.covariate_cols}"
+                )
+            covariates.append(covariate)
         return targets, covariates or None, None
 
     def _train_model(

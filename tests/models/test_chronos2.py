@@ -471,7 +471,7 @@ class TestChronos2GPU:
 
     def test_fit_predict(self):
         """Full pipeline: config → fit → predict."""
-        config = Chronos2Config(fine_tune_steps=1, min_segment_length=100)
+        config = Chronos2Config(fine_tune_steps=1)
         model = Chronos2Forecaster(config)
 
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -488,7 +488,7 @@ class TestChronos2GPU:
 
     def test_save_and_load(self):
         """Trained model persists and reloads correctly."""
-        config = Chronos2Config(fine_tune_steps=1, min_segment_length=100)
+        config = Chronos2Config(fine_tune_steps=1)
         model = Chronos2Forecaster(config)
 
         with tempfile.TemporaryDirectory() as tmpdir:

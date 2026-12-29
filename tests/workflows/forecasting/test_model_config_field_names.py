@@ -303,7 +303,6 @@ def test_what_a_model_needs_is_a_context_and_a_forecast() -> None:
             context_length=288, forecast_length=24
         ).required_series_length
         for model_type in MODEL_REGISTRY
-        if model_type != "timegrad"
     }
 
     # Naive and Average carry a value forward: one reading and a forecast.
