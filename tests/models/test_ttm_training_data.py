@@ -11,7 +11,6 @@ import pytest
 
 from src.config.schemas.model_configs import TTMModelConfigSchema
 from src.data.preprocessing.gap_handling import TrainingData, build_training_data
-from src.models.ttm.config import TTMConfig
 
 CONTEXT, FORECAST = 16, 4
 WINDOW = CONTEXT + FORECAST
@@ -45,8 +44,7 @@ def _training_data(table: pd.DataFrame, held_out: float = 0, **settings):
 @pytest.fixture
 def forecaster(monkeypatch: pytest.MonkeyPatch):
     """A forecaster without weights."""
-    pytest.importorskip("tsfm_public")
-    from src.models.ttm.model import TTMForecaster
+    from src.models.ttm import TTMConfig, TTMForecaster
 
     monkeypatch.setattr(TTMForecaster, "_initialize_model", lambda self: None)
 
@@ -137,6 +135,8 @@ def test_fewshot_percent_leaves_the_held_out_participants_whole(forecaster) -> N
 
 @pytest.mark.parametrize("fewshot_percent", [0, 101])
 def test_fewshot_percent_has_to_leave_something(fewshot_percent: int) -> None:
+    from src.models.ttm import TTMConfig
+
     with pytest.raises(ValueError, match="fewshot_percent"):
         TTMConfig(fewshot_percent=fewshot_percent)
     with pytest.raises(ValueError, match="fewshot_percent"):
@@ -172,6 +172,8 @@ def test_a_missing_covariate_is_marked_as_not_observed(forecaster) -> None:
 
 
 def test_split_config_is_gone() -> None:
+    from src.models.ttm import TTMConfig
+
     split = {"train": 0.8, "val": 0.1, "test": 0.1}
     with pytest.raises(TypeError, match="split_config"):
         TTMConfig(split_config=split)
@@ -202,13 +204,12 @@ def test_the_trained_model_is_scored_on_the_held_out_participants(
     tmp_path: Path,
     held_out: float,
 ) -> None:
-    pytest.importorskip("tsfm_public")
     from tsfm_public.models.tinytimemixer import (
         TinyTimeMixerConfig,
         TinyTimeMixerForPrediction,
     )
 
-    from src.models.ttm import TTMForecaster
+    from src.models.ttm import TTMConfig, TTMForecaster
     from src.models.ttm import model as ttm_model
 
     monkeypatch.setattr(
