@@ -129,7 +129,6 @@ def test_a_real_model_trained_from_scratch_learns_and_loads(
         "forecast_length": forecast_length,
         "num_epochs": 3,
         "batch_size": 32,
-        "fewshot_percent": 100,
         "learning_rate": 1e-3,
         "warmup_steps": 0,
         "logging_steps": 1,

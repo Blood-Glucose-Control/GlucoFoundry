@@ -51,8 +51,7 @@ class TTMConfig(ModelConfig):
     prediction_filter_length: Optional[int] = None
 
     # --- Training ---
-    # "from_scratch" trains the same architecture from random weights. Set
-    # fewshot_percent to 100 with it: the default trains on 5% of the rows.
+    # "from_scratch" trains the same architecture from random weights.
     training_mode: str = "fine_tune"
     freeze_backbone: bool = False
     learning_rate: float = 1e-4
@@ -65,18 +64,14 @@ class TTMConfig(ModelConfig):
 
     # --- TTM-specific training ---
     scaler_type: str = "standard"
-    fewshot_percent: int = 5
+    # Share of each participant's training windows to use, the latest ones.
+    fewshot_percent: int = 100
     logging_dir: Optional[str] = None
 
     # --- Data features ---
     # Past covariates (TSFM's observable columns), empty (glucose only) unless
     # set. Fitting fails if the training data lacks one of them.
     covariate_cols: List[str] = field(default_factory=list)
-
-    # --- Data splitting ---
-    split_config: Dict[str, float] = field(
-        default_factory=lambda: {"train": 0.9, "val": 0.05, "test": 0.05}
-    )
 
     def __post_init__(self) -> None:
         self.validate()
@@ -125,28 +120,12 @@ class TTMConfig(ModelConfig):
             errors.append("num_epochs must be >= 0")
         if self.interval_mins <= 0:
             errors.append("interval_mins must be positive")
-        if not (0 <= self.fewshot_percent <= 100):
-            errors.append("fewshot_percent must be between 0 and 100")
+        if not (1 <= self.fewshot_percent <= 100):
+            errors.append("fewshot_percent must be between 1 and 100")
         if self.covariate_cols is None:
             errors.append("covariate_cols must be a list (can be empty for univariate)")
         if not self.target_col:
             errors.append("target_col cannot be empty")
-        if self.split_config:
-            required_keys = {"train", "val", "test"}
-            missing = required_keys - set(self.split_config)
-            extra = set(self.split_config) - required_keys
-            if missing:
-                errors.append(f"split_config missing required keys: {sorted(missing)}")
-            if extra:
-                errors.append(f"split_config has unsupported keys: {sorted(extra)}")
-            for split_name, split_value in self.split_config.items():
-                if split_value < 0 or split_value > 1:
-                    errors.append(
-                        f"split_config[{split_name}] must be in [0, 1], got {split_value}"
-                    )
-            split_sum = sum(self.split_config.values())
-            if abs(split_sum - 1.0) > 1e-6:
-                errors.append(f"split_config must sum to 1.0, got {split_sum}")
         if self.scaler_type not in VALID_SCALER_TYPES:
             allowed_scalers = ", ".join(sorted(VALID_SCALER_TYPES))
             errors.append(

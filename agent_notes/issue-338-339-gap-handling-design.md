@@ -216,7 +216,7 @@ Each model loses its own copy of the data rules and reads the shared series inst
 | TimeGrad | grouping of rows | the library's window sampling |
 | Toto | the library's data module. It validates on the end of every series, drops short ones, and draws about one window from each series for the whole training | the library's model inputs. Windows are cut at a fixed stride, and training by steps validates 20 times |
 | Ridge baseline | grouping of rows | stride |
-| TTM | the library's split of each participant, which pads short series with zeros | the library's dataset class, once for training and once for early stopping |
+| TTM | the library's split of each participant, which pads short series with zeros | the library's dataset class, once per list of series. TTM trains for all its epochs, so the held-out participants only score the trained model |
 
 MetaboNet's two Moirai sweeps also call `fit()`, after dropping empty rows themselves
 (`experiments/metabonet_2026/hpo/moirai/objective.py:183`). Remove that and pass their study's 30 minutes.

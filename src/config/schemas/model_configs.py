@@ -697,21 +697,6 @@ class BaselinesModelConfigSchema(ModelConfigSchema):
         return _coerce_numeric_string(value, "ridge_alpha")
 
 
-class TTMSplitConfigSchema(BaseConfigSchema):
-    """Schema contract for TTM train/val/test split configuration."""
-
-    train: float = Field(default=0.9, ge=0.0, le=1.0)
-    val: float = Field(default=0.05, ge=0.0, le=1.0)
-    test: float = Field(default=0.05, ge=0.0, le=1.0)
-
-    @model_validator(mode="after")
-    def _validate_split_sum(self) -> "TTMSplitConfigSchema":
-        split_sum = self.train + self.val + self.test
-        if abs(split_sum - 1.0) > 1e-6:
-            raise ValueError(f"split_config must sum to 1.0, got {split_sum}")
-        return self
-
-
 class TTMModelConfigSchema(ModelConfigSchema):
     """Schema contract for TTM (TinyTimeMixer) YAML configs."""
 
@@ -740,10 +725,9 @@ class TTMModelConfigSchema(ModelConfigSchema):
     loss_function: Literal["mse", "mae", "huber", "pinball"] = Field(default="mse")
 
     scaler_type: Literal["standard", "minmax"] = Field(default="standard")
-    fewshot_percent: int = Field(default=5, ge=0, le=100)
+    fewshot_percent: int = Field(default=100, ge=1, le=100)
     logging_dir: Optional[str] = Field(default=None)
     covariate_cols: list[str] = Field(default_factory=list)
-    split_config: TTMSplitConfigSchema = Field(default_factory=TTMSplitConfigSchema)
 
     @field_validator("learning_rate", mode="before")
     @classmethod

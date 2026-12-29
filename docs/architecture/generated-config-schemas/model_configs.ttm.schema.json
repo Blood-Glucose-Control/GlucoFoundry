@@ -1,35 +1,4 @@
 {
-  "$defs": {
-    "TTMSplitConfigSchema": {
-      "additionalProperties": false,
-      "description": "Schema contract for TTM train/val/test split configuration.",
-      "properties": {
-        "test": {
-          "default": 0.05,
-          "maximum": 1.0,
-          "minimum": 0.0,
-          "title": "Test",
-          "type": "number"
-        },
-        "train": {
-          "default": 0.9,
-          "maximum": 1.0,
-          "minimum": 0.0,
-          "title": "Train",
-          "type": "number"
-        },
-        "val": {
-          "default": 0.05,
-          "maximum": 1.0,
-          "minimum": 0.0,
-          "title": "Val",
-          "type": "number"
-        }
-      },
-      "title": "TTMSplitConfigSchema",
-      "type": "object"
-    }
-  },
   "additionalProperties": false,
   "description": "Schema contract for TTM (TinyTimeMixer) YAML configs.",
   "properties": {
@@ -72,9 +41,9 @@
       "type": "integer"
     },
     "fewshot_percent": {
-      "default": 5,
+      "default": 100,
       "maximum": 100,
-      "minimum": 0,
+      "minimum": 1,
       "title": "Fewshot Percent",
       "type": "integer"
     },
@@ -211,9 +180,6 @@
       ],
       "title": "Scaler Type",
       "type": "string"
-    },
-    "split_config": {
-      "$ref": "#/$defs/TTMSplitConfigSchema"
     },
     "target_col": {
       "default": "bg_mM",

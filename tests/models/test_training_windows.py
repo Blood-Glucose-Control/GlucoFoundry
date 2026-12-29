@@ -166,6 +166,22 @@ def _toto(model: Any, data: Any) -> Windows:
     return Windows(glucose(train), glucose(early_stopping))
 
 
+def _ttm(model: Any, data: Any) -> Windows:
+    model.model = model.preprocessor = None
+
+    def glucose(loader: Any) -> list[np.ndarray]:
+        (scaler,) = model.preprocessor.target_scaler_dict.values()
+        return [
+            scaler.inverse_transform(
+                np.concatenate([window["past_values"], window["future_values"]])
+            ).ravel()
+            for window in loader.dataset
+        ]
+
+    train, early_stopping, _ = model._prepare_training_data(data)
+    return Windows(glucose(train), glucose(early_stopping))
+
+
 #: The windows each family trains on, given its model and what fit() hands it.
 CASES: dict[str, Callable[[Any, Any], Windows]] = {
     "baselines": _baselines,
@@ -186,6 +202,7 @@ CASES: dict[str, Callable[[Any, Any], Windows]] = {
     "timesfm3": _timesfm3,
     "toto": _toto,
     "tsmixer": _darts,
+    "ttm": _ttm,
 }
 
 #: Settings a family needs for the small windows here.

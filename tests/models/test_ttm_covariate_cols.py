@@ -6,6 +6,11 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from src.data.preprocessing.gap_handling import TrainingData, build_training_data
+
+#: Small enough for the four rows of a panel.
+SMALL = {"context_length": 2, "forecast_length": 1}
+
 
 def _panel(**covariates: list[float]) -> pd.DataFrame:
     n = 4
@@ -114,37 +119,25 @@ def test_fitted_ttm_fails_on_a_covariate_column_the_data_lacks(
     monkeypatch: pytest.MonkeyPatch, predict: str
 ) -> None:
     """A fitted model needs the covariates it was fitted with."""
-    model = _forecaster(monkeypatch, covariate_cols=["iob"])
-    _stub_dataset_building(monkeypatch)
-    model._prepare_training_data(_panel(iob=IOB))
+    model = _forecaster(monkeypatch, covariate_cols=["iob"], **SMALL)
+    model._prepare_training_data(_training_data(_panel(iob=IOB)))
     model.is_fitted = True
 
     with pytest.raises(ValueError, match=r"\['iob'\] not in the data to predict"):
         getattr(model, predict)(_panel().assign(episode_id="e1"))
 
 
-def _stub_dataset_building(monkeypatch: pytest.MonkeyPatch) -> None:
-    from src.models.ttm.model import TTMForecaster
-
-    monkeypatch.setattr(
-        TTMForecaster,
-        "_build_training_datasets",
-        lambda self, *, data, preprocessor: ([], None, None),
-    )
-    monkeypatch.setattr(
-        TTMForecaster, "_build_data_loader", lambda self, dataset, *, shuffle: None
-    )
-    monkeypatch.setattr(TTMForecaster, "_log_dataset_sizes", lambda self, *a: None)
+def _training_data(panel: pd.DataFrame) -> TrainingData:
+    return build_training_data(panel, min_length=3, early_stopping_participants=0)
 
 
 def test_ttm_fit_uses_exactly_the_listed_covariates(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    model = _forecaster(monkeypatch, covariate_cols=["iob", "cob"])
-    _stub_dataset_building(monkeypatch)
+    model = _forecaster(monkeypatch, covariate_cols=["iob", "cob"], **SMALL)
 
     model._prepare_training_data(
-        _panel(iob=[0.1, 0.2, 0.3, 0.4], cob=[1.0, 2.0, 3.0, 4.0])
+        _training_data(_panel(iob=IOB, cob=[1.0, 2.0, 3.0, 4.0]))
     )
 
     assert model.config.covariate_cols == ["iob", "cob"]
@@ -162,66 +155,17 @@ def test_ttm_fit_fails_on_a_listed_covariate_the_data_lacks(
 ) -> None:
     """Covariates are an explicit choice, so a missing one is a mistake."""
     model = _forecaster(monkeypatch, covariate_cols=["iob", "step_count"])
-    _stub_dataset_building(monkeypatch)
 
     with pytest.raises(ValueError, match="step_count"):
-        model._prepare_training_data(_panel(iob=[0.1, 0.2, 0.3, 0.4], **covariates))
+        model._prepare_training_data(_training_data(_panel(iob=IOB, **covariates)))
     assert model.config.covariate_cols == ["iob", "step_count"]
-
-
-def test_ttm_fit_rejects_a_dict_of_patient_frames(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A dict was trained as one joined series, so it is not accepted (#280)."""
-    model = _forecaster(monkeypatch, covariate_cols=["iob"])
-    patients = {
-        "p1": _panel(iob=[0.1, 0.2, 0.3, 0.4]),
-        "p2": _panel(iob=[0.1, 0.2, 0.3, 0.4]),
-    }
-
-    with pytest.raises(TypeError, match="one DataFrame.*'patient_id' column"):
-        model._prepare_training_data(patients)
-
-
-def test_ttm_training_windows_stay_inside_one_patient(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """One DataFrame with ``patient_id``: windows and splits are per patient."""
-    n = 100
-    data = pd.concat(
-        pd.DataFrame(
-            {
-                "patient_id": patient_id,
-                "datetime": pd.date_range("2024-01-01", periods=n, freq="5min"),
-                "bg_mM": np.linspace(5.0, 9.0, n),
-            }
-        )
-        for patient_id in ("p1", "p2")
-    )
-    model = _forecaster(
-        monkeypatch,
-        context_length=8,
-        forecast_length=2,
-        fewshot_percent=100,
-        split_config={"train": 0.8, "val": 0.1, "test": 0.1},
-    )
-
-    train_loader, _, _ = model._prepare_training_data(data)
-
-    assert model.column_specifiers["id_columns"] == ["patient_id"]
-    windows = list(train_loader.dataset)
-    assert {window["id"] for window in windows} == {("p1",), ("p2",)}
-    # 80 training steps a patient give 80 - 8 - 2 + 1 = 71 windows each. One
-    # joined series of 160 training steps would give 151.
-    assert len(windows) == 2 * 71
 
 
 def test_ttm_continues_training_only_with_the_fitted_covariates(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    model = _forecaster(monkeypatch, covariate_cols=["iob"])
-    _stub_dataset_building(monkeypatch)
-    data = _panel(iob=[0.1, 0.2, 0.3, 0.4], cob=[1.0, 2.0, 3.0, 4.0])
+    model = _forecaster(monkeypatch, covariate_cols=["iob"], **SMALL)
+    data = _training_data(_panel(iob=IOB, cob=[1.0, 2.0, 3.0, 4.0]))
     model._prepare_training_data(data)
 
     model.config.covariate_cols = ["iob", "cob"]
