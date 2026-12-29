@@ -308,4 +308,6 @@ def test_what_a_model_needs_is_a_context_and_a_forecast() -> None:
 
     # Naive and Average carry a value forward: one reading and a forecast.
     assert needs.pop("naive_baseline") == 25
+    # Toto learns to predict whole patches of 64 steps.
+    assert needs.pop("toto") == 352
     assert set(needs.values()) == {312}
