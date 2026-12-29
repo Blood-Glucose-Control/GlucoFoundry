@@ -19,7 +19,6 @@ num_batches_per_epoch: 300
 batch_size: 256
 gradient_clip_val: 1.0
 precision: 16-mixed
-imputation_threshold_mins: 45
 covariate_cols: []
 target_col: bg_mM
 patient_col: patient_id

@@ -39,10 +39,23 @@
       "default": null,
       "title": "Device"
     },
+    "early_stopping_participants": {
+      "default": 0.1,
+      "exclusiveMaximum": 1.0,
+      "minimum": 0.0,
+      "title": "Early Stopping Participants",
+      "type": "number"
+    },
     "early_stopping_patience": {
       "default": 3,
       "minimum": 0,
       "title": "Early Stopping Patience",
+      "type": "integer"
+    },
+    "early_stopping_seed": {
+      "default": 42,
+      "minimum": 0,
+      "title": "Early Stopping Seed",
       "type": "integer"
     },
     "forecast_length": {
@@ -66,6 +79,24 @@
       "minimum": 0.0,
       "title": "Grad Clip Norm",
       "type": "number"
+    },
+    "imputation_method": {
+      "const": "linear",
+      "default": "linear",
+      "title": "Imputation Method",
+      "type": "string"
+    },
+    "imputation_threshold_mins": {
+      "default": 45,
+      "minimum": 0,
+      "title": "Imputation Threshold Mins",
+      "type": "integer"
+    },
+    "interval_mins": {
+      "default": 5,
+      "exclusiveMinimum": 0,
+      "title": "Interval Mins",
+      "type": "integer"
     },
     "learning_rate": {
       "default": 0.0001,
@@ -104,10 +135,30 @@
       "type": "boolean"
     },
     "max_train_windows": {
-      "default": 2048,
-      "exclusiveMinimum": 0,
-      "title": "Max Train Windows",
-      "type": "integer"
+      "anyOf": [
+        {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Max Train Windows"
+    },
+    "min_segment_length": {
+      "anyOf": [
+        {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Min Segment Length"
     },
     "model_path": {
       "default": "google/timesfm-3.0-pytorch",
@@ -127,6 +178,12 @@
       "title": "Num Epochs",
       "type": "integer"
     },
+    "patient_col": {
+      "default": "patient_id",
+      "minLength": 1,
+      "title": "Patient Col",
+      "type": "string"
+    },
     "quantiles": {
       "items": {
         "type": "number"
@@ -140,6 +197,12 @@
       "title": "Target Col",
       "type": "string"
     },
+    "time_col": {
+      "default": "datetime",
+      "minLength": 1,
+      "title": "Time Col",
+      "type": "string"
+    },
     "training_mode": {
       "default": "fine_tune",
       "title": "Training Mode",
@@ -149,13 +212,6 @@
       "default": false,
       "title": "Use Cpu",
       "type": "boolean"
-    },
-    "val_fraction": {
-      "default": 0.2,
-      "exclusiveMaximum": 1.0,
-      "minimum": 0.0,
-      "title": "Val Fraction",
-      "type": "number"
     },
     "weight_decay": {
       "default": 0.01,

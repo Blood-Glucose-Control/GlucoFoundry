@@ -48,24 +48,15 @@ class MomentDataConfig:
     models, particularly for blood glucose forecasting applications.
 
     Attributes:
-        split_config: Dictionary defining train/val/test split ratios.
-            Must sum to 1.0. Example: {"train": 0.7, "val": 0.2, "test": 0.1}.
         num_input_channels: Number of input feature channels.
         num_output_channels: Number of output prediction channels.
         prediction_filter_length: Optional filter length for predictions.
             If None, uses full forecast_length.
     """
 
-    # Data splitting
-    split_config: Dict[str, float] | None = None
-    # Data preprocessing
     num_input_channels: int = 5
     num_output_channels: int = 1
     prediction_filter_length: Optional[int] = None
-
-    def __post_init__(self):
-        if self.split_config is None:
-            self.split_config = {"train": 0.7, "val": 0.2, "test": 0.1}
 
 
 class MomentConfig(ModelConfig):
@@ -117,7 +108,6 @@ class MomentConfig(ModelConfig):
             "covariate_cols",
             "training_config",
             "data_config",
-            "target_col",
             "window_stride",
             "max_train_windows",
         }
@@ -154,11 +144,11 @@ class MomentConfig(ModelConfig):
         self.dropout = kwargs.get("dropout", 0.1)
         self.mask_ratio = kwargs.get("mask_ratio", 0.15)
         self.covariate_cols = kwargs.get("covariate_cols", [])
-        self.target_col: str = kwargs.get("target_col", "bg_mM")
         # Training windows: the step between them (None: one forecast length)
-        # and the most that are built.
+        # and the most to train on, drawn at random from all series, and to pick
+        # the best epoch by (None: every window).
         self.window_stride: Optional[int] = kwargs.get("window_stride")
-        self.max_train_windows: int = kwargs.get("max_train_windows", 2048)
+        self.max_train_windows: Optional[int] = kwargs.get("max_train_windows")
 
         # Initialize Moment-specific configs (support dicts from checkpoint JSON)
         training_cfg = kwargs.get("training_config", MomentTrainingConfig())
@@ -186,7 +176,6 @@ class MomentConfig(ModelConfig):
                 "dropout": self.dropout,
                 "mask_ratio": self.mask_ratio,
                 "covariate_cols": list(self.covariate_cols or []),
-                "target_col": self.target_col,
                 "window_stride": self.window_stride,
                 "max_train_windows": self.max_train_windows,
                 "training_config": asdict(self.training_config),

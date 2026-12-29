@@ -90,6 +90,15 @@ Nocturnal sweeps choose hyperparameters without touching the final holdout
   `min_tail_rows`, `min_fit_rows`, `seed`; the seed is 1042 by default, not the
   holdout's 42). On the default three datasets this holds out about 19% of the
   training rows.
+- **The same training series for every model.** `fit()` fills short gaps in
+  glucose, splits the record at longer ones and holds out some participants for
+  early stopping. The study decides how, with
+  `data.imputation_threshold_mins` (45), `data.early_stopping_participants`
+  (0.1, the share of participants; 0 is nobody) and `data.early_stopping_seed`
+  (42). A search space that sets one of them is refused. These participants come
+  out of the rows a trial fits on, not out of the validation split. The gap limit
+  also decides which validation nights are scored (see
+  [Which nights are scored](#which-nights-are-scored)).
 - **Fixed input set.** Which covariates a model sees is a study setting,
   `input_set` (`glucose`, `iob` or `iob_cob`), not a tuned hyperparameter.
   Tuning it would confound the covariate effect with the architecture. Run one
@@ -108,8 +117,9 @@ Nocturnal sweeps choose hyperparameters without touching the final holdout
   the same time do not share trial directories.
 - **One selection setup per study.** The study records its model family,
   `input_set`, objectives (metric and direction), selection data (datasets,
-  holdout config, forecast length, patient limit and the resolved
-  `data.validation` settings) and resolved `search_space` as `selection_config`.
+  holdout config, forecast length, patient limit, the three settings of the
+  training series and the resolved `data.validation` settings) and resolved
+  `search_space` as `selection_config`.
   A worker whose settings differ is refused, so every trial of a study is drawn
   from the same search space and scored with the same metric on the same
   validation population. To change any of them, such as widening a bound, use a
@@ -132,13 +142,33 @@ python -m experiments.nocturnal.hpo.export_best --study-name tft_iob \
 
 The YAML holds the trial's model config, window lengths included, checked against
 the model's config schema, with a comment header naming the study, trial, validation score and the
-`run_evaluation.py` flags to use (`--context-length`, `--covariate-cols`,
-`--strict-covariates`). Trial weights are not kept (unless `keep_models` is
+`run_evaluation.py` flags to use (`--context-length`,
+`--episode-imputation-threshold-mins`, `--covariate-cols`, `--strict-covariates`). Trial weights are not kept (unless `keep_models` is
 set), so a fitted or fine-tuned selection is retrained on the full training
 split with this YAML and evaluated with `--checkpoint`; a zero-shot selection
 is evaluated directly with `--model-config`. A `.provenance.json` sidecar records the same, plus the
 tuning budget. Pass `--trial N` to export a specific trial, which you must do
 for multi-objective studies.
+
+## Which nights are scored
+
+A night is scored when its glucose, context and forecast together, is complete
+after short gaps are filled:
+
+- **Gaps of up to 45 minutes** are filled with a straight line, as `fit()` does. A
+  night with a longer gap is left out. A filled gap inside the forecast is scored
+  like readings.
+- **The last context step must be a reading.** Otherwise the gap spans the
+  forecast start, and its filled values lean towards a reading the model must not
+  know. Such a night is left out, however short the gap.
+
+The limit belongs to the evaluation, not to the model: a model's own
+`imputation_threshold_mins` has no effect here. Change it with
+`--episode-imputation-threshold-mins`, and use one value for every model you
+compare. `results_summary.json` and the nocturnal summary table record it as
+`episode_imputation_threshold_mins`, and the log says how many nights were left out
+and why. A run without that field filled up to 55 minutes and kept nights with a gap
+at the forecast start, so do not compare it with newer runs.
 
 ## Covariates in nocturnal evaluation
 
