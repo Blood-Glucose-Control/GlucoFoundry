@@ -44,9 +44,6 @@ _TIDE_HIDDEN = {"encoder_hidden_dim": 128, "decoder_hidden_dim": 128}
 
 #: Every key of MOMENT's two nested configs, each changed from its default.
 MOMENT_TRAINING = {
-    "freeze_backbone": True,
-    "use_tracking_callback": False,
-    "find_optimal_lr": True,
     "loss_function": "mae",
     "scaler_type": "minmax",
 }
