@@ -64,13 +64,6 @@
       "default": null,
       "title": "Eval Subsample"
     },
-    "eval_temporal_frac": {
-      "default": 0.1,
-      "exclusiveMaximum": 1.0,
-      "exclusiveMinimum": 0.0,
-      "title": "Eval Temporal Frac",
-      "type": "number"
-    },
     "forecast_length": {
       "default": 96,
       "exclusiveMinimum": 0,
@@ -211,13 +204,6 @@
       "default": false,
       "title": "Use Cpu",
       "type": "boolean"
-    },
-    "val_patient_ratio": {
-      "default": 0.2,
-      "exclusiveMaximum": 1.0,
-      "minimum": 0.0,
-      "title": "Val Patient Ratio",
-      "type": "number"
     },
     "weight_decay": {
       "default": 0.01,

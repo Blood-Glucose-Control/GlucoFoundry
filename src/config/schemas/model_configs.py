@@ -309,11 +309,9 @@ class TimesFMModelConfigSchema(ModelConfigSchema):
     freq_type: int = Field(default=0, ge=0)
 
     eval_during_training: bool = Field(default=True)
-    eval_temporal_frac: float = Field(default=0.10, gt=0.0, lt=1.0)
     eval_subsample: Optional[int] = Field(default=None, gt=0)
 
     quantiles: list[float] = Field(default_factory=lambda: [0.1, 0.5, 0.9])
-    val_patient_ratio: float = Field(default=0.2, ge=0.0, lt=1.0)
     window_stride: Optional[int] = Field(default=None, gt=0)
 
     @field_validator(

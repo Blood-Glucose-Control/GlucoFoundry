@@ -18,7 +18,6 @@ class TimesFMConfig(ModelConfig):
         freq_type: Frequency encoding (0=5-min CGM, 1=hourly, 2=weekly+).
         torch_dtype: Model weight dtype ('bfloat16', 'float16', 'float32').
         gradient_accumulation_steps: Accumulate gradients over N steps.
-        val_patient_ratio: Fraction of patients held out for validation (default: 0.2).
     """
 
     model_name: str = "timesfm"
@@ -57,7 +56,6 @@ class TimesFMConfig(ModelConfig):
     # ('dilate_pinball' or 'dilate_pinball_median'); pinball weight = 1.0
     dilate_weight: float = 0.5
     freq_type: int = 0
-    val_patient_ratio: float = 0.2
     use_lora: bool = False
 
     # HF-specific
@@ -67,12 +65,9 @@ class TimesFMConfig(ModelConfig):
     # Data sampling
     window_stride: Optional[int] = None
 
-    # In-training eval callback (writes epoch_metrics.csv to the artifact dir)
+    # In-training eval callback (writes epoch_metrics.csv to the artifact dir).
+    # It forecasts the participants held out by early_stopping_participants.
     eval_during_training: bool = True
-    # Fraction of each patient series reserved (chronologically, from the end)
-    # for the in-training eval callback.  Split occurs on the raw series BEFORE
-    # windowing to avoid context-window leakage across the boundary.
-    eval_temporal_frac: float = 0.10
     # Maximum number of eval windows to use per epoch (None = all).  Set to a
     # few hundred to cap callback runtime without losing metric accuracy.
     eval_subsample: Optional[int] = None
@@ -96,11 +91,6 @@ class TimesFMConfig(ModelConfig):
 
         if self.batch_size <= 0:
             raise ValueError(f"batch_size must be positive, got {self.batch_size}")
-
-        if not 0.0 <= self.val_patient_ratio < 1.0:
-            raise ValueError(
-                f"val_patient_ratio must be in [0, 1), got {self.val_patient_ratio}"
-            )
 
         if self.interval_mins <= 0:
             raise ValueError(
@@ -128,11 +118,6 @@ class TimesFMConfig(ModelConfig):
         ]:
             raise ValueError(
                 f"loss_fn must be one of ['pinball', 'mse', 'joint', 'dilate', 'dilate_pinball', 'dilate_pinball_median'], got {self.loss_fn}"
-            )
-
-        if not 0.0 < self.eval_temporal_frac < 1.0:
-            raise ValueError(
-                f"eval_temporal_frac must be in (0, 1), got {self.eval_temporal_frac}"
             )
 
         if self.eval_subsample is not None and self.eval_subsample <= 0:

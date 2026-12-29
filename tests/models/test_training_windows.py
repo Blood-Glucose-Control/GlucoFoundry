@@ -100,6 +100,14 @@ def _darts(model: Any, data: Any) -> Windows:
     return Windows(_every_window(s.values().ravel() for s in series), None)
 
 
+def _timesfm(model: Any, data: Any) -> Windows:
+    def glucose(loader: Any) -> list[np.ndarray]:
+        return [np.concatenate(sample) for sample in loader.dataset.samples]
+
+    train, evaluation, _ = model._prepare_training_data(data)
+    return Windows(glucose(train), glucose(evaluation))
+
+
 #: The windows each family trains on, given its model and what fit() hands it.
 CASES: dict[str, Callable[[Any, Any], Windows]] = {
     "chronos2": _autogluon,
@@ -110,6 +118,7 @@ CASES: dict[str, Callable[[Any, Any], Windows]] = {
     "statistical": _autogluon,
     "tft": _autogluon,
     "tide": _autogluon,
+    "timesfm": _timesfm,
     "tsmixer": _darts,
 }
 
