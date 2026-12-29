@@ -265,8 +265,9 @@ the model's own limit. In a sweep, the validation nights use the study's `data.i
 paper. Update the README, rebuild the cache, and check that every
 participant in the holdout configs is still in it. List anyone who newly appears: they would join the training data.
 
-In 38 of 226 participants, rebuilt with and without the rule, it removes 1.9% of glucose
-readings, 3.8% of insulin and 4.3% of carbohydrates.
+In all 226 participants, rebuilt with and without the rule, it removes 2.5% of glucose
+readings, 5.4% of insulin and 7.5% of carbohydrates. No participant is added or lost. Without it, Aleppo
+has 24,017 episodes to score instead of the 23,484 in section 6, and 3.0% more training windows.
 
 **Lynch.** Average the glucose readings in a 5-minute step, as the other loaders do. Rebuild the cache.
 
