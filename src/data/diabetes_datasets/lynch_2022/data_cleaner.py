@@ -155,8 +155,10 @@ def load_lynch2022_raw_dataset(base_dir: Path) -> pd.DataFrame:
     ins_binned = ins_all.groupby(["PtID", "_bin"], as_index=False)["dose_units"].sum()
 
     # Merge aggregated insulin onto CGM rows by 5-min bin, then keep one CGM row per
-    # (patient, bin) so the pipeline's aggregation does not re-sum the doses.
+    # (patient, bin) so the pipeline's aggregation does not re-sum the doses. That
+    # row holds the mean of the bin's readings, as in the pipeline.
     cgm_rows["_bin"] = cgm_rows["DeviceDtTm"].dt.round("5min")
+    cgm_rows["CGMVal"] = cgm_rows.groupby(["PtID", "_bin"])["CGMVal"].transform("mean")
     cgm_rows = (
         cgm_rows.drop(
             columns=["BasalDelivPrev", "BolusDelivPrev", "MealBolusDelivPrev"],

@@ -32,7 +32,7 @@ class ModelAdapter(Protocol[ConfigT]):
 
     def fit(
         self,
-        train_data: Any,
+        train_data: pd.DataFrame,
         output_dir: str = "./output",
         **kwargs: Any,
     ) -> dict[str, Any]: ...

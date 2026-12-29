@@ -116,8 +116,8 @@ def test_config_rejects_a_setting_it_does_not_know() -> None:
     """A removed or misspelled setting is an error, not silently dropped."""
     with pytest.raises(TypeError, match="use_wrapper_normalization"):
         MomentConfig(use_wrapper_normalization=True)
-    with pytest.raises(TypeError, match="interval_mins"):
-        MomentConfig(context_length=4, interval_mins=5)
+    with pytest.raises(TypeError, match="resolution_min"):
+        MomentConfig(context_length=4, resolution_min=5)
 
 
 def test_saved_config_with_a_removed_setting_does_not_load() -> None:

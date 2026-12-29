@@ -9,8 +9,8 @@ internally. The primary model state is self.predictor (TimeSeriesPredictor).
 
 Two separate pipelines exist in this class:
 
-  TRAINING:  flat_df -> patient_dict -> gap-handled segments -> TimeSeriesDataFrame
-             -> AutoGluon.fit() with sliding windows over full segments
+  TRAINING:  training series from fit() -> TimeSeriesDataFrame
+             -> AutoGluon.fit() with sliding windows over full series
 
   INFERENCE: flat_df -> patient_dict -> midnight-anchored episodes -> AutoGluon.predict()
              Each episode is one clinical question: "Given 42h of context ending
@@ -23,12 +23,11 @@ from typing import Any, Dict, Sequence, Tuple
 import numpy as np
 import pandas as pd
 
-from ...data.preprocessing.gap_handling import segment_all_patients
+from ...data.preprocessing.gap_handling import TrainingData
 from ...utils.logging_helper import info_print, prune_stale_file_handlers
 from ..autogluon_data_utils import (
     build_autogluon_context_frame,
-    convert_to_patient_dict,
-    format_segments_for_autogluon,
+    training_frames_for_autogluon,
 )
 from ..base import BaseTimeSeriesFoundationModel, TrainingBackend
 from ..base.checkpoint_helpers import (
@@ -84,46 +83,19 @@ class TiDEForecaster(BaseTimeSeriesFoundationModel):
         or _load_checkpoint."""
         pass
 
-    def _prepare_training_data(
-        self,
-        train_data: Any,
-    ) -> Tuple[Any, None, None]:
-        """Convert flat DataFrame to AutoGluon TimeSeriesDataFrame.
-
-        Pipeline: flat_df -> patient_dict -> gap-handled segments ->
-        TimeSeriesDataFrame with covariates.
+    def _prepare_training_data(self, data: TrainingData) -> Tuple[Any, Any, None]:
+        """The training series, and the held-out ones or None, for AutoGluon.
 
         Args:
-            train_data: Flat DataFrame from the registry (all patients
-                concatenated with patient_col column).
+            data: What ``fit()`` made of the participant table.
 
         Returns:
-            Tuple of (TimeSeriesDataFrame, None, None). The Nones are
-            because the base class signature expects (train, val, test)
-            but AutoGluon handles validation internally via sliding windows.
+            ``(train_data, tuning_data, None)`` for ``TimeSeriesPredictor.fit()``.
         """
-        config = self.config
-
-        patient_dict = convert_to_patient_dict(
-            train_data, config.patient_col, config.time_col
+        train, tuning = training_frames_for_autogluon(
+            data, self.config.target_col, self.config.covariate_cols
         )
-        info_print(f"Converted to {len(patient_dict)} patient dicts")
-
-        assert config.min_segment_length is not None
-        segments = segment_all_patients(
-            patient_dict,
-            imputation_threshold_mins=config.imputation_threshold_mins,
-            min_segment_length=config.min_segment_length,
-            bg_col=config.target_col,
-        )
-        info_print(f"Gap handling: {len(segments)} segments")
-
-        ts_train = format_segments_for_autogluon(
-            segments, config.target_col, config.covariate_cols
-        )
-        info_print(f"Training data: {ts_train.shape}")
-
-        return (ts_train, None, None)
+        return train, tuning, None
 
     def _build_autogluon_frequency(self) -> str:
         """Convert interval minutes to AutoGluon frequency string."""
@@ -142,7 +114,7 @@ class TiDEForecaster(BaseTimeSeriesFoundationModel):
         }
         return predictor_kwargs
 
-    def _build_fit_kwargs(self, ts_train: Any) -> Dict[str, Any]:
+    def _build_fit_kwargs(self, ts_train: Any, ts_tuning: Any) -> Dict[str, Any]:
         """Build fit kwargs for TimeSeriesPredictor.fit()."""
         config = self.config
         fit_kwargs: Dict[str, Any] = {
@@ -150,6 +122,8 @@ class TiDEForecaster(BaseTimeSeriesFoundationModel):
             "hyperparameters": config.get_autogluon_hyperparameters(),
             "enable_ensemble": config.enable_ensemble,
         }
+        if ts_tuning is not None:
+            fit_kwargs["tuning_data"] = ts_tuning
         if config.time_limit is not None:
             fit_kwargs["time_limit"] = config.time_limit
         return fit_kwargs
@@ -165,17 +139,14 @@ class TiDEForecaster(BaseTimeSeriesFoundationModel):
 
     def _train_model(
         self,
-        train_data: Any,
+        data: TrainingData,
         output_dir: str,
         **kwargs,
     ) -> Dict[str, Any]:
         """Train TiDE from scratch via AutoGluon's TimeSeriesPredictor.
 
-        The base class fit() passes raw train_data here (not pre-processed)
-        for CUSTOM backends. We call _prepare_training_data ourselves.
-
         Args:
-            train_data: Flat DataFrame from the registry.
+            data: The series to learn from, and those for early stopping.
             output_dir: Directory for AutoGluon to save the predictor.
             **kwargs: Passed through from fit().
 
@@ -186,7 +157,7 @@ class TiDEForecaster(BaseTimeSeriesFoundationModel):
             TimeSeriesPredictor,
         )
 
-        ts_train, _, _ = self._prepare_training_data(train_data)
+        ts_train, ts_tuning, _ = self._prepare_training_data(data)
         predictor_kwargs = self._build_predictor_kwargs(output_dir)
         info_print(
             f"Creating TimeSeriesPredictor at {output_dir} "
@@ -198,7 +169,7 @@ class TiDEForecaster(BaseTimeSeriesFoundationModel):
                 f"Pruned {removed_handlers} stale AutoGluon file log handler(s) before fit."
             )
         predictor = TimeSeriesPredictor(**predictor_kwargs)
-        fit_kwargs = self._build_fit_kwargs(ts_train)
+        fit_kwargs = self._build_fit_kwargs(ts_train, ts_tuning)
         self._log_training_start()
         predictor.fit(**fit_kwargs)
         self.predictor = predictor

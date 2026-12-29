@@ -33,6 +33,7 @@ _RESULTS_TEMPLATE = {
     "config": {"context_length": 512, "forecast_length": 72},
     "cov_bucket": "zero_shot",
     "input_set": "glucose",
+    "episode_imputation_threshold_mins": 45,
     "overall_rmse": 3.53,
     "total_episodes": 1830,
     "per_patient": [
@@ -104,6 +105,7 @@ class TestNocturnalParseRunDir:
         assert row["total_episodes"] == 1830
         assert row["context_length"] == 512
         assert row["forecast_length"] == 72
+        assert row["episode_imputation_threshold_mins"] == 45
         assert row["git_commit"] == "9ee5b38"
         assert row["experiment_type"] == "nocturnal_forecasting"
         assert row["ctx_fh"] == "512ctx_72fh"

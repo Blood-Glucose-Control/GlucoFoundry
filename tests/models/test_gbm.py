@@ -79,13 +79,6 @@ class TestGBMConfig:
         assert params["max_num_samples"] == 10000
         assert params["model_hyperparameters"] == {"num_boost_round": 50}
 
-    def test_default_min_segment_length_set_by_post_init(self):
-        cfg = GBMConfig(context_length=288, forecast_length=24)
-        assert cfg.min_segment_length == 288 + 24
-
-    def test_explicit_min_segment_length(self):
-        assert GBMConfig(min_segment_length=300).min_segment_length == 300
-
     def test_create_default_helper(self):
         cfg = create_default_gbm_config(backend="catboost")
         assert isinstance(cfg, GBMConfig)
