@@ -48,7 +48,6 @@ MOMENT_TRAINING = {
     "scaler_type": "minmax",
 }
 MOMENT_DATA = {
-    "split_config": {"train": 0.8, "val": 0.1, "test": 0.1},
     "num_input_channels": 3,
     "num_output_channels": 2,
     "prediction_filter_length": 48,
@@ -71,11 +70,11 @@ EXAMPLES: dict[tuple[str, str], dict[str, Any]] = {
     ("moment", "data_config"): {"data_config": MOMENT_DATA},
     ("tide", "encoder_hidden_dim"): _TIDE_HIDDEN,
     ("tide", "decoder_hidden_dim"): _TIDE_HIDDEN,
-    ("ttm", "split_config"): {"split_config": {"train": 0.8, "val": 0.1, "test": 0.1}},
     ("ttm", "training_mode"): {"training_mode": "zero_shot", "num_epochs": 0},
 }
 
-#: Fields with one allowed value, so there is nothing to change.
+#: Fields with one allowed value, so there is nothing to change. So has
+#: ``imputation_method``, for every model.
 SINGLE_VALUED = {
     ("sundial", "training_mode"),
     ("tide", "scaling"),
@@ -86,7 +85,8 @@ SETTINGS = [
     (model_type, field)
     for model_type in MODEL_TYPES
     for field in MODEL_REGISTRY[model_type].schema_type.model_fields
-    if field != "model_type" and (model_type, field) not in SINGLE_VALUED
+    if field not in ("model_type", "imputation_method")
+    and (model_type, field) not in SINGLE_VALUED
 ]
 
 

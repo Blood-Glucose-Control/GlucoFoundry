@@ -32,6 +32,7 @@ from experiments.nocturnal.episodes import (
     context_state,
 )
 from src.data.preprocessing.data_splitting import split_multipatient_dataframe
+from src.data.preprocessing.gap_handling import DEFAULT_IMPUTATION_THRESHOLD_MINS
 from src.data.utils import get_patient_column
 from src.evaluation.episode_builders import SAMPLING_INTERVAL_MINUTES
 from src.evaluation.metrics import compute_regression_metrics
@@ -101,6 +102,7 @@ def evaluate_nocturnal_forecasting(
     anchor: Anchor = time(0, 0),
     sleep_evidence: Optional[SleepEvidenceConfig] = None,
     flop_probe_episodes: int = 0,
+    episode_imputation_threshold_mins: int = DEFAULT_IMPUTATION_THRESHOLD_MINS,
 ) -> Dict[str, Any]:
     """Evaluate model on overnight-anchored nocturnal forecasting task.
 
@@ -140,11 +142,17 @@ def evaluate_nocturnal_forecasting(
             context_length rows before model inference. This ensures all context
             ablation configs (e.g., 64/128/256/512) are evaluated on identical
             midnight anchors — only those valid for the maximum context window.
+        episode_imputation_threshold_mins: Longest gap in glucose that is filled
+            in a night; a night with a longer one is not scored (see
+            :func:`~experiments.nocturnal.episodes.build_overnight_episodes`).
+            It belongs to the evaluation and not to the model, so that all
+            models are scored on the same nights, and is part of the results.
 
     Returns:
         Dict with overall_rmse, mean_discontinuity, total_episodes, per_patient,
-        per_episode. When probabilistic=True, also includes overall_wql,
-        overall_brier, and quantile_levels.
+        per_episode and episode_imputation_threshold_mins. When
+        probabilistic=True, also includes overall_wql, overall_brier, and
+        quantile_levels.
     """
     patient_col = get_patient_column(holdout_data)
     patient_frames = split_multipatient_dataframe(holdout_data, patient_col)
@@ -155,6 +163,7 @@ def evaluate_nocturnal_forecasting(
     episode_col = "episode_id"
     episode_metadata = []
     context_dfs = []
+    nights = too_long = start_gap = 0
 
     for patient_id in patients:
         patient_df = patient_frames[patient_id]
@@ -192,16 +201,20 @@ def evaluate_nocturnal_forecasting(
             if episode_context_length and episode_context_length > context_length
             else context_length
         )
-        episodes, _ = build_overnight_episodes(
+        episodes, stats = build_overnight_episodes(
             patient_df,
             context_length=_ep_ctx,
             forecast_length=forecast_length,
             target_col=target_col,
             covariate_cols=effective_covs or None,
             interval_mins=interval_mins,
+            imputation_threshold_mins=episode_imputation_threshold_mins,
             anchor=anchor,
             sleep_evidence=sleep_evidence,
         )
+        nights += stats["total_anchors"]
+        too_long += stats["skipped_bg_nan"]
+        start_gap += stats["skipped_start_gap"]
 
         if not episodes:
             logger.info("  Patient %s: no valid midnight episodes", patient_id)
@@ -236,12 +249,23 @@ def evaluate_nocturnal_forecasting(
                 }
             )
 
+    logger.info(
+        "Left out %d of %d nights: %d with a gap that cannot be filled (limit: %d "
+        "minutes), %d without a reading at the forecast start",
+        too_long + start_gap,
+        nights,
+        too_long,
+        episode_imputation_threshold_mins,
+        start_gap,
+    )
+
     if not episode_metadata:
         logger.warning("No valid midnight episodes found across all patients")
         return {
             "overall_rmse": float("nan"),
             "mean_discontinuity": float("nan"),
             "total_episodes": 0,
+            "episode_imputation_threshold_mins": episode_imputation_threshold_mins,
             "per_patient": [],
             "per_episode": [],
         }
@@ -412,6 +436,7 @@ def evaluate_nocturnal_forecasting(
             "overall_rmse": float("nan"),
             "mean_discontinuity": float("nan"),
             "total_episodes": 0,
+            "episode_imputation_threshold_mins": episode_imputation_threshold_mins,
             "per_patient": [],
             "per_episode": [],
         }
@@ -457,6 +482,7 @@ def evaluate_nocturnal_forecasting(
         "overall_rmse": overall_rmse,
         "mean_discontinuity": mean_disc,
         "total_episodes": len(all_episode_results),
+        "episode_imputation_threshold_mins": episode_imputation_threshold_mins,
         "per_patient": all_patient_results,
         "per_episode": all_episode_results,
         # Internal: raw arrays for Tier 3 storage (underscore = not JSON-serializable)

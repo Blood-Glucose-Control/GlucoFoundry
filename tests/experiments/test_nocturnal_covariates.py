@@ -306,7 +306,7 @@ def test_trained_covariates_come_from_the_checkpoint(tmp_path: Path) -> None:
 
 
 def test_trained_covariates_skip_a_hugging_face_config(tmp_path: Path) -> None:
-    # TTM's save_pretrained replaces config.json with the Hugging Face config.
+    # A library's own config.json has no covariate field.
     _write_json(tmp_path / "config.json", {"architectures": ["TinyTimeMixer"]})
     assert trained_covariate_config("ttm", tmp_path) is None
     _write_json(tmp_path / "metadata.json", {"config": {"covariate_cols": ["iob"]}})

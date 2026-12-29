@@ -48,11 +48,7 @@ def _remove_what_the_test_wrote(tmp_path: Path) -> Iterator[None]:
 
 
 def _series(seed: int, steps: int = 200) -> pd.DataFrame:
-    """Made-up 5-minute glucose that ends before midnight.
-
-    With no night in it there is nothing to split on, so training windows are
-    rolled along the series.
-    """
+    """Made-up 5-minute glucose without gaps."""
     rng = np.random.default_rng(seed)
     t = np.arange(steps)
     glucose = 7.0 + 2.0 * np.sin(t / 12.0 + seed) + 0.2 * rng.standard_normal(steps)
@@ -60,8 +56,11 @@ def _series(seed: int, steps: int = 200) -> pd.DataFrame:
     return pd.DataFrame({"bg_mM": glucose}, index=index)
 
 
-def _training_data() -> dict[str, pd.DataFrame]:
-    return {f"p{seed}": _series(seed) for seed in range(3)}
+def _training_data() -> pd.DataFrame:
+    """Three participants: ``fit()`` holds out one and learns from two."""
+    return pd.concat(
+        [_series(seed).assign(patient_id=f"p{seed}") for seed in range(3)]
+    ).rename_axis("datetime")
 
 
 def _context(seed: int = 7) -> pd.DataFrame:

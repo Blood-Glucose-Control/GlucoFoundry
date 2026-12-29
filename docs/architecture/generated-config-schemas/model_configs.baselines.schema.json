@@ -15,10 +15,35 @@
       "title": "Covariate Cols",
       "type": "array"
     },
+    "early_stopping_participants": {
+      "default": 0.1,
+      "exclusiveMaximum": 1.0,
+      "minimum": 0.0,
+      "title": "Early Stopping Participants",
+      "type": "number"
+    },
+    "early_stopping_seed": {
+      "default": 42,
+      "minimum": 0,
+      "title": "Early Stopping Seed",
+      "type": "integer"
+    },
     "forecast_length": {
       "default": 24,
       "exclusiveMinimum": 0,
       "title": "Forecast Length",
+      "type": "integer"
+    },
+    "imputation_method": {
+      "const": "linear",
+      "default": "linear",
+      "title": "Imputation Method",
+      "type": "string"
+    },
+    "imputation_threshold_mins": {
+      "default": 45,
+      "minimum": 0,
+      "title": "Imputation Threshold Mins",
       "type": "integer"
     },
     "interval_mins": {
@@ -26,6 +51,19 @@
       "exclusiveMinimum": 0,
       "title": "Interval Mins",
       "type": "integer"
+    },
+    "min_segment_length": {
+      "anyOf": [
+        {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Min Segment Length"
     },
     "model_name": {
       "default": "naive_last",
