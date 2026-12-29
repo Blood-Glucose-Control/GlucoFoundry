@@ -132,6 +132,9 @@ moirai = [
     # below that boundary (the publication venv runs pyarrow 23.0.1 with numpy
     # 1.26; datasets only needs pyarrow>=12).
     "pyarrow>=14.0.0,<24",
+    # LoRA adapters for Moirai 2 and Moirai-MoE fine-tuning
+    # (src/models/moirai2/model.py); same floor as the timesfm3 extra.
+    "peft>=0.21.0",
 ]
 toto = [
     "toto-ts",

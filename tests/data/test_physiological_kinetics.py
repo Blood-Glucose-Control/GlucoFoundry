@@ -9,6 +9,7 @@ import pytest
 
 from src.data.physiological.carb_model.carb_model import (
     CARB_ACTION_WINDOW_MIN,
+    HOVORKA_CARB_RATES,
     create_cob_and_carb_availability_cols,
     hovorka_carb_kernels,
 )
@@ -25,6 +26,7 @@ from src.data.physiological.insulin_model.constants import (
     TMAX,
 )
 from src.data.physiological.insulin_model.insulin_model import (
+    HOVORKA_INSULIN_RATES,
     INSULIN_ACTION_WINDOW_MIN,
     create_iob_and_ins_availability_cols,
     hovorka_insulin_kernels,
@@ -368,6 +370,66 @@ def test_compartment_kernel_rejects_bad_arguments():
 def test_action_window_raises_when_dose_never_leaves():
     with pytest.raises(ValueError, match=f"after {MAX_ACTION_WINDOW_MIN} minutes"):
         action_window_min(np.array([[0.0]]))
+
+
+# --- Read-only rate matrices (#296) -------------------------------------------
+
+
+def _read_only_rates() -> np.ndarray:
+    """A 3-compartment chain, read-only like the model constants.
+
+    scipy 1.11's ``expm`` rejects a read-only matrix only from 3x3 up; smaller
+    ones take a path that never asks for a writable buffer.
+    """
+    rates = np.array(
+        [
+            [-0.02, 0.0, 0.0],
+            [0.02, -0.03, 0.0],
+            [0.0, 0.03, -0.1],
+        ]
+    )
+    rates.flags.writeable = False
+    return rates
+
+
+@pytest.fixture
+def expm_rejecting_read_only(monkeypatch):
+    """Make ``expm`` refuse a read-only matrix, as scipy 1.11.4 does.
+
+    The Moirai environment is held at that scipy by uni2ts' numpy pin. Newer
+    scipy accepts a read-only matrix, so without this the tests below could not
+    fail in the core environment.
+    """
+    from src.data.physiological import kinetics
+
+    real_expm = kinetics.expm
+
+    def strict_expm(matrix):
+        if not np.asarray(matrix).flags.writeable:
+            raise ValueError("buffer source array is read-only")
+        return real_expm(matrix)
+
+    monkeypatch.setattr(kinetics, "expm", strict_expm)
+
+
+def test_action_window_accepts_read_only_rates(expm_rejecting_read_only):
+    rates = _read_only_rates()
+    assert action_window_min(rates) == action_window_min(rates.copy())
+    assert not rates.flags.writeable  # the caller's array is left as it was
+
+
+def test_compartment_kernel_accepts_read_only_rates(expm_rejecting_read_only):
+    rates = _read_only_rates()
+    np.testing.assert_array_equal(
+        compartment_kernel(rates, 5, 6), compartment_kernel(rates.copy(), 5, 6)
+    )
+    assert not rates.flags.writeable
+
+
+def test_model_rate_constants_are_read_only():
+    # The two tests above only matter while the constants stay read-only.
+    assert not HOVORKA_INSULIN_RATES.flags.writeable
+    assert not HOVORKA_CARB_RATES.flags.writeable
 
 
 def test_cached_kernels_are_read_only():
