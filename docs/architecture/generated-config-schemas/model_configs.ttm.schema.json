@@ -1,35 +1,4 @@
 {
-  "$defs": {
-    "TTMSplitConfigSchema": {
-      "additionalProperties": false,
-      "description": "Schema contract for TTM train/val/test split configuration.",
-      "properties": {
-        "test": {
-          "default": 0.05,
-          "maximum": 1.0,
-          "minimum": 0.0,
-          "title": "Test",
-          "type": "number"
-        },
-        "train": {
-          "default": 0.9,
-          "maximum": 1.0,
-          "minimum": 0.0,
-          "title": "Train",
-          "type": "number"
-        },
-        "val": {
-          "default": 0.05,
-          "maximum": 1.0,
-          "minimum": 0.0,
-          "title": "Val",
-          "type": "number"
-        }
-      },
-      "title": "TTMSplitConfigSchema",
-      "type": "object"
-    }
-  },
   "additionalProperties": false,
   "description": "Schema contract for TTM (TinyTimeMixer) YAML configs.",
   "properties": {
@@ -58,10 +27,23 @@
       "title": "Dataloader Num Workers",
       "type": "integer"
     },
-    "fewshot_percent": {
-      "default": 5,
-      "maximum": 100,
+    "early_stopping_participants": {
+      "default": 0.1,
+      "exclusiveMaximum": 1.0,
+      "minimum": 0.0,
+      "title": "Early Stopping Participants",
+      "type": "number"
+    },
+    "early_stopping_seed": {
+      "default": 42,
       "minimum": 0,
+      "title": "Early Stopping Seed",
+      "type": "integer"
+    },
+    "fewshot_percent": {
+      "default": 100,
+      "maximum": 100,
+      "minimum": 1,
       "title": "Fewshot Percent",
       "type": "integer"
     },
@@ -86,6 +68,18 @@
       "minimum": 0.0,
       "title": "Gradient Clip Val",
       "type": "number"
+    },
+    "imputation_method": {
+      "const": "linear",
+      "default": "linear",
+      "title": "Imputation Method",
+      "type": "string"
+    },
+    "imputation_threshold_mins": {
+      "default": 45,
+      "minimum": 0,
+      "title": "Imputation Threshold Mins",
+      "type": "integer"
     },
     "interval_mins": {
       "default": 5,
@@ -128,6 +122,19 @@
       "title": "Loss Function",
       "type": "string"
     },
+    "min_segment_length": {
+      "anyOf": [
+        {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Min Segment Length"
+    },
     "model_path": {
       "default": "ibm-granite/granite-timeseries-ttm-r2",
       "minLength": 1,
@@ -145,6 +152,12 @@
       "minimum": 0,
       "title": "Num Epochs",
       "type": "integer"
+    },
+    "patient_col": {
+      "default": "patient_id",
+      "minLength": 1,
+      "title": "Patient Col",
+      "type": "string"
     },
     "prediction_filter_length": {
       "anyOf": [
@@ -168,13 +181,16 @@
       "title": "Scaler Type",
       "type": "string"
     },
-    "split_config": {
-      "$ref": "#/$defs/TTMSplitConfigSchema"
-    },
     "target_col": {
       "default": "bg_mM",
       "minLength": 1,
       "title": "Target Col",
+      "type": "string"
+    },
+    "time_col": {
+      "default": "datetime",
+      "minLength": 1,
+      "title": "Time Col",
       "type": "string"
     },
     "training_mode": {

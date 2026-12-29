@@ -47,6 +47,19 @@
       "title": "Covariate Cols",
       "type": "array"
     },
+    "early_stopping_participants": {
+      "default": 0.1,
+      "exclusiveMaximum": 1.0,
+      "minimum": 0.0,
+      "title": "Early Stopping Participants",
+      "type": "number"
+    },
+    "early_stopping_seed": {
+      "default": 42,
+      "minimum": 0,
+      "title": "Early Stopping Seed",
+      "type": "integer"
+    },
     "finetune_pattern": {
       "default": "full",
       "enum": [
@@ -72,6 +85,18 @@
       "default": false,
       "title": "Freeze Backbone",
       "type": "boolean"
+    },
+    "imputation_method": {
+      "const": "linear",
+      "default": "linear",
+      "title": "Imputation Method",
+      "type": "string"
+    },
+    "imputation_threshold_mins": {
+      "default": 45,
+      "minimum": 0,
+      "title": "Imputation Threshold Mins",
+      "type": "integer"
     },
     "interval_mins": {
       "default": 5,
@@ -111,6 +136,19 @@
       "minimum": 0.0,
       "title": "Min Mask Ratio",
       "type": "number"
+    },
+    "min_segment_length": {
+      "anyOf": [
+        {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Min Segment Length"
     },
     "model_path": {
       "default": "Salesforce/moirai-1.0-R-small",
@@ -155,10 +193,22 @@
       "default": "auto",
       "title": "Patch Size"
     },
+    "patient_col": {
+      "default": "patient_id",
+      "minLength": 1,
+      "title": "Patient Col",
+      "type": "string"
+    },
     "target_col": {
       "default": "bg_mM",
       "minLength": 1,
       "title": "Target Col",
+      "type": "string"
+    },
+    "time_col": {
+      "default": "datetime",
+      "minLength": 1,
+      "title": "Time Col",
       "type": "string"
     },
     "training_mode": {

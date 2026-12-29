@@ -106,7 +106,6 @@ def _minimal_ttm_config():
         freeze_backbone=False,
         covariate_cols=["iob", "insulin_availability"],
         target_col="bg_mM",
-        split_config={"train": 0.8, "val": 0.1, "test": 0.1},
         fp16=False,  # CPU-compatible
         use_cpu=True,  # Force CPU for testing
     )

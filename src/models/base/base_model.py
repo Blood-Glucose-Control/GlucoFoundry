@@ -19,6 +19,7 @@ import pandas as pd
 import torch
 
 # Local imports
+from ...data.preprocessing.gap_handling import TrainingData, build_training_data
 from ...utils.logging_helper import info_print
 from .checkpoint_helpers import (
     _shared_load_checkpoint_bundle,
@@ -65,6 +66,21 @@ class ModelConfig:
         use_cpu: Force CPU usage even if GPU is available.
         training_backend: The training framework to use (Transformers, PyTorch, etc.).
         loss_function: Loss function for training - "mse", "mae", "huber", or "pinball".
+        target_col: Glucose column of the training table.
+        patient_col: Participant column of the training table.
+        time_col: Time column of the training table.
+        interval_mins: Minutes between two readings.
+        imputation_threshold_mins: Longest gap in glucose that ``fit()`` fills.
+            It splits the record at longer ones. 0 fills nothing.
+        imputation_method: How ``fit()`` fills a gap. Only "linear".
+        min_segment_length: Fewest consecutive steps a training series must have.
+            None means ``required_series_length``, and it cannot be less.
+        early_stopping_participants: Share of the participants ``fit()`` holds
+            out for early stopping, in [0, 1). 0 holds out nobody.
+        early_stopping_seed: Which participants those are.
+
+    In a study, the gap limit and the two early-stopping settings are the same
+    for every model, so set them for the study and not per model.
     """
 
     # Model architecture
@@ -108,6 +124,22 @@ class ModelConfig:
     # Set explicitly (e.g. [0.1, 0.2, ..., 0.9]) to control which quantiles are
     # registered at training time and returned by predict_quantiles().
     quantile_levels: Optional[List[float]] = None
+
+    # What fit() does with the participant table before the model sees it.
+    target_col: str = "bg_mM"
+    patient_col: str = "patient_id"
+    time_col: str = "datetime"
+    interval_mins: int = 5
+    imputation_threshold_mins: int = 45
+    imputation_method: str = "linear"
+    min_segment_length: Optional[int] = None
+    early_stopping_participants: float = 0.1
+    early_stopping_seed: int = 42
+
+    @property
+    def required_series_length(self) -> int:
+        """Fewest consecutive steps the model can train on."""
+        return self.context_length + self.forecast_length
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert configuration to a dictionary.
@@ -443,15 +475,16 @@ class BaseTimeSeriesFoundationModel(ABC):
     @abstractmethod
     def _prepare_training_data(
         self,
-        train_data: Any,
+        data: TrainingData,
     ) -> Tuple[Any, Optional[Any], Optional[Any]]:
         """
-        Prepare backend-specific training inputs and optional validation inputs.
+        Turn the training series into what the model's backend takes.
 
-        Data splitting is controlled by model configuration.
+        The series have no gaps and are final: which rows a model may learn from
+        is the same for every model, so do not split, fill or drop any here.
 
         Args:
-            train_data: Training dataset (will be split based on config)
+            data: The series to learn from, and those for early stopping.
 
         Returns:
             Tuple of (train_input, val_input, aux_eval_data). For
@@ -481,17 +514,16 @@ class BaseTimeSeriesFoundationModel(ABC):
     @abstractmethod
     def _train_model(
         self,
-        train_data: Any,
+        data: TrainingData,
         output_dir: str,
         **kwargs,
     ) -> Dict[str, Any]:
         """
         Model-specific training implementation.
 
-        Data splitting for train/val/test is controlled by model configuration.
-
         Args:
-            train_data: Training dataset (will be split based on config)
+            data: The series to learn from, and those for early stopping. The
+                latter can be empty; the model then trains without them.
             output_dir: Directory to save outputs
             **kwargs: Additional arguments
         """
@@ -500,22 +532,23 @@ class BaseTimeSeriesFoundationModel(ABC):
     # Public API (fit, predict, evaluate, save_model, load_model, get_model_info...)
     def fit(
         self,
-        train_data: Any,  # TODO: This should not be Any, but a model-backend-specific type (e.g., DataFrame or Dataset).
+        train_data: pd.DataFrame,
         output_dir: str = "./output",
         **kwargs,
     ) -> Dict[str, Any]:
         """Fit the model to training data.
 
         This method orchestrates the complete training pipeline including:
+        - Turning the table into series without gaps, the same for every model
         - Calling the model-specific training implementation
         - Saving training metadata
 
-        Data splitting for train/val/test is controlled by model configuration.
-
         Args:
-            train_data: Training dataset. Format depends on the specific model
-                implementation (e.g., DataFrame or Dataset).
-                Will be split into train/val/test based on model config.
+            train_data: One row per participant and time, with the config's
+                ``patient_col``, ``time_col`` and ``target_col``. Gaps, absent rows
+                and rows without glucose are fine: gaps of up to
+                ``imputation_threshold_mins`` are filled, and the record is
+                split at longer ones. Not modified.
             output_dir: Directory path where model checkpoints, logs, and
                 metadata will be saved.
             **kwargs: Additional keyword arguments passed to the model-specific
@@ -525,12 +558,48 @@ class BaseTimeSeriesFoundationModel(ABC):
             Dict[str, Any]: Dictionary containing training metrics, including
                 'train_metrics' and optionally 'test_metrics'.
 
+        Raises:
+            TypeError: If train_data is not a DataFrame.
+            ValueError: If train_data cannot be put on the time grid, no series
+                in it is long enough for the model, or ``min_segment_length``
+                is less than the model needs.
         """
         info_print(f"Starting training for {self.__class__.__name__}")
         info_print(f"Training Backend: {self.training_backend.value}")
 
+        config = self.config
+        min_length = config.required_series_length
+        if config.min_segment_length is not None:
+            if config.min_segment_length < min_length:
+                raise ValueError(
+                    f"min_segment_length is {config.min_segment_length}, but "
+                    f"{self.__class__.__name__} needs {min_length} steps. Leave it "
+                    f"out to keep every series the model can use."
+                )
+            min_length = config.min_segment_length
+        data = build_training_data(
+            train_data,
+            min_length=min_length,
+            imputation_threshold_mins=config.imputation_threshold_mins,
+            imputation_method=config.imputation_method,
+            early_stopping_participants=config.early_stopping_participants,
+            early_stopping_seed=config.early_stopping_seed,
+            interval_mins=config.interval_mins,
+            target_col=config.target_col,
+            patient_col=config.patient_col,
+            time_col=config.time_col,
+        )
+        info_print(
+            f"Training data: {len(data.train)} series of "
+            f"{len({s.patient_id for s in data.train})} participants to learn from, "
+            f"{len(data.early_stopping)} series of "
+            f"{len({s.patient_id for s in data.early_stopping})} for early stopping; "
+            f"{data.filled_steps} steps filled, {data.dropped_steps} steps dropped "
+            f"in stretches shorter than {min_length}"
+        )
+
         # Let each model handle its own training
-        metrics = self._train_model(train_data, output_dir, **kwargs)
+        metrics = self._train_model(data, output_dir, **kwargs)
 
         # Post-training state updates
         self.is_fitted = True
@@ -538,7 +607,7 @@ class BaseTimeSeriesFoundationModel(ABC):
         self.training_history = metrics.get(
             "training_history", metrics.get("train_metrics", metrics)
         )
-        self._save_training_metadata(output_dir, metrics)
+        self._save_training_metadata(output_dir, metrics, data)
 
         info_print("🏁 Training complete!")
         return metrics
@@ -687,7 +756,9 @@ class BaseTimeSeriesFoundationModel(ABC):
             "threshold": 0.0,
         }
 
-    def _save_training_metadata(self, output_dir: str, metrics: Dict[str, Any]) -> None:
+    def _save_training_metadata(
+        self, output_dir: str, metrics: Dict[str, Any], data: TrainingData
+    ) -> None:
         """Save comprehensive training metadata to a JSON file.
 
         Captures detailed information about the training run to support:
@@ -699,6 +770,8 @@ class BaseTimeSeriesFoundationModel(ABC):
         Args:
             output_dir: Directory where training_metadata.json will be saved.
             metrics: Dictionary of training and evaluation metrics to record.
+            data: What the model trained on. Its size, what was filled and
+                dropped, and the participants held out are recorded.
 
         Note:
             Git information (commit, branch, dirty state) is captured if
@@ -710,6 +783,15 @@ class BaseTimeSeriesFoundationModel(ABC):
             "timestamp": pd.Timestamp.now().isoformat(),
             "metrics": metrics,
             "config": self.config.to_dict(),
+            "training_data": {
+                "participants": len({s.patient_id for s in data.train}),
+                "series": len(data.train),
+                "steps": sum(len(s.frame) for s in data.train),
+                "filled_steps": data.filled_steps,
+                "dropped_steps": data.dropped_steps,
+                "early_stopping_series": len(data.early_stopping),
+                "early_stopping_participants": data.early_stopping_participants,
+            },
         }
 
         # Add git provenance if available (subprocess-based, no extra deps).

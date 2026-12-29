@@ -15,6 +15,7 @@ Pipeline per trial:
    ``bg_mM`` in mmol/L + selected covariate columns) from the shared
    :class:`~.._shared.data.MetabonetData` engineered per-patient frames,
    restricted to each patient's training region (timestamps <= ``split_ts``).
+   Gaps stay in it: ``fit()`` fills the short ones and splits at the others.
 2. Fit a :class:`~src.models.moirai.model.MoiraiForecaster` (the wrapper slides
    non-overlapping context+horizon windows and routes known-future covariates as
    ``feat_dynamic_real``).
@@ -66,8 +67,8 @@ _HORIZON_LEN = max(HORIZON_STEPS.values())
 
 
 # Per-patient cache entry: (patient_id, engineered frame, train/val split index,
-# interpolated CGM target in mg/dL over the whole series).
-_PatientCache = Tuple[str, pd.DataFrame, int, np.ndarray]
+# CGM target in mg/dL over the whole series as recorded, and interpolated).
+_PatientCache = Tuple[str, pd.DataFrame, int, np.ndarray, np.ndarray]
 
 
 class MoiraiObjective:
@@ -143,10 +144,10 @@ class MoiraiObjective:
         for patient in self.data.patients:
             frame = patient.frame
             target = frame[TARGET_COL].where(frame[TARGET_COL] > 0)
-            target = target.interpolate(limit_area="inside")
-            tvals = target.to_numpy(dtype=np.float32)
+            recorded = target.to_numpy(dtype=np.float32)
+            tvals = target.interpolate(limit_area="inside").to_numpy(dtype=np.float32)
             split_idx = int(frame.index.searchsorted(patient.split_ts, side="right"))
-            cache.append((patient.patient_id, frame, split_idx, tvals))
+            cache.append((patient.patient_id, frame, split_idx, recorded, tvals))
         self._patient_cache = cache
         return cache
 
@@ -169,20 +170,17 @@ class MoiraiObjective:
             else int(self.train_tail_days * 24 * 60 / self.interval_mins)
         )
         parts: List[pd.DataFrame] = []
-        for patient_id, frame, split_idx, tvals in self._ensure_patient_cache():
+        for patient_id, frame, split_idx, recorded, _ in self._ensure_patient_cache():
             start = 0 if tail_steps is None else max(0, split_idx - tail_steps)
             sl = slice(start, split_idx)
-            bg = mg_dl_to_mmol_l(tvals[sl])
             block: Dict[str, Any] = {
                 "patient_id": patient_id,
                 "datetime": frame.index[sl],
-                "bg_mM": bg,
+                "bg_mM": mg_dl_to_mmol_l(recorded[sl]),
             }
             for col in cov_cols:
                 block[col] = self._covariate_series(frame, col)[sl]
-            part = pd.DataFrame(block).dropna(subset=["bg_mM"])
-            if len(part) >= self.forecast_length + 1:
-                parts.append(part)
+            parts.append(pd.DataFrame(block))
         if not parts:
             raise ValueError("No IOBP2 training rows built for Moirai fine-tune.")
         return pd.concat(parts, ignore_index=True)
@@ -205,7 +203,7 @@ class MoiraiObjective:
         entries: List[Dict[str, Any]] = []
         truth_rows: List[np.ndarray] = []
 
-        for _, frame, split_idx, tvals in self._ensure_patient_cache():
+        for _, frame, split_idx, _, tvals in self._ensure_patient_cache():
             total = len(tvals)
             if total < context_length + horizon:
                 continue
@@ -283,7 +281,13 @@ class MoiraiObjective:
             train_frame = self._build_train_frame(point.past_cols, point.known_cols)
             trial.set_user_attr("n_train_rows", len(train_frame))
 
-            config = MoiraiConfig(**point.config_kwargs)
+            config = MoiraiConfig(
+                **point.config_kwargs,
+                imputation_threshold_mins=self.data.imputation_threshold_mins,
+                # Moirai does not stop early, and the sweep validates on the end
+                # of each record, so everyone is trained on.
+                early_stopping_participants=0,
+            )
             forecaster = MoiraiForecaster(config)
 
             def _report_epoch(epoch: int, avg_loss: float) -> None:

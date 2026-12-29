@@ -26,6 +26,8 @@ from experiments.nocturnal.hpo._shared.data import (
     DEFAULT_DATASETS,
     DEFAULT_HOLDOUT_CONFIG_DIR,
     ValidationSplitConfig,
+    refuse_study_fit_settings,
+    study_fit_settings,
 )
 from experiments.nocturnal.hpo._shared.data import build_data as _build_data
 from experiments.nocturnal.hpo._shared.objective import (
@@ -72,6 +74,9 @@ _BASE_CONFIG: Dict[str, Any] = {
         # Validation split carved from training rows; see
         # experiments.nocturnal.hpo._shared.data.ValidationSplitConfig.
         "validation": {},
+        # The longest gap that fit() fills and whom it holds out for early
+        # stopping can also be set here, for every model of the study; see
+        # experiments.nocturnal.hpo._shared.data.STUDY_FIT_SETTINGS.
     },
     "search_space": {},
     "smoke": {
@@ -139,6 +144,12 @@ SEARCH_SPACE_REVISIONS: Dict[str, int] = {
 }
 
 
+def _search_space(config: Dict[str, Any], bounds_cls: Type[Any]) -> Any:
+    settings = config.get("search_space") or {}
+    refuse_study_fit_settings(settings, "search_space")
+    return bounds_cls(**settings)
+
+
 def selection_config(
     config: Dict[str, Any], bounds_cls: Type[Any], model_type: str
 ) -> Dict[str, Any]:
@@ -151,7 +162,7 @@ def selection_config(
     """
     data = config.get("data", {}) or {}
     split = ValidationSplitConfig.from_config(data.get("validation"))
-    bounds = bounds_cls(**(config.get("search_space") or {}))
+    bounds = _search_space(config, bounds_cls)
     metric_names, directions = _parse_objectives(config)
     selection = {
         "model_type": model_type,
@@ -167,6 +178,7 @@ def selection_config(
             "forecast_length": int(data.get("forecast_length", 96)),
             "patient_limit": data.get("patient_limit"),
             "validation": dataclasses.asdict(split),
+            **study_fit_settings(data),
         },
         "search_space": dataclasses.asdict(bounds),
     }
@@ -231,7 +243,7 @@ def make_study(
     """Wire a family's config + search space into a shared-objective StudySpec."""
 
     def build_bounds(config: Dict[str, Any]) -> Any:
-        return bounds_cls(**config.get("search_space", {}))
+        return _search_space(config, bounds_cls)
 
     def build_objective(
         config: Dict[str, Any],

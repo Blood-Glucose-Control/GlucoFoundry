@@ -190,14 +190,6 @@ DERIVED_BY_THE_CONFIG_CLASS = {
 }
 
 
-def _derived(model_type: str, field: str) -> bool:
-    # min_segment_length is context_length + forecast_length for every model.
-    return (
-        field == "min_segment_length"
-        or (model_type, field) in DERIVED_BY_THE_CONFIG_CLASS
-    )
-
-
 @pytest.mark.parametrize("model_type", sorted(MODEL_REGISTRY))
 def test_no_default_is_written_in_the_config_class_alone(model_type: str) -> None:
     """Where the schema has no default, the class has none either.
@@ -210,7 +202,8 @@ def test_no_default_is_written_in_the_config_class_alone(model_type: str) -> Non
     class_only = {
         name: _comparable(getattr(from_code, name, None))
         for name in _schema_fields(model_type)
-        if name not in from_schema and not _derived(model_type, name)
+        if name not in from_schema
+        and (model_type, name) not in DERIVED_BY_THE_CONFIG_CLASS
     }
     assert {name: v for name, v in class_only.items() if v is not None} == {}
 
@@ -246,10 +239,74 @@ def test_ttm_rejects_a_sampling_interval_that_is_not_positive() -> None:
         config_class("ttm")(interval_mins=0)
 
 
-def test_moment_has_no_sampling_interval_setting() -> None:
-    """MOMENT never read ``interval_mins``, so it is not a MOMENT setting."""
-    assert "interval_mins" not in _schema_fields("moment")
-    assert not hasattr(config_class("moment")(), "interval_mins")
-    assert "interval_mins" not in config_class("moment")().to_dict()
-    with pytest.raises(ValueError, match="interval_mins"):
-        build_model_runtime_config("moment", {"interval_mins": 5})
+# --- One way to prepare the training data (#338, #339) ----------------------
+
+#: What ``fit()`` reads, whatever the model, with other values than the default.
+SHARED_DATA_SETTINGS = {
+    "target_col": ("bg_mM", "glucose"),
+    "patient_col": ("patient_id", "who"),
+    "time_col": ("datetime", "when"),
+    "interval_mins": (5, 15),
+    "imputation_threshold_mins": (45, 0),
+    "imputation_method": ("linear", "linear"),
+    "min_segment_length": (None, 700),
+    "early_stopping_participants": (0.1, 0),
+    "early_stopping_seed": (42, 7),
+}
+
+
+@pytest.mark.parametrize("model_type", sorted(MODEL_REGISTRY))
+def test_every_model_has_the_shared_data_settings(model_type: str) -> None:
+    schema = _schema_fields(model_type)
+    config = config_class(model_type)()
+    defaults = {name: default for name, (default, _) in SHARED_DATA_SETTINGS.items()}
+
+    assert {name: schema[name].default for name in defaults} == defaults
+    assert {name: getattr(config, name) for name in defaults} == defaults
+
+
+@pytest.mark.parametrize("model_type", sorted(MODEL_REGISTRY))
+def test_every_model_keeps_the_shared_data_settings_it_is_given(
+    model_type: str,
+) -> None:
+    """From the YAML to the config class, and through a saved checkpoint."""
+    cls = config_class(model_type)
+    given = {name: value for name, (_, value) in SHARED_DATA_SETTINGS.items()}
+
+    config = cls(**build_model_runtime_config(model_type, given))
+    reloaded = cls.from_dict(config.to_dict())
+
+    assert {name: getattr(config, name) for name in given} == given
+    assert {name: getattr(reloaded, name) for name in given} == given
+
+
+@pytest.mark.parametrize("model_type", sorted(MODEL_REGISTRY))
+@pytest.mark.parametrize(
+    ("setting", "value"),
+    [
+        ("imputation_method", "spline"),
+        ("imputation_threshold_mins", -5),
+        ("early_stopping_participants", 1.0),
+        ("interval_mins", 0),
+    ],
+)
+def test_a_shared_data_setting_out_of_range_is_refused(
+    model_type: str, setting: str, value: Any
+) -> None:
+    with pytest.raises(ValueError, match=setting):
+        build_model_runtime_config(model_type, {setting: value})
+
+
+def test_what_a_model_needs_is_a_context_and_a_forecast() -> None:
+    needs = {
+        model_type: config_class(model_type)(
+            context_length=288, forecast_length=24
+        ).required_series_length
+        for model_type in MODEL_REGISTRY
+    }
+
+    # Naive and Average carry a value forward: one reading and a forecast.
+    assert needs.pop("naive_baseline") == 25
+    # Toto learns to predict whole patches of 64 steps.
+    assert needs.pop("toto") == 352
+    assert set(needs.values()) == {312}

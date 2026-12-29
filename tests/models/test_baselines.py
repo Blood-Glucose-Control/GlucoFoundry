@@ -223,7 +223,7 @@ class TestLinearVariant:
         model = BaselinesForecaster(
             BaselinesConfig(model_name="linear", context_length=48, forecast_length=12)
         )
-        with pytest.raises(ValueError, match="consecutive"):
+        with pytest.raises(ValueError, match="needs 60"):
             model.fit(short, output_dir=str(tmp_path / "fit"))
 
     def test_save_load_roundtrip(self, tmp_path) -> None:
