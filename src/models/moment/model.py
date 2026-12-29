@@ -623,10 +623,9 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
         portion and trains the model to reconstruct it.
 
         The best epoch is the one with the lowest validation loss, or the
-        lowest training loss when there are no validation windows. When
-        training ends the model holds that epoch's weights, and
-        ``best_model.pt`` holds them too. ``final_model.pt`` holds the last
-        epoch's.
+        lowest training loss when nobody is held out. When training ends the
+        model holds that epoch's weights, and ``best_model.pt`` holds them too.
+        ``final_model.pt`` holds the last epoch's.
 
         Args:
             data: The series to train on, and those of the participants held out
