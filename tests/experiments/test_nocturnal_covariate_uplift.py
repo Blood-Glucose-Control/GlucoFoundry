@@ -227,7 +227,8 @@ class TestUplift:
         assert row["reason"] == "low_coverage"
         assert "iob, cob" in row["detail"]
 
-    def test_older_runs_fall_back_to_requested_covariates(self, tmp_path):
+    def test_a_run_without_configured_covariates_stops_the_report(self, tmp_path):
+        # The requested and effective covariates are not read in their place.
         run = _write_run(
             tmp_path,
             "c",
@@ -241,8 +242,9 @@ class TestUplift:
         summary["requested_covariates"] = ["iob", "cob"]
         summary["effective_covariates"] = ["iob"]
         summary_path.write_text(json.dumps(summary))
-        report = _report([_write_run(tmp_path, "g"), run])
-        assert report.skipped.iloc[0]["reason"] == "low_coverage"
+        with pytest.raises(OldRunError, match="configured_covariates") as error:
+            _report([_write_run(tmp_path, "g"), run])
+        assert str(run) in str(error.value)
 
     def test_mismatched_runs_are_never_paired(self, tmp_path):
         runs = [
