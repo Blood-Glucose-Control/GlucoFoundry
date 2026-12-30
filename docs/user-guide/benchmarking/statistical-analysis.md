@@ -421,8 +421,9 @@ an episode metric are left out of that metric, and its `n_paired` and
   step has a finite prediction and actual), `duplicate_runs`,
   `no_glucose_arm`, `no_covariates`, `episode_mismatch`, `horizon_mismatch`,
   `no_coverage_record`, `low_coverage` or `too_few_patients`, plus unreadable
-  artifacts. A run from before covariate accounting (no `input_set`) is not
-  listed here: it stops the analysis with an error.
+  artifacts. A run from before covariate accounting (no `input_set` or no
+  `configured_covariates`) is not listed here: it stops the analysis with an
+  error.
 - `glucose_means.csv` and `glucose_ranking_<regime>.csv`: glucose-only
   step-weighted MAE, and a critical-difference ranking per regime when at least
   three models ran on every one of at least two datasets. A regime is left

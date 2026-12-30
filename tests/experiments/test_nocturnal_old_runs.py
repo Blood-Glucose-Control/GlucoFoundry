@@ -38,6 +38,7 @@ CURRENT_SUMMARY = {
     "input_set": "glucose",
     "cov_bucket": "none",
     "anchor": "0000",
+    "configured_covariates": [],
 }
 
 LOADERS: dict[str, Callable[[list[Path]], Any]] = {
@@ -162,6 +163,27 @@ def test_anchor_robustness_refuses_a_run_without_anchor(tmp_path: Path) -> None:
 @pytest.mark.parametrize("name", [n for n in LOADERS if n != "anchor_robustness"])
 def test_only_anchor_robustness_needs_the_anchor(tmp_path: Path, name: str) -> None:
     run = _write_run(tmp_path, "run", _without("anchor"))
+
+    LOADERS[name]([run])
+
+
+def test_covariate_uplift_refuses_a_run_without_configured_covariates(
+    tmp_path: Path,
+) -> None:
+    current = _write_run(tmp_path, "current", CURRENT_SUMMARY)
+    old = _write_run(tmp_path, "old", _without("configured_covariates"))
+
+    with pytest.raises(OldRunError, match="configured_covariates") as error:
+        load_arm_runs([current, old])
+
+    assert str(old) in str(error.value)
+
+
+@pytest.mark.parametrize("name", [n for n in LOADERS if n != "covariate_uplift"])
+def test_only_covariate_uplift_needs_the_configured_covariates(
+    tmp_path: Path, name: str
+) -> None:
+    run = _write_run(tmp_path, "run", _without("configured_covariates"))
 
     LOADERS[name]([run])
 
