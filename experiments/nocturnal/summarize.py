@@ -180,6 +180,9 @@ class NocturnalSummarizer(ExperimentSummarizer):
             "timestamp": data.get("timestamp", ""),
             "context_length": cfg.get("context_length"),
             "forecast_length": cfg.get("forecast_length"),
+            "episode_imputation_threshold_mins": data.get(
+                "episode_imputation_threshold_mins"
+            ),
             "rmse": overall_rmse,
             # MAE / MAPE / MSE are not reported at the overall level for
             # nocturnal evaluation — set to NaN so the column schema stays

@@ -196,7 +196,10 @@ def step2_validate_holdout_configs(datasets: list, config_dir: str) -> bool:
 def step3_load_training_data(
     dataset_names: list, config_dir: str, output_dir: Optional[str] = None
 ):
-    """Step 3: Load and combine training data from multiple datasets."""
+    """Step 3: Load and combine training data from multiple datasets.
+
+    Missing values are reported and stay missing. Constant columns are dropped.
+    """
     logger.info(" ")
     logger.info("=" * 80)
     logger.info("STEP 3: Load Training Data")
@@ -299,12 +302,8 @@ def step3_load_training_data(
 
     logger.info("-" * 80)
 
-    # Apply imputation to handle NaN values and prepare data for model
-    logger.info(" ")
-    logger.info("Applying data preprocessing:")
-    logger.info("-" * 80)
-
-    # Get numeric columns that need imputation
+    # Nothing is filled here: fit() fills the short gaps in glucose, the same way
+    # for every model, and each model marks missing covariates in its own way.
     numeric_cols = [
         col
         for col in combined_data.columns
@@ -312,24 +311,7 @@ def step3_load_training_data(
         in ["float64", "float32", "int64", "int32", "float16", "int16"]
     ]
 
-    # Impute missing values (sktime not available in all envs, e.g. chronos2)
-    try:
-        from ...data.preprocessing.imputation import impute_missing_values
-
-        logger.info("  Imputing missing values in numeric columns...")
-        for col in numeric_cols:
-            nan_before = combined_data[col].isna().sum()
-            if nan_before > 0:
-                combined_data = impute_missing_values(combined_data, columns=[col])
-                nan_after = combined_data[col].isna().sum()
-                logger.info(f"    • {col}: {nan_before:,} → {nan_after:,} NaN values")
-    except ImportError:
-        logger.warning(
-            "  sktime not installed — skipping imputation. "
-            "Model must handle NaN values internally."
-        )
-
-    # Check for zero variance columns after imputation
+    # Drop constant columns
     zero_variance_cols = []
     for col in numeric_cols:
         non_nan = combined_data[col].dropna()
@@ -344,7 +326,6 @@ def step3_load_training_data(
         combined_data = combined_data.drop(columns=zero_variance_cols)
         logger.info(f"    Dropped {len(zero_variance_cols)} zero-variance columns")
 
-    logger.info("  ✓ Data preprocessing completed")
     logger.info(
         f"  Final shape: {combined_data.shape[0]:,} rows x {combined_data.shape[1]:,} columns"
     )

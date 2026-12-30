@@ -17,4 +17,3 @@ interval_mins: 5
 time_limit: 7200
 eval_metric: WQL
 enable_ensemble: false
-imputation_threshold_mins: 45

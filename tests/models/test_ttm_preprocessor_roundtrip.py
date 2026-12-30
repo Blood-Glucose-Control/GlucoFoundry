@@ -16,6 +16,7 @@ Run with:
     pytest tests/models/test_ttm_preprocessor_roundtrip.py -v -s  # Show print output
 """
 
+import dataclasses
 import os
 import shutil
 import tempfile
@@ -25,8 +26,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-# Skip all tests if TTM dependencies are not available
-pytest.importorskip("tsfm_public")
+# No importorskip here: tests/models/conftest.py skips these tests outside the
+# TTM environment. Inside it, a missing package or a failed fixture is a
+# failure, not a skip (#268).
 
 
 # =============================================================================
@@ -88,15 +90,15 @@ def temp_output_dir():
     shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
-@pytest.fixture(scope="module")
-def minimal_ttm_config():
-    """Create minimal TTM config for fast testing."""
+def _minimal_ttm_config():
+    """Minimal TTM config for fast testing."""
     from src.models.ttm.config import TTMConfig
 
     config = TTMConfig(
         model_path="ibm-granite/granite-timeseries-ttm-r2",
-        context_length=64,  # Small for fast testing
-        forecast_length=12,
+        # TTM has no 64-step model; this is its default shape (#299).
+        context_length=512,
+        forecast_length=96,
         batch_size=32,
         num_epochs=1,  # Single epoch for speed
         learning_rate=1e-4,
@@ -104,18 +106,22 @@ def minimal_ttm_config():
         freeze_backbone=False,
         covariate_cols=["iob", "insulin_availability"],
         target_col="bg_mM",
-        split_config={"train": 0.8, "val": 0.1, "test": 0.1},
         fp16=False,  # CPU-compatible
         use_cpu=True,  # Force CPU for testing
     )
     return config
 
 
+@pytest.fixture
+def minimal_ttm_config():
+    """A new config for each test, so no test sees another's changes."""
+    return _minimal_ttm_config()
+
+
 @pytest.fixture(scope="module")
 def trained_model_and_artifacts(
     synthetic_glucose_data: pd.DataFrame,
     temp_output_dir: str,
-    minimal_ttm_config,
 ) -> Tuple[Any, str, Dict[str, Any]]:
     """Train a minimal TTM model and return model + checkpoint path.
 
@@ -123,28 +129,26 @@ def trained_model_and_artifacts(
     - The trained model instance
     - Path to the saved checkpoint
     - Training metrics/metadata
+
+    A failure here is an error in every test that uses it.
     """
     from src.models.ttm import TTMForecaster
 
     checkpoint_dir = os.path.join(temp_output_dir, "checkpoint")
     os.makedirs(checkpoint_dir, exist_ok=True)
 
-    # Create and train model
-    model = TTMForecaster(minimal_ttm_config)
-
-    try:
-        metrics = model._train_model(
-            train_data=synthetic_glucose_data,
-            output_dir=checkpoint_dir,
-        )
-    except Exception as e:
-        import traceback
-
-        print(f"\n!!! Training failed with exception: {e}")
-        print(f"Traceback:\n{traceback.format_exc()}")
-        pytest.skip(f"Training failed (may be expected in CI): {e}")
+    model = TTMForecaster(_minimal_ttm_config())
+    metrics = model.fit(
+        train_data=synthetic_glucose_data,
+        output_dir=checkpoint_dir,
+    )
 
     return model, checkpoint_dir, metrics
+
+
+def _context_window(data: pd.DataFrame, context_length: int) -> pd.DataFrame:
+    """The last ``context_length`` steps of one patient: what predict() takes."""
+    return data[data["patient_id"] == "1"].tail(context_length)
 
 
 # =============================================================================
@@ -236,40 +240,26 @@ class TestPreprocessorPersistence:
 class TestPreprocessorLoading:
     """Tests for verifying preprocessor loads correctly from checkpoint."""
 
-    def test_preprocessor_loads_from_checkpoint(
-        self, trained_model_and_artifacts, minimal_ttm_config
-    ):
+    def test_preprocessor_loads_from_checkpoint(self, trained_model_and_artifacts):
         """Verify preprocessor is restored when loading checkpoint."""
         from src.models.ttm import TTMForecaster
 
         _, checkpoint_dir, _ = trained_model_and_artifacts
 
-        # Create new model instance
-        config_copy = minimal_ttm_config
-        config_copy.model_path = checkpoint_dir
-
-        new_model = TTMForecaster(config_copy)
-        new_model._load_checkpoint(checkpoint_dir)
+        new_model = TTMForecaster.load(checkpoint_dir)
 
         assert new_model.preprocessor is not None, (
             "Preprocessor not loaded from checkpoint. "
             "Check _load_checkpoint() implementation."
         )
 
-    def test_loaded_scaler_matches_original(
-        self, trained_model_and_artifacts, minimal_ttm_config
-    ):
+    def test_loaded_scaler_matches_original(self, trained_model_and_artifacts):
         """Verify loaded preprocessor has same scaler parameters as original."""
         from src.models.ttm import TTMForecaster
 
         original_model, checkpoint_dir, _ = trained_model_and_artifacts
 
-        # Load into new model
-        config_copy = minimal_ttm_config
-        config_copy.model_path = checkpoint_dir
-
-        loaded_model = TTMForecaster(config_copy)
-        loaded_model._load_checkpoint(checkpoint_dir)
+        loaded_model = TTMForecaster.load(checkpoint_dir)
 
         # Compare scaler parameters
         assert original_model.preprocessor is not None
@@ -444,23 +434,15 @@ class TestEndToEndRoundtrip:
 
         original_model, checkpoint_dir, _ = trained_model_and_artifacts
 
-        # Load model from checkpoint (simulating fresh load)
-        config = original_model.config
-        config.model_path = checkpoint_dir
+        # A new model from the checkpoint, with the config saved in it
+        loaded_model = TTMForecaster.load(checkpoint_dir)
+        assert loaded_model.is_fitted
+        assert loaded_model.config == original_model.config
 
-        loaded_model = TTMForecaster(config)
-        loaded_model._load_checkpoint(checkpoint_dir)
-        loaded_model.is_fitted = True
-
-        # Get a small sample for prediction
-        sample_data = synthetic_glucose_data[
-            synthetic_glucose_data["patient_id"] == "1"
-        ].head(100)
-
-        try:
-            predictions = loaded_model.predict(sample_data)
-        except Exception as e:
-            pytest.skip(f"Prediction failed: {e}")
+        sample_data = _context_window(
+            synthetic_glucose_data, loaded_model.config.context_length
+        )
+        predictions = loaded_model.predict(sample_data)
 
         print("\n--- Prediction Output ---")
         print(f"  Shape: {predictions.shape}")
@@ -469,56 +451,46 @@ class TestEndToEndRoundtrip:
         print(f"  Mean: {np.mean(predictions):.2f}")
         print(f"  Std: {np.std(predictions):.2f}")
 
-        # Check predictions are in physiological range
+        # The made-up glucose stays between 3 and 20 mmol/L with a mean near
+        # 7.5. A mean below 3 would be scaled units (z-scores), not mmol/L.
         pred_mean = np.mean(predictions)
-        assert 2.0 < pred_mean < 20.0, (
-            f"Prediction mean {pred_mean:.2f} is outside physiological range (2-20 mmol/L). "
-            "This suggests inverse scaling is not working correctly."
+        assert 3.0 < pred_mean < 20.0, (
+            f"Prediction mean {pred_mean:.2f} is outside the data's range "
+            "(3-20 mmol/L). This suggests inverse scaling is not working correctly."
         )
 
-        # Check for z-score range (would indicate scaling issue)
-        if -3 < pred_mean < 3:
-            pytest.fail(
-                f"Prediction mean {pred_mean:.2f} looks like z-scores, not mmol/L. "
-                "Inverse scaling may not be applied."
-            )
-
-    def test_prediction_shape_has_correct_channels(
+    def test_loaded_model_predicts_what_the_trained_model_predicts(
         self, trained_model_and_artifacts, synthetic_glucose_data
     ):
-        """Verify prediction shape matches expected output channels."""
+        """The checkpoint holds the trained weights and the fitted scaler."""
+        from src.models.ttm import TTMForecaster
+
         original_model, checkpoint_dir, _ = trained_model_and_artifacts
+        loaded_model = TTMForecaster.load(checkpoint_dir)
+        sample_data = _context_window(
+            synthetic_glucose_data, loaded_model.config.context_length
+        )
 
-        # Get sample and predict
-        sample_data = synthetic_glucose_data[
-            synthetic_glucose_data["patient_id"] == "1"
-        ].head(100)
+        np.testing.assert_allclose(
+            loaded_model.predict(sample_data),
+            original_model.predict(sample_data),
+            rtol=1e-5,
+        )
 
-        try:
-            predictions = original_model.predict(sample_data)
-        except Exception as e:
-            pytest.skip(f"Prediction failed: {e}")
+    def test_prediction_is_one_forecast_of_the_target(
+        self, trained_model_and_artifacts, synthetic_glucose_data
+    ):
+        """One context window gives forecast_length values of the target."""
+        original_model, _, _ = trained_model_and_artifacts
+        assert original_model.is_fitted
+        config = original_model.config
 
-        print("\n--- Prediction Shape Analysis ---")
-        print(f"  Shape: {predictions.shape}")
-        print(f"  Config forecast_length: {original_model.config.forecast_length}")
-        # Shape should be (batch, forecast_length, target channels)
-        if len(predictions.shape) == 3:
-            _, forecast_len, n_channels = predictions.shape
+        predictions = original_model.predict(
+            _context_window(synthetic_glucose_data, config.context_length)
+        )
 
-            assert forecast_len == original_model.config.forecast_length, (
-                f"Forecast length {forecast_len} doesn't match config "
-                f"({original_model.config.forecast_length})"
-            )
-
-            # Check channel count
-            # TTM forecasts the one target column.
-            expected_channels = 1
-            print(f"  Actual channels: {n_channels}")
-            print(f"  Expected channels: {expected_channels}")
-
-            # Note: TTM might output more channels than expected
-            # Channel 0 should always be the target (bg_mM)
+        assert predictions.shape == (config.forecast_length,)
+        assert np.isfinite(predictions).all()
 
 
 # =============================================================================
@@ -533,8 +505,7 @@ class TestDiagnostics:
         """Print full preprocessor state for debugging."""
         model, _, _ = trained_model_and_artifacts
 
-        if model.preprocessor is None:
-            pytest.skip("No preprocessor to inspect")
+        assert model.preprocessor is not None
 
         tsp = model.preprocessor
 
@@ -565,41 +536,33 @@ class TestDiagnostics:
 
         print("=" * 60)
 
-    def test_compare_zero_shot_vs_finetuned_scaling(
+    def test_zero_shot_predicts_in_mmol_without_a_preprocessor(
         self, synthetic_glucose_data, minimal_ttm_config
     ):
-        """Compare scaling behavior between zero-shot and fine-tuned models.
-
-        This test helps identify if the issue is specific to fine-tuned models.
-        """
+        """Zero-shot TTM has no fitted scaler and still returns mmol/L."""
         from src.models.ttm import TTMForecaster
 
-        # Create zero-shot config
-        zs_config = minimal_ttm_config
-        zs_config.training_mode = "zero_shot"
-        zs_config.freeze_backbone = True
-
+        zs_config = dataclasses.replace(
+            minimal_ttm_config,
+            training_mode="zero_shot",
+            freeze_backbone=True,
+            num_epochs=0,
+        )
         zs_model = TTMForecaster(zs_config)
+        assert zs_model.preprocessor is None
 
-        sample_data = synthetic_glucose_data[
-            synthetic_glucose_data["patient_id"] == "1"
-        ].head(100)
+        zs_preds = zs_model.predict(
+            _context_window(synthetic_glucose_data, zs_config.context_length)
+        )
 
-        try:
-            zs_preds = zs_model.predict(sample_data)
-        except Exception as e:
-            import traceback
-
-            print(f"\n!!! Zero-shot prediction failed: {e}")
-            print(f"Traceback:\n{traceback.format_exc()}")
-            pytest.skip(f"Zero-shot prediction failed: {e}")
-
-        print("\n--- Zero-Shot vs Fine-Tuned Comparison ---")
-        print("Zero-shot predictions:")
+        print("\n--- Zero-Shot Predictions ---")
         print(f"  Shape: {zs_preds.shape}")
         print(f"  Mean: {np.mean(zs_preds):.2f}")
         print(f"  Std: {np.std(zs_preds):.2f}")
         print(f"  Range: [{np.min(zs_preds):.2f}, {np.max(zs_preds):.2f}]")
+
+        assert zs_preds.shape == (zs_config.forecast_length,)
+        assert 3.0 < np.mean(zs_preds) < 20.0
 
 
 # =============================================================================

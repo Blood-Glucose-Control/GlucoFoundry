@@ -5,8 +5,10 @@ This module provides a concrete implementation of Moment that inherits from
 the base TSFM framework, demonstrating how to integrate foundation models.
 """
 
+import copy
 import json
 import os
+from collections.abc import Sequence
 from typing import Any, Dict, List, Optional, Tuple, cast
 
 import numpy as np
@@ -15,7 +17,11 @@ import torch
 from torch.utils.data import DataLoader, Dataset
 
 # Local imports
-from ...data.models import ColumnNames
+from ...data.preprocessing.gap_handling import (
+    TrainingData,
+    TrainingSeries,
+    list_windows,
+)
 from ...utils.logging_helper import error_print, info_print
 from ..base import BaseTimeSeriesFoundationModel, TrainingBackend
 from ..base.checkpoint_helpers import CHECKPOINT_FILENAME_POLICY
@@ -23,6 +29,9 @@ from .config import MomentConfig
 
 # MOMENT sequence length limit (from notebook)
 MOMENT_MAX_LEN = 512
+
+# Fewest glucose readings in a context to forecast from.
+MIN_CONTEXT_READINGS = 10
 
 
 def _optional_moment_import():
@@ -38,18 +47,26 @@ def _optional_moment_import():
         ) from e
 
 
+def _cpu_copy(value: Any) -> Any:
+    """A copy of a model's or an optimizer's state, with its tensors on the CPU.
+
+    ``state_dict()`` returns the live tensors, which training changes in place.
+    """
+    if isinstance(value, torch.Tensor):
+        return value.detach().cpu().clone()
+    if isinstance(value, dict):
+        return {key: _cpu_copy(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return type(value)(_cpu_copy(item) for item in value)
+    return copy.deepcopy(value)
+
+
 class _ContextTargetDataset(Dataset):
     """Dataset of (context, target) arrays for Moment forecasting."""
 
-    def __init__(
-        self,
-        contexts: List[np.ndarray],
-        targets: List[np.ndarray],
-        context_lengths: Optional[List[int]] = None,
-    ):
+    def __init__(self, contexts: List[np.ndarray], targets: List[np.ndarray]):
         self.contexts = contexts
         self.targets = targets
-        self.context_lengths = context_lengths or [c.shape[0] for c in contexts]
 
     def __len__(self) -> int:
         return len(self.contexts)
@@ -58,7 +75,7 @@ class _ContextTargetDataset(Dataset):
         return {
             "context": self.contexts[idx],
             "target": self.targets[idx],
-            "context_len": int(self.context_lengths[idx]),
+            "context_len": len(self.contexts[idx]),
         }
 
 
@@ -102,7 +119,6 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
         self.config: MomentConfig = self.config
         self.preprocessor = None
         self.column_specifiers = None
-        self._target_col: Optional[str] = None
 
     # --- Properties (base contract) ---
     @property
@@ -140,29 +156,30 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
 
         Moment currently provides deterministic point forecasts only.
         """
-        bs = kwargs.get("batch_size") or self.config.batch_size
-        loader, _, _ = self._prepare_training_data(data, batch_size=bs)
-        all_preds = []
-        for batch in loader:
-            ctx = batch["context"]
-            if isinstance(ctx, torch.Tensor):
-                ctx = ctx.numpy()
-            ctx_lens = batch.get("context_len")
-            if isinstance(ctx_lens, torch.Tensor):
-                ctx_lens = ctx_lens.numpy()
-            preds = self._forecast_batch(
-                ctx,
-                self.config.forecast_length,
-                context_lengths=ctx_lens,
+        context = self._build_context(data)
+        if context is None:
+            raise ValueError(
+                f"MOMENT needs at least {MIN_CONTEXT_READINGS} glucose readings in "
+                "the context to forecast from"
             )
-            all_preds.append(preds)
-        predictions = np.concatenate(all_preds, axis=0)
-        # Base contract expects shape (forecast_length,) for a single prediction.
-        if predictions.ndim == 2 and predictions.shape[0] == 1:
-            return predictions[0]
-        return predictions
+        return self._forecast_batch(context[None], self.config.forecast_length)[0]
 
     # --- Model init ---
+    def _pipeline_kwargs(self) -> Dict[str, Any]:
+        """Options for every ``MOMENTPipeline.from_pretrained`` call.
+
+        momentfm decides which parameters can train when it builds the model,
+        and unless told otherwise it freezes the patch embedding and the
+        encoder and leaves the output layer trainable. ``freeze_backbone``
+        sets both, so ``False`` makes the whole model trainable.
+        """
+        freeze_backbone = bool(self.config.freeze_backbone)
+        return {
+            "enable_gradient_checkpointing": True,
+            "freeze_embedder": freeze_backbone,
+            "freeze_encoder": freeze_backbone,
+        }
+
     def _initialize_model(self) -> None:
         if not self.config.model_path:
             raise ValueError("model_path must be specified in config")
@@ -174,7 +191,7 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
         try:
             model = MOMENTPipeline.from_pretrained(
                 self.config.model_path,
-                model_kwargs={"enable_gradient_checkpointing": True},
+                model_kwargs=self._pipeline_kwargs(),
             )
             model = cast(Any, model)
             model.init()
@@ -276,330 +293,77 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
 
         return forecast_out.astype(np.float32)
 
-    # --- Data: context/target pairs ---
-    def _get_target_column(self, df: pd.DataFrame) -> str:
-        if self._target_col is not None and self._target_col in df.columns:
-            return self._target_col
-        # Use target_col from config if set (e.g. from sweep YAML)
-        config_target_col = getattr(self.config, "target_col", None)
-        if config_target_col and config_target_col in df.columns:
-            self._target_col = config_target_col
-            return config_target_col
-        bg = ColumnNames.BG.value
-        if bg in df.columns:
-            self._target_col = bg
-            return bg
-        raise ValueError(
-            f"Target column not found in DataFrame. Columns: {list(df.columns)}"
-        )
+    # --- Data ---
+    def _build_input_matrix(self, df: pd.DataFrame) -> np.ndarray:
+        """The input channels [time, channels]: glucose, then the covariates.
 
-    def _get_covariate_columns(self, df: pd.DataFrame, target_col: str) -> List[str]:
-        """Return configured covariate columns that are available in df."""
-        configured = list(getattr(self.config, "covariate_cols", []) or [])
-        covariates = [c for c in configured if c != target_col and c in df.columns]
-        return covariates
-
-    def _get_input_columns(self, df: pd.DataFrame, target_col: str) -> List[str]:
-        """Input channel order for MOMENT: target first, then covariates."""
-        return [target_col] + self._get_covariate_columns(df, target_col)
-
-    def _build_context_matrix(
-        self, df: pd.DataFrame, input_cols: List[str]
-    ) -> np.ndarray:
-        """Build finite context matrix [time, channels] from selected columns."""
-        mat_df = df[input_cols].astype(float).replace([np.inf, -np.inf], np.nan)
-        mat_df = mat_df.dropna()
-        if mat_df.empty:
-            return np.empty((0, len(input_cols)), dtype=np.float32)
-        return mat_df.values.astype(np.float32)
-
-    def _get_context_target_pairs(
-        self,
-        data: Any,
-        context_length: Optional[int] = None,
-        forecast_length: Optional[int] = None,
-        require_target: bool = True,
-    ) -> List[Tuple[np.ndarray, np.ndarray]]:
-        """Build context-target pairs from a DataFrame or dict of DataFrames."""
-        ctx_len = context_length or self.config.context_length
-        fcast_len = forecast_length or self.config.forecast_length
-        max_train_windows = self.config.max_train_windows
-        window_stride = self.config.window_stride or fcast_len
-
-        def _append_rolling_pairs(
-            df: pd.DataFrame,
-            target_col: str,
-            input_cols: List[str],
-        ) -> None:
-            """Fallback window builder when midnight splits are unavailable."""
-            mat = self._build_context_matrix(df, input_cols)
-            if mat.shape[0] < ctx_len + fcast_len:
-                return
-            target_vals = mat[:, 0]
-            start = 0
-            stop = mat.shape[0] - (ctx_len + fcast_len) + 1
-            stride = max(1, window_stride)
-            for i in range(start, stop, stride):
-                ctx = mat[i : i + ctx_len, :]
-                tgt = target_vals[i + ctx_len : i + ctx_len + fcast_len]
-                pairs.append((ctx.astype(np.float32), tgt.astype(np.float32)))
-                if require_target and len(pairs) >= max_train_windows:
-                    return
-
-        pairs: List[Tuple[np.ndarray, np.ndarray]] = []
-
-        if isinstance(data, dict):
-            # patient_id -> DataFrame
-            from ...data.preprocessing.time_processing import (
-                iter_daily_context_forecast_splits,
+        No row is dropped, so a step stays five minutes. A missing covariate
+        takes its last value, or 0 before the first. Missing glucose stays
+        missing; ``_forecast_batch`` fills it.
+        """
+        target_col = self.config.target_col
+        if target_col not in df.columns:
+            raise ValueError(
+                f"Target column '{target_col}' not found. Columns: {list(df.columns)}"
             )
+        covariates = [
+            c
+            for c in self.config.covariate_cols or []
+            if c != target_col and c in df.columns
+        ]
+        channels = df[[target_col, *covariates]].astype(float)
+        channels = channels.replace([np.inf, -np.inf], np.nan)
+        filled = channels.ffill().fillna(0.0)
+        filled[target_col] = channels[target_col]
+        return filled.to_numpy(dtype=np.float32)
 
-            for _pid, patient_df in data.items():
-                target_col = self._get_target_column(patient_df)
-                input_cols = self._get_input_columns(patient_df, target_col)
-                pairs_before = len(pairs)
-                for daytime, nocturnal in iter_daily_context_forecast_splits(
-                    patient_df
-                ):
-                    ctx = self._build_context_matrix(daytime, input_cols)
-                    tgt = np.asarray(
-                        nocturnal[target_col].values[:fcast_len],
-                        dtype=np.float32,
-                    )
-                    if np.isnan(tgt).any():
-                        continue
-                    if len(ctx) < 10 or len(tgt) < fcast_len:
-                        continue
-                    if ctx.shape[0] > ctx_len:
-                        ctx = ctx[-ctx_len:, :]
-                    pairs.append((ctx.astype(np.float32), tgt.astype(np.float32)))
-                if len(pairs) == pairs_before and require_target:
-                    _append_rolling_pairs(patient_df, target_col, input_cols)
-                if require_target and len(pairs) >= max_train_windows:
-                    return pairs[:max_train_windows]
-        elif isinstance(data, pd.DataFrame):
-            target_col = self._get_target_column(data)
-            input_cols = self._get_input_columns(data, target_col)
-            # Single context window (e.g. from holdout_eval): exactly ctx_len rows, no future target
-            if len(data) == ctx_len:
-                ctx = self._build_context_matrix(data, input_cols)
-                if len(ctx) == 0:
-                    return pairs  # No valid pair
-                if len(ctx) < 10:
-                    return pairs
-                if len(ctx) > ctx_len:
-                    ctx = ctx[-ctx_len:, :]
-                # Dummy target for loader; only context is used in predict()
-                dummy_tgt = np.zeros(fcast_len, dtype=np.float32)
-                pairs.append((ctx, dummy_tgt))
-                return pairs
-            if not require_target:
-                # Single long series: last ctx_len -> predict next fcast_len
-                mat = self._build_context_matrix(data, input_cols)
-                if len(mat) >= ctx_len + fcast_len:
-                    ctx = mat[-ctx_len - fcast_len : -fcast_len, :]
-                    tgt = mat[-fcast_len:, 0]
-                    pairs.append((ctx.astype(np.float32), tgt.astype(np.float32)))
-            else:
-                from ...data.preprocessing.time_processing import (
-                    iter_daily_context_forecast_splits,
-                )
-
-                if ColumnNames.P_NUM.value in data.columns:
-                    for _pid, patient_df in data.groupby(ColumnNames.P_NUM.value):
-                        patient_input_cols = self._get_input_columns(
-                            patient_df, target_col
-                        )
-                        pairs_before = len(pairs)
-                        for daytime, nocturnal in iter_daily_context_forecast_splits(
-                            patient_df
-                        ):
-                            ctx = self._build_context_matrix(
-                                daytime, patient_input_cols
-                            )
-                            tgt = np.asarray(
-                                nocturnal[target_col].values[:fcast_len],
-                                dtype=np.float32,
-                            )
-                            if np.isnan(tgt).any():
-                                continue
-                            if len(ctx) < 10 or len(tgt) < fcast_len:
-                                continue
-                            if ctx.shape[0] > ctx_len:
-                                ctx = ctx[-ctx_len:, :]
-                            pairs.append(
-                                (ctx.astype(np.float32), tgt.astype(np.float32))
-                            )
-                        if len(pairs) == pairs_before and require_target:
-                            _append_rolling_pairs(
-                                patient_df, target_col, patient_input_cols
-                            )
-                        if require_target and len(pairs) >= max_train_windows:
-                            return pairs[:max_train_windows]
-                else:
-                    # Single patient
-                    patient_input_cols = self._get_input_columns(data, target_col)
-                    for daytime, nocturnal in iter_daily_context_forecast_splits(data):
-                        ctx = self._build_context_matrix(daytime, patient_input_cols)
-                        tgt = np.asarray(
-                            nocturnal[target_col].values[:fcast_len],
-                            dtype=np.float32,
-                        )
-                        if np.isnan(tgt).any():
-                            continue
-                        if len(ctx) < 10 or len(tgt) < fcast_len:
-                            continue
-                        if ctx.shape[0] > ctx_len:
-                            ctx = ctx[-ctx_len:, :]
-                        pairs.append((ctx.astype(np.float32), tgt.astype(np.float32)))
-                    if not pairs and require_target:
-                        _append_rolling_pairs(data, target_col, patient_input_cols)
-                    if require_target and len(pairs) >= max_train_windows:
-                        return pairs[:max_train_windows]
-        else:
-            raise ValueError("data must be a DataFrame or a dict of DataFrames")
-
-        if require_target and len(pairs) > max_train_windows:
-            pairs = pairs[:max_train_windows]
-
-        return pairs
-
-    @staticmethod
-    def _normalize_split_config(
-        split_config: Dict[str, float],
-    ) -> Tuple[float, float, float]:
-        train_ratio = float(split_config.get("train", 0.7))
-        val_ratio = float(split_config.get("val", 0.2))
-        test_ratio = float(split_config.get("test", 0.1))
-        total = train_ratio + val_ratio + test_ratio
-        if total <= 0:
-            raise ValueError("split_config ratios must sum to a positive value")
-        return train_ratio / total, val_ratio / total, test_ratio / total
-
-    def _split_context_target_pairs(
-        self,
-        pairs: List[Tuple[np.ndarray, np.ndarray]],
-        split_config: Optional[Dict[str, float]],
-    ) -> Tuple[
-        List[Tuple[np.ndarray, np.ndarray]],
-        List[Tuple[np.ndarray, np.ndarray]],
-        List[Tuple[np.ndarray, np.ndarray]],
-    ]:
-        train_pairs = pairs
-        val_pairs: List[Tuple[np.ndarray, np.ndarray]] = []
-        test_pairs: List[Tuple[np.ndarray, np.ndarray]] = []
-
-        if split_config and len(pairs) > 1:
-            import random
-
-            shuffled = list(pairs)
-            random.Random(42).shuffle(shuffled)
-            train_ratio, val_ratio, _ = self._normalize_split_config(split_config)
-            n_total = len(shuffled)
-            n_train = int(n_total * train_ratio)
-            n_val = int(n_total * val_ratio)
-            train_pairs = shuffled[:n_train]
-            val_pairs = shuffled[n_train : n_train + n_val]
-            test_pairs = shuffled[n_train + n_val :]
-            info_print(
-                f"Data split: {len(train_pairs)} train, {len(val_pairs)} val, {len(test_pairs)} test"
-            )
-
-        return train_pairs, val_pairs, test_pairs
-
-    @staticmethod
-    def _normalize_context_array(context: np.ndarray) -> np.ndarray:
-        context_arr = np.asarray(context, dtype=np.float32)
-        if context_arr.ndim == 1:
-            return context_arr[:, None]
-        if context_arr.ndim != 2:
-            raise ValueError(f"Context must be 1D or 2D, got {context_arr.shape}")
-        return context_arr
-
-    def _build_context_target_dataset(
-        self, pair_list: List[Tuple[np.ndarray, np.ndarray]]
-    ) -> Optional[_ContextTargetDataset]:
-        if not pair_list:
+    def _build_context(self, df: pd.DataFrame) -> Optional[np.ndarray]:
+        """The last context of *df*, or None with too few readings to forecast from."""
+        context = self._build_input_matrix(df)[-self.config.context_length :]
+        if np.isfinite(context[:, 0]).sum() < MIN_CONTEXT_READINGS:
             return None
-
-        contexts = [self._normalize_context_array(p[0]) for p in pair_list]
-        targets = [np.asarray(p[1], dtype=np.float32) for p in pair_list]
-        context_lengths = [c.shape[0] for c in contexts]
-        max_ctx = max(context_lengths)
-        forecast_len = targets[0].shape[0]
-        n_channels = contexts[0].shape[1]
-
-        ctx_padded = np.zeros((len(contexts), max_ctx, n_channels), dtype=np.float32)
-        tgt_stacked = np.zeros((len(targets), forecast_len), dtype=np.float32)
-        for i, (context, target) in enumerate(zip(contexts, targets)):
-            ctx_padded[i, -len(context) :, :] = context
-            tgt_stacked[i] = target
-
-        return _ContextTargetDataset(
-            [ctx_padded[i] for i in range(len(ctx_padded))],
-            [tgt_stacked[i] for i in range(len(tgt_stacked))],
-            context_lengths=context_lengths,
-        )
+        return context
 
     def _build_context_target_loader(
-        self,
-        pair_list: List[Tuple[np.ndarray, np.ndarray]],
-        *,
-        batch_size: Optional[int],
-        shuffle: bool,
-    ) -> Optional[DataLoader]:
-        dataset = self._build_context_target_dataset(pair_list)
-        if dataset is None:
-            return None
-        resolved_batch_size = (
-            batch_size if batch_size is not None else self.config.batch_size
-        )
+        self, series: Sequence[TrainingSeries], *, shuffle: bool
+    ) -> DataLoader:
+        """Cut series into (context, target) windows."""
+        ctx_len = self.config.context_length
+        window = ctx_len + self.config.forecast_length
+        matrices = [self._build_input_matrix(one.frame) for one in series]
+        windows = [
+            matrices[number][start : start + window]
+            for number, start in list_windows(
+                [len(matrix) for matrix in matrices],
+                window,
+                self.config.window_stride or self.config.forecast_length,
+                max_windows=self.config.max_train_windows,
+            )
+        ]
         return DataLoader(
-            dataset,
-            batch_size=resolved_batch_size,
+            _ContextTargetDataset(
+                [w[:ctx_len] for w in windows], [w[ctx_len:, 0] for w in windows]
+            ),
+            batch_size=self.config.batch_size,
             shuffle=shuffle,
             num_workers=0,
         )
 
     def _prepare_training_data(
-        self,
-        train_data: Any,
-        batch_size: Optional[int] = None,
-    ) -> Tuple[DataLoader, Optional[DataLoader], Optional[DataLoader]]:
-        """Build DataLoaders of (context, target) batches with train/val/test splitting.
+        self, data: TrainingData
+    ) -> Tuple[DataLoader, Optional[DataLoader], None]:
+        """Build DataLoaders of (context, target) batches.
 
-        Splits data based on self.config.split_config if available, otherwise uses all data for training.
+        The second has the windows of the participants held out for early
+        stopping, or is None when nobody is held out.
         """
-        pairs = self._get_context_target_pairs(train_data, require_target=True)
-        if not pairs:
-            raise ValueError("No (context, target) pairs produced from train_data")
-
-        split_config = getattr(self.config, "split_config", None)
-        if split_config is None and hasattr(self.config, "data_config"):
-            split_config = getattr(self.config.data_config, "split_config", None)
-        train_pairs, val_pairs, test_pairs = self._split_context_target_pairs(
-            pairs,
-            split_config,
-        )
-        train_loader = self._build_context_target_loader(
-            train_pairs,
-            batch_size=batch_size,
-            shuffle=True,
-        )
-        val_loader = self._build_context_target_loader(
-            val_pairs,
-            batch_size=batch_size,
-            shuffle=False,
-        )
-        test_loader = self._build_context_target_loader(
-            test_pairs,
-            batch_size=batch_size,
-            shuffle=False,
-        )
-        if train_loader is None:
-            raise ValueError("No training loader could be built from training pairs")
-
-        return train_loader, val_loader, test_loader
+        val_loader = None
+        if data.early_stopping:
+            val_loader = self._build_context_target_loader(
+                data.early_stopping, shuffle=False
+            )
+        train_loader = self._build_context_target_loader(data.train, shuffle=True)
+        return train_loader, val_loader, None
 
     def _validate_predict_batch_request(
         self,
@@ -630,17 +394,12 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
         context_lens: List[int] = []
 
         for ep_id, ep_df in data.groupby(episode_col, sort=False):
-            target_col = self._get_target_column(ep_df)
-            input_cols = self._get_input_columns(ep_df, target_col)
-            mat = self._build_context_matrix(ep_df, input_cols)
-            if len(mat) < 10:
+            context = self._build_context(ep_df)
+            if context is None:
                 continue
-            if len(mat) > self.config.context_length:
-                mat = mat[-self.config.context_length :, :]
-
             episode_ids.append(str(ep_id))
-            contexts.append(mat)
-            context_lens.append(len(mat))
+            contexts.append(context)
+            context_lens.append(len(context))
 
         return episode_ids, contexts, context_lens
 
@@ -740,7 +499,7 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
             )
             model = MOMENTPipeline.from_pretrained(
                 base_id,
-                model_kwargs={"enable_gradient_checkpointing": True},
+                model_kwargs=self._pipeline_kwargs(),
             )
             model = cast(Any, model)
             ckpt_path = best_pt if os.path.isfile(best_pt) else final_pt
@@ -761,7 +520,12 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
                     f"No MOMENT checkpoint in {model_dir}: expected "
                     f"best_model.pt, final_model.pt or {hf_model_dir}"
                 )
-            self.model = cast(Any, MOMENTPipeline.from_pretrained(hf_model_dir))
+            self.model = cast(
+                Any,
+                MOMENTPipeline.from_pretrained(
+                    hf_model_dir, model_kwargs=self._pipeline_kwargs()
+                ),
+            )
 
         model = cast(Any, self.model)
         model.init()
@@ -776,27 +540,22 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
         with open(config_path, "w") as f:
             json.dump(self.config.to_dict(), f, indent=2)
 
-    def _resolve_freeze_backbone(self) -> bool:
-        freeze_backbone = bool(getattr(self.config, "freeze_backbone", False))
-        if hasattr(self.config, "training_config") and hasattr(
-            self.config.training_config, "freeze_backbone"
-        ):
-            freeze_backbone = self.config.training_config.freeze_backbone
-        return freeze_backbone
-
     def _resolve_trainable_parameters(self) -> List[torch.nn.Parameter]:
+        """The parameters to train: those momentfm did not freeze.
+
+        ``freeze_backbone`` decided which when the model was built, in
+        ``_pipeline_kwargs``.
+        """
         if self.model is None:
             raise ValueError("Model not initialized")
 
-        freeze_backbone = self._resolve_freeze_backbone()
-        if not freeze_backbone:
-            return list(self.model.parameters())  # type: ignore[union-attr]
-
-        info_print("Freezing backbone parameters")
-        if hasattr(self.model, "model"):
-            for param in self.model.model.parameters():  # type: ignore[union-attr]
-                param.requires_grad = False
-        return [p for p in self.model.parameters() if p.requires_grad]  # type: ignore[union-attr]
+        parameters = list(self.model.parameters())
+        trainable = [p for p in parameters if p.requires_grad]
+        info_print(
+            f"Training {len(trainable)} of {len(parameters)} parameter tensors "
+            f"(freeze_backbone={self.config.freeze_backbone})"
+        )
+        return trainable
 
     def _build_forecast_inputs(
         self,
@@ -869,7 +628,7 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
     # --- Training ---
     def _train_model(
         self,
-        train_data: Any,
+        data: TrainingData,
         output_dir: str = "./output",
         **kwargs: Any,
     ) -> Dict[str, Any]:
@@ -878,8 +637,14 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
         Uses masked reconstruction training: given context + target, masks the target
         portion and trains the model to reconstruct it.
 
+        The best epoch is the one with the lowest validation loss, or the
+        lowest training loss when nobody is held out. When training ends the
+        model holds that epoch's weights, and ``best_model.pt`` holds them too.
+        ``final_model.pt`` holds the last epoch's.
+
         Args:
-            train_data: Training data (DataFrame or dict of DataFrames).
+            data: The series to train on, and those of the participants held out
+                for early stopping.
             output_dir: Directory for saving checkpoints and logs
             **kwargs: Additional arguments (e.g., resume_from_checkpoint)
 
@@ -904,12 +669,9 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
         self._save_training_config(output_dir)
 
         # Prepare data loaders
-        train_loader, val_loader, _ = self._prepare_training_data(train_data)
+        train_loader, val_loader, _ = self._prepare_training_data(data)
 
         train_dataset = cast(_ContextTargetDataset, train_loader.dataset)
-        if len(train_dataset) == 0:
-            raise ValueError("No training data available")
-
         info_print(f"Training samples: {len(train_dataset)}")
         if val_loader:
             val_dataset = cast(_ContextTargetDataset, val_loader.dataset)
@@ -1006,25 +768,20 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
                 + (f", Val Loss: {val_loss:.6f}" if val_loss is not None else "")
             )
 
-            # Save best model
+            # Keep the best epoch. state_dict() returns the live tensors, which
+            # the next epoch changes in place, so they are copied.
             current_loss = val_loss if val_loss is not None else avg_train_loss
             if current_loss < best_val_loss:
                 best_val_loss = current_loss
                 best_model_state = {
-                    "model_state_dict": self.model.state_dict(),
-                    "optimizer_state_dict": optimizer.state_dict(),
+                    "model_state_dict": _cpu_copy(self.model.state_dict()),
+                    "optimizer_state_dict": _cpu_copy(optimizer.state_dict()),
                     "epoch": epoch + 1,
                     "loss": current_loss,
                 }
                 info_print(f"New best model (loss: {best_val_loss:.6f})")
 
-        # Save final model
-        if best_model_state:
-            checkpoint_path = os.path.join(output_dir, "best_model.pt")
-            torch.save(best_model_state, checkpoint_path)
-            info_print(f"Saved best model to {checkpoint_path}")
-
-        # Save final checkpoint
+        # final_model.pt: the last epoch.
         final_checkpoint = {
             "model_state_dict": self.model.state_dict(),
             "optimizer_state_dict": optimizer.state_dict(),
@@ -1034,6 +791,18 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
         final_path = os.path.join(output_dir, "final_model.pt")
         torch.save(final_checkpoint, final_path)
         info_print(f"Saved final model to {final_path}")
+
+        # best_model.pt: the best epoch, which is also what the model holds
+        # from here on, so save() and predict() after fit() use it too.
+        if best_model_state:
+            checkpoint_path = os.path.join(output_dir, "best_model.pt")
+            torch.save(best_model_state, checkpoint_path)
+            info_print(f"Saved best model to {checkpoint_path}")
+            self.model.load_state_dict(best_model_state["model_state_dict"])
+            info_print(
+                f"Loaded the best epoch ({best_model_state['epoch']} of "
+                f"{num_epochs}) back into the model"
+            )
 
         # Save training history
         history_path = os.path.join(output_dir, "training_history.json")
@@ -1047,6 +816,8 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
             "train_metrics": {
                 "final_train_loss": avg_train_loss,
                 "best_val_loss": best_val_loss if val_loss is not None else None,
+                # The epoch whose weights the model holds.
+                "best_epoch": best_model_state["epoch"] if best_model_state else None,
             },
             "training_history": training_history,
         }

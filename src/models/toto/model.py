@@ -4,19 +4,33 @@ Toto model implementation using the base TSFM framework.
 
 import logging
 import os
+from collections.abc import Sequence
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
 import torch
+from torch.utils.data import DataLoader, Dataset
+from toto.data.datasets.gluonts_dataset import (  # pyright: ignore[reportMissingImports]
+    instance_to_causal,
+)
 from toto.data.util.dataset import (  # pyright: ignore[reportMissingImports]
+    CausalMaskedTimeseries,
     MaskedTimeseries,
+)
+from toto.data.util.helpers import (  # pyright: ignore[reportMissingImports]
+    collate_causal,
 )
 from toto.inference.forecaster import (  # pyright: ignore[reportMissingImports]
     TotoForecaster as _TotoForecaster,
 )
 from toto.model.toto import Toto  # pyright: ignore[reportMissingImports]
 
+from ...data.preprocessing.gap_handling import (
+    TrainingData,
+    TrainingSeries,
+    list_windows,
+)
 from ...utils.logging_helper import info_print
 from ..base import BaseTimeSeriesFoundationModel, TrainingBackend
 from ..base.checkpoint_helpers import (
@@ -31,6 +45,62 @@ from .config import TotoConfig
 logger = logging.getLogger(__name__)
 
 INTERVAL_MINS = 5
+
+# Validation while training: on this many windows at most, the library's own
+# limit, and this many times when the training length is given in steps.
+MAX_VALIDATION_WINDOWS = 100
+NUM_VALIDATIONS = 20
+
+
+class _TotoWindows(Dataset):
+    """Windows of a context and the patch after it, each cut from one series.
+
+    Args:
+        series: ``(variates, steps)`` of each series, glucose first.
+        context_length: Steps of context, a multiple of ``patch_size``.
+        patch_size: Steps to predict.
+        stride: Steps between the starts of two windows of one series.
+        max_windows: Use only this many, drawn at random from all series.
+    """
+
+    def __init__(
+        self,
+        series: List[torch.Tensor],
+        context_length: int,
+        patch_size: int,
+        stride: int,
+        max_windows: Optional[int] = None,
+    ):
+        self._series = series
+        self._context_length = context_length
+        self._patch_size = patch_size
+        self._windows = list_windows(
+            [one.shape[1] for one in series],
+            context_length + patch_size,
+            stride,
+            max_windows=max_windows,
+        )
+
+    def __len__(self) -> int:
+        return len(self._windows)
+
+    def __getitem__(self, idx: int) -> CausalMaskedTimeseries:
+        number, start = self._windows[idx]
+        end = start + self._context_length
+        # The library takes (steps, variates).
+        past = self._series[number][:, start:end].T
+        future = self._series[number][:, end : end + self._patch_size].T
+        return instance_to_causal(
+            {
+                "past_target": past[:, :1],
+                "future_target": future[:, :1],
+                "past_feat_dynamic_real": past[:, 1:],
+                "future_feat_dynamic_real": future[:, 1:],
+            },
+            context_length=self._context_length,
+            patch_size=self._patch_size,
+            add_exogenous_features=past.shape[1] > 1,
+        )
 
 
 class TotoForecaster(BaseTimeSeriesFoundationModel):
@@ -80,14 +150,14 @@ class TotoForecaster(BaseTimeSeriesFoundationModel):
     # Shared inference helpers
     # ------------------------------------------------------------------
 
-    @staticmethod
-    def _extract_timestamps(data: pd.DataFrame) -> pd.DatetimeIndex:
-        """Get timestamps from DatetimeIndex or 'datetime' column."""
+    def _extract_timestamps(self, data: pd.DataFrame) -> pd.DatetimeIndex:
+        """Get timestamps from the DatetimeIndex or the config's time column."""
+        time_col = self.config.time_col
         if isinstance(data.index, pd.DatetimeIndex):
             return data.index
-        if "datetime" in data.columns:
-            return pd.DatetimeIndex(pd.to_datetime(data["datetime"]))
-        raise ValueError("Data must have a DatetimeIndex or 'datetime' column")
+        if time_col in data.columns:
+            return pd.DatetimeIndex(pd.to_datetime(data[time_col]))
+        raise ValueError(f"Data must have a DatetimeIndex or '{time_col}' column")
 
     @staticmethod
     def _timestamps_to_seconds(timestamps: pd.DatetimeIndex) -> torch.Tensor:
@@ -98,15 +168,19 @@ class TotoForecaster(BaseTimeSeriesFoundationModel):
         )
 
     def _build_variates(self, data: pd.DataFrame) -> List[torch.Tensor]:
-        """Extract BG target + covariate tensors from a single episode."""
-        bg_col = "bg_mM"
+        """BG target + covariate tensors of an episode or a training series.
+
+        A missing covariate is 0.
+        """
+        bg_col = self.config.target_col
         if bg_col not in data.columns:
             raise ValueError(f"DataFrame must contain '{bg_col}' column")
         variates = [torch.tensor(data[bg_col].values, dtype=torch.float32)]
         for col in self.config.covariate_cols or []:
             if col not in data.columns:
                 raise ValueError(f"Covariate column '{col}' not found in data")
-            variates.append(torch.tensor(data[col].values, dtype=torch.float32))
+            values = np.nan_to_num(data[col].to_numpy(dtype=np.float32))
+            variates.append(torch.tensor(values))
         return variates
 
     def _extract_bg_forecast(self, forecast) -> np.ndarray:
@@ -347,122 +421,59 @@ class TotoForecaster(BaseTimeSeriesFoundationModel):
             chunk_size=chunk_size,
         )
 
-    def _dataframe_to_hf_dataset(self, train_data: pd.DataFrame):
-        """Convert a flat DataFrame to HuggingFace Dataset format for Toto.
+    def _prepare_training_data(
+        self, data: TrainingData
+    ) -> Tuple[DataLoader, Optional[DataLoader], None]:
+        """Cut the series into windows for Toto fine-tuning.
 
-        Each patient's contiguous BG series becomes one row in the HF dataset
-        with 'timestamp', 'target', and optional covariate fields.
-
-        Args:
-            train_data: DataFrame with 'bg_mM', 'datetime', and 'patient_id' columns.
+        The library's own data module is not used: it validates on the end of
+        every series, drops short ones, and draws about one window from each
+        series for the whole training. The windows are built by its
+        ``instance_to_causal``, so the model sees the same inputs.
 
         Returns:
-            HuggingFace Dataset with timestamp/target fields per series.
+            (train_loader, val_loader, None). The second has windows of the
+            held-out participants, or is None when nobody is held out.
         """
-        import datasets as hfds
-
-        patient_col = "patient_id" if "patient_id" in train_data.columns else "id"
-        bg_col = "bg_mM"
-        time_col = "datetime"
-        covariate_cols = self.config.covariate_cols or []
-
-        records = []
-        for pid, group in train_data.groupby(patient_col):
-            group = group.sort_values(time_col)
-            target = group[bg_col].values.astype(np.float32)
-
-            # Skip series that are too short
-            min_len = 3 * self._patch_size + self.config.forecast_length
-            if len(target) < min_len:
-                logger.warning(
-                    "Patient %s has only %d steps (need %d), skipping",
-                    pid,
-                    len(target),
-                    min_len,
-                )
-                continue
-
-            ts_strings = (
-                pd.to_datetime(group[time_col])
-                .dt.strftime("%Y-%m-%dT%H:%M:%S")
-                .tolist()
+        patch = self._patch_size
+        context_length = self.config.context_length // patch * patch
+        if context_length == 0:
+            raise ValueError(
+                f"Toto needs a context_length of at least one patch ({patch} steps), "
+                f"got {self.config.context_length}"
             )
-            record = {
-                "timestamp": ts_strings,
-                "target": target.tolist(),
-                "freq": f"{INTERVAL_MINS}min",
-            }
 
-            # Add covariates as separate fields (each becomes an ev_field)
-            if covariate_cols:
-                for col in covariate_cols:
-                    values = group[col].values.astype(np.float32)
-                    # Fill NaNs with 0 for covariates
-                    values = np.nan_to_num(values, nan=0.0)
-                    record[col] = values.tolist()
-            else:
-                # Dummy exogenous field required by transform_fev_dataset
-                record["feat_dynamic_real"] = np.zeros_like(target).tolist()
-
-            records.append(record)
-
-        if not records:
-            raise ValueError("No patient series long enough for fine-tuning")
-
-        info_print(f"Prepared {len(records)} patient series for fine-tuning")
-        if covariate_cols:
-            info_print(f"  Covariates: {covariate_cols}")
-        return hfds.Dataset.from_list(records)
-
-    def _prepare_training_data(
-        self, train_data: Any
-    ) -> Tuple[Any, Optional[Any], Optional[Any]]:
-        """Prepare data for Toto fine-tuning.
-
-        Converts the flat DataFrame to a HuggingFace Dataset, then wraps it
-        in a FinetuneDataModule. Returns (datamodule, None, None) — Lightning
-        handles train/val splitting internally.
-        """
-        from toto.data.datamodule.finetune_datamodule import (  # pyright: ignore[reportMissingImports]
-            FinetuneDataModule,
-        )
-
-        hf_dataset = self._dataframe_to_hf_dataset(train_data)
-
-        # Compute context length aligned to patch size
-        max_context_length = self.config.context_length
-        if max_context_length is None:
-            max_context_length = 8 * self._patch_size
-
-        covariate_cols = self.config.covariate_cols or []
-        if covariate_cols:
-            ev_fields = list(covariate_cols)
-            ev_transform_fns = [lambda x: np.asarray(x, dtype=np.float32)] * len(
-                covariate_cols
+        def loader(
+            series: Sequence[TrainingSeries],
+            batch_size: int,
+            shuffle: bool,
+            max_windows: Optional[int] = None,
+        ) -> DataLoader:
+            windows = _TotoWindows(
+                [torch.stack(self._build_variates(one.frame)) for one in series],
+                context_length=context_length,
+                patch_size=patch,
+                stride=self.config.forecast_length,
+                max_windows=max_windows,
             )
-            add_exogenous = True
-        else:
-            ev_fields = ["feat_dynamic_real"]
-            ev_transform_fns = [lambda x: np.asarray(x, dtype=np.float32)]
-            add_exogenous = False
+            return DataLoader(
+                windows,
+                batch_size=batch_size,
+                shuffle=shuffle,
+                collate_fn=collate_causal,
+                pin_memory=torch.cuda.is_available(),
+            )
 
-        dm = FinetuneDataModule(
-            dataset=hf_dataset,
-            max_context_length=max_context_length,
-            prediction_horizon=self.config.forecast_length,
-            patch_size=self._patch_size,
-            train_batch_size=self.config.train_batch_size,
-            val_batch_size=self.config.val_batch_size,
-            num_workers=0,
-            num_train_samples=1,
-            add_exogenous_features=add_exogenous,
-            target_fields=["target"],
-            target_transform_fns=[lambda x: np.asarray(x, dtype=np.float32)],
-            ev_fields=ev_fields,
-            ev_transform_fns=ev_transform_fns,
-        )
-
-        return (dm, None, None)
+        train_loader = loader(data.train, self.config.train_batch_size, shuffle=True)
+        val_loader = None
+        if data.early_stopping:
+            val_loader = loader(
+                data.early_stopping,
+                self.config.val_batch_size,
+                shuffle=False,
+                max_windows=MAX_VALIDATION_WINDOWS,
+            )
+        return train_loader, val_loader, None
 
     def _build_finetuning_module(self):
         """Construct the Toto Lightning finetuning module from current backbone."""
@@ -525,7 +536,12 @@ class TotoForecaster(BaseTimeSeriesFoundationModel):
                 f"Starting Toto fine-tuning for {self.config.num_epochs} epoch(s)..."
             )
         else:
-            trainer_kwargs["max_steps"] = self.config.max_steps
+            max_steps = self.config.max_steps
+            assert max_steps is not None  # the config sets it without num_epochs
+            trainer_kwargs["max_steps"] = max_steps
+            # In steps: an epoch can be longer than the whole training.
+            trainer_kwargs["val_check_interval"] = max(1, max_steps // NUM_VALIDATIONS)
+            trainer_kwargs["check_val_every_n_epoch"] = None
             info_print(
                 f"Starting Toto fine-tuning for {self.config.max_steps} steps..."
             )
@@ -562,13 +578,9 @@ class TotoForecaster(BaseTimeSeriesFoundationModel):
         return best_ckpt, best_score
 
     def _train_model(
-        self, train_data: Any, output_dir: str, **_kwargs
+        self, data: TrainingData, output_dir: str, **_kwargs
     ) -> Dict[str, Any]:
-        """Fine-tune Toto using PyTorch Lightning.
-
-        The base class fit() passes raw train_data here for CUSTOM backends.
-        We call _prepare_training_data ourselves.
-        """
+        """Fine-tune Toto using PyTorch Lightning."""
         del _kwargs
         from lightning.pytorch import (  # pyright: ignore[reportMissingImports]
             Trainer,
@@ -576,13 +588,17 @@ class TotoForecaster(BaseTimeSeriesFoundationModel):
         )
 
         seed_everything(42, workers=True)
-        dm, _, _ = self._prepare_training_data(train_data)
+        train_loader, val_loader, _ = self._prepare_training_data(data)
         lightning_module = self._build_finetuning_module()
         checkpoint_callback, tb_logger = self._create_training_artifacts(output_dir)
         trainer_kwargs = self._build_trainer_kwargs(checkpoint_callback, tb_logger)
 
         trainer = Trainer(**trainer_kwargs)
-        trainer.fit(lightning_module, datamodule=dm)
+        trainer.fit(
+            lightning_module,
+            train_dataloaders=train_loader,
+            val_dataloaders=val_loader,
+        )
         best_ckpt, best_score = self._restore_trained_backbone(
             lightning_module=lightning_module,
             checkpoint_callback=checkpoint_callback,
