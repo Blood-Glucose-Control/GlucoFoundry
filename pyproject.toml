@@ -142,9 +142,6 @@ toto = [
 tracking = [
     "mlflow>=2.14",
 ]
-dev = [
-    "babelbetes>=0.2.3",
-]
 
 [tool.setuptools.packages.find]
 include = ["src*"]

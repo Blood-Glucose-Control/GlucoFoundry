@@ -29,6 +29,7 @@ nav:
         - Data Preparation: user-guide/datasets/data-preparation.md
         - Dataset Catalog: user-guide/datasets/dataset-catalog.md
         - Cache System: cache-system.md
+        - Compare with BabelBetes: user-guide/datasets/babelbetes-comparison.md
       - Modeling:
         - Model Training: user-guide/modeling/model-training.md
       - Benchmarking:
