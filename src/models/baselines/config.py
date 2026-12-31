@@ -61,10 +61,6 @@ class BaselinesConfig(ModelConfig):
 
     # Covariates kept for pipeline compatibility (ignored by all variants)
     covariate_cols: List[str] = field(default_factory=list)
-    target_col: str = "bg_mM"
-    patient_col: str = "patient_id"
-    time_col: str = "datetime"
-    interval_mins: int = 5
 
     def __post_init__(self) -> None:
         if self.model_name not in _VALID_MODEL_NAMES:

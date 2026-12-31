@@ -14,7 +14,8 @@ DILATE are logged as trial user attributes.
 
 The covariates a model sees come from the study's fixed ``input_set`` (see
 :mod:`experiments.nocturnal.hpo._shared.covariates`), never from the search
-space.
+space. The same holds for what ``fit()`` does with the training rows (see
+``STUDY_FIT_SETTINGS``). The validation nights have the study's gap limit too.
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ import logging
 import shutil
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 import numpy as np
 import optuna
@@ -34,7 +35,12 @@ from experiments.nocturnal.hpo._shared.covariates import (
     DEFAULT_INPUT_SET,
     covariates_for_input_set,
 )
-from experiments.nocturnal.hpo._shared.data import PATIENT_COL, NocturnalData
+from experiments.nocturnal.hpo._shared.data import (
+    PATIENT_COL,
+    NocturnalData,
+    refuse_study_fit_settings,
+    study_fit_settings,
+)
 from src.config.schemas.model_configs import get_model_entry
 from src.models.parameters import ParameterCount, count_parameters
 from src.workflows.forecasting.modeling import create_model, create_model_and_config
@@ -179,8 +185,10 @@ class NocturnalObjective:
         flop_probe_episodes: int = 8,
         input_set: str = DEFAULT_INPUT_SET,
         covariate_cols: Optional[Sequence[str]] = None,
+        fit_settings: Optional[Mapping[str, Any]] = None,
     ) -> None:
         self.data = data
+        self.fit_settings = study_fit_settings(fit_settings or {})
         self.bounds = bounds
         self.output_root = Path(output_root)
         self.model_type = model_type
@@ -209,10 +217,11 @@ class NocturnalObjective:
                 "Search spaces must not set covariate_cols; the study's input_set "
                 "fixes the covariates."
             )
+        refuse_study_fit_settings(point, "Search spaces")
         context_length = int(point["context_length"])
         covariate_cols = list(self.covariate_cols)
 
-        model_kwargs = dict(point)
+        model_kwargs = {**point, **self.fit_settings}
         model_kwargs["context_length"] = context_length
         model_kwargs["forecast_length"] = self.forecast_length
         # Explicit whenever the config has the field, so the study's
@@ -256,6 +265,9 @@ class NocturnalObjective:
                 probabilistic=True,
                 compute_dilate=self.compute_dilate,
                 flop_probe_episodes=self.flop_probe_episodes,
+                episode_imputation_threshold_mins=self.fit_settings[
+                    "imputation_threshold_mins"
+                ],
             )
             trial.set_user_attr("eval_seconds", time.perf_counter() - fitted_at)
             proxy = results.get("compute_proxy")
@@ -311,6 +323,7 @@ def build_objective(
         keep_models=bool(config.get("keep_models", False)),
         flop_probe_episodes=int(config.get("flop_probe_episodes", 8)),
         input_set=str(config.get("input_set", DEFAULT_INPUT_SET)),
+        fit_settings=data_cfg,
     )
     warn_on_sparse_covariates(data.validation, objective.covariate_cols)
     return objective

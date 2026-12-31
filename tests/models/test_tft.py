@@ -43,14 +43,6 @@ class TestTFTConfig:
             == 2.0
         )
 
-    def test_default_min_segment_length(self):
-        cfg = TFTConfig(context_length=512, forecast_length=96)
-        assert cfg.min_segment_length == 512 + 96
-
-    def test_explicit_min_segment_length(self):
-        cfg = TFTConfig(min_segment_length=500)
-        assert cfg.min_segment_length == 500
-
 
 class TestTFTForecaster:
     def test_config_class(self):

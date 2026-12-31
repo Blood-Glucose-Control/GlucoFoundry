@@ -7,7 +7,9 @@ Splits the monolithic nocturnal_results.json into three purpose-built tiers:
 
   Tier 1 — ``results_summary.json``: Overall scalar metrics + run metadata
       (including ``input_set``, ``requested_covariates``,
-      ``effective_covariates`` and per-covariate ``covariate_coverage``).
+      ``effective_covariates``, per-covariate ``covariate_coverage`` and
+      ``episode_imputation_threshold_mins``, the longest glucose gap filled in a
+      scored night).
       Used by the summarizer for leaderboard CSV and quick comparisons.
 
   Tier 2 — ``episodes.parquet``: One row per episode with scalar metrics only
@@ -147,6 +149,7 @@ def _write_tier1(
         "overall_rmse",
         "mean_discontinuity",
         "total_episodes",
+        "episode_imputation_threshold_mins",
         "overall_wql",
         "overall_brier",
         "overall_mace",
