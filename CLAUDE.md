@@ -17,7 +17,7 @@ Set the type, priority, effort and labels when you open an issue, not later.
 - `Medium`: planned work, or a bug with a workaround
 - `Low`: worth doing, but nothing depends on it
 
-Don't change a priority that is already set. If it looks wrong, say why and ask.
+If a priority that is already set looks wrong, change it and say why.
 
 **Effort**
 
