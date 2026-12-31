@@ -1,0 +1,162 @@
+# Copyright (c) 2025 Blood-Glucose-Control
+# SPDX-License-Identifier: Apache-2.0
+
+"""
+Empatica E4 wristband signals of the BIG IDEAs dataset, on the 5-minute grid.
+
+The wristband files are large, so the loader reads a signal only when asked to
+(``BigIdeasDataLoader(heart_rate=True)``). Each signal is one CSV per participant
+``NNN`` with a time on every row:
+
+- ``NNN/HR_NNN.csv``: heart rate (beats per minute), one row per second. The
+  header is ``datetime, hr``. Participant 001's times are ``M/D/YY H:MM``, cut
+  to the minute; the others are ``YYYY-MM-DD HH:MM:SS``.
+
+A signal is reduced to one value per 5-minute mark and stored under
+``interim/<REDUCED_DIRNAME>/``. The raw file is read (and downloaded) only when
+that reduced file is missing, so it is needed once.
+"""
+
+import logging
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, Sequence
+
+import numpy as np
+import pandas as pd
+
+from ...download_checksums import BIG_IDEAS_WRISTBAND_SHA256
+from ...downloads import download_missing_files
+from ...models import ColumnNames, RemoteFile
+
+logger = logging.getLogger(__name__)
+
+INTERVAL = "5min"
+PHYSIONET_FILES_URL = "https://physionet.org/files/big-ideas-glycemic-wearable/1.1.3"
+#: Folder under ``interim/`` holding the reduced signals. The name changes when
+#: a reduction changes, so files reduced by an older rule are not read.
+REDUCED_DIRNAME = "wristband_5min_v1"
+
+_MINUTE_STAMP_FORMAT = "%m/%d/%y %H:%M"
+_SECOND_STAMP_FORMAT = "%Y-%m-%d %H:%M:%S"
+
+
+def read_heart_rate_csv(path: Path) -> pd.Series:
+    """Heart rate samples (beats per minute) indexed by time."""
+    df = pd.read_csv(path, encoding="utf-8-sig", skipinitialspace=True, dtype=str)
+    stamps = df["datetime"]
+    stamp_format = (
+        _MINUTE_STAMP_FORMAT if "/" in stamps.iloc[0] else _SECOND_STAMP_FORMAT
+    )
+    return pd.Series(
+        np.asarray(pd.to_numeric(df["hr"]), dtype=float),
+        index=pd.DatetimeIndex(pd.to_datetime(stamps, format=stamp_format)),
+    )
+
+
+def nearest_marks(times: pd.DatetimeIndex) -> pd.DatetimeIndex:
+    """The 5-minute mark nearest to each time: from 2.5 minutes before the mark
+    to just under 2.5 minutes after it. A time exactly halfway goes to the later
+    mark (``round`` would send it to the earlier one every other time)."""
+    return (times + pd.Timedelta(INTERVAL) / 2).floor(INTERVAL)
+
+
+def reduce_heart_rate(samples: pd.Series) -> pd.Series:
+    """Mean heart rate of the samples nearest to each 5-minute mark.
+
+    A mark with no samples is left out. The mean is how the shared resampling
+    combines ``hr_bpm`` (``MEAN_COLUMNS`` in ``preprocessing/sampling.py``).
+    """
+    marks = nearest_marks(pd.DatetimeIndex(samples.index))
+    return pd.Series(samples.groupby(marks).mean())
+
+
+@dataclass(frozen=True)
+class WristbandSignal:
+    """One wristband signal: its source file and how it becomes a column."""
+
+    #: Output column.
+    column: str
+    #: The source file of participant ``NNN`` is ``NNN/<file_prefix>_NNN.csv``.
+    file_prefix: str
+    #: Reads a source file and returns one value per 5-minute mark.
+    reduce_file: Callable[[Path], pd.Series]
+
+    def source_path(self, participant: int) -> str:
+        """POSIX path of a participant's source file under ``raw/``."""
+        return f"{participant:03d}/{self.file_prefix}_{participant:03d}.csv"
+
+    def remote_file(self, participant: int) -> RemoteFile:
+        """Where to download a participant's source file, with its SHA-256."""
+        path = self.source_path(participant)
+        return RemoteFile(
+            url=f"{PHYSIONET_FILES_URL}/{path}",
+            sha256=BIG_IDEAS_WRISTBAND_SHA256[path],
+            path=path,
+        )
+
+    def reduced_path(self, interim_path: Path, participant: int) -> Path:
+        """Path of a participant's reduced signal under ``interim/``."""
+        name = f"{self.file_prefix}_{participant:03d}.parquet"
+        return interim_path / REDUCED_DIRNAME / name
+
+
+HEART_RATE = WristbandSignal(
+    column=ColumnNames.HR_BPM.value,
+    file_prefix="HR",
+    reduce_file=lambda path: reduce_heart_rate(read_heart_rate_csv(path)),
+)
+
+
+def _write_reduced(series: pd.Series, path: Path, column: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    frame = series.rename(column).rename_axis(ColumnNames.DATETIME.value).to_frame()
+    # Written under another name first, so a file that exists is complete.
+    partial = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    try:
+        frame.to_parquet(partial)
+        partial.replace(path)
+    finally:
+        partial.unlink(missing_ok=True)
+
+
+def load_reduced_signal(
+    signal: WristbandSignal, participant: int, raw_path: Path, interim_path: Path
+) -> pd.Series:
+    """One participant's signal on 5-minute marks.
+
+    Reads the reduced file if there is one. Otherwise downloads the source file
+    if it is missing, reduces it and stores the result.
+
+    Raises:
+        RuntimeError: If the source file is needed and can't be downloaded.
+    """
+    reduced_path = signal.reduced_path(interim_path, participant)
+    if not reduced_path.is_file():
+        download_missing_files([signal.remote_file(participant)], raw_path)
+        source = raw_path / signal.source_path(participant)
+        logger.info("Reducing %s to the 5-minute grid", source)
+        _write_reduced(signal.reduce_file(source), reduced_path, signal.column)
+    # Always read the stored file, so the first load and later ones are the same
+    return pd.Series(pd.read_parquet(reduced_path)[signal.column])
+
+
+def load_wristband(
+    signals: Sequence[WristbandSignal],
+    participant: int,
+    raw_path: Path,
+    interim_path: Path,
+) -> pd.DataFrame:
+    """One participant's ``signals``: a column for each, on 5-minute marks.
+
+    A mark is present if any signal has a value on it.
+    """
+    return pd.DataFrame(
+        {
+            signal.column: load_reduced_signal(
+                signal, participant, raw_path, interim_path
+            )
+            for signal in signals
+        }
+    )

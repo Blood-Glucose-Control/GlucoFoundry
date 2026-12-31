@@ -40,6 +40,24 @@ BIG_IDEAS_SHA256: dict[str, str] = {
     "Demographics.csv": "995ece21fd29be689c67aee8fd22659dea6755a28c4f84e07c28605fef80b9ac",
 }
 
+# Empatica E4 wristband files, downloaded only on request (same SHA256SUMS.txt)
+BIG_IDEAS_WRISTBAND_SHA256: dict[str, str] = {
+    "001/HR_001.csv": "c825593c19c5c02e8f7349ca05f730a44c60cb9b15c67fe38bb6436de3f82c97",
+    "002/HR_002.csv": "464241c0a82c860a07c0d511da4a48247966580c54a3287d7ebe7998f173ab8b",
+    "003/HR_003.csv": "3c73cc6234f990988dd26cedd77df4580fb4c11b93b865e0b0697b1def65d47f",
+    "004/HR_004.csv": "9a4fc3413d29e1b562d0a4d8daefe88240c3cef8bce99ab2172887423b5046e4",
+    "005/HR_005.csv": "b89cdc7ac373ca5cd883d51e4ed6420995201e67a82d2bfa05b4c49641e19fdc",
+    "006/HR_006.csv": "69deab72b16dfe7340aa0b01fab8970fb66cfa5d7a2d1715a4ba6426889935e5",
+    "007/HR_007.csv": "be65b34151980bb6d8f83b9477cda7dcef29a422f5b8e0aa3525e7e062c6ee15",
+    "008/HR_008.csv": "33af2e5e66159f8fc4b6b4da359fd6886667ad06a40822003212e3ffadb2cbce",
+    "009/HR_009.csv": "cc0c0db86aef2f507b675ca17fe930effe32686d179bc11fd7c3c3fe0bc0137b",
+    "010/HR_010.csv": "3f181515ca666a2fa2e5a1780349a35b229f51e28c461d5ec2297dcbc08dd3fc",
+    "011/HR_011.csv": "f2247fe4b84270323c6bcf6c26f4eb1a370c9bec5dff3ae6ad908c9a9b577216",
+    "012/HR_012.csv": "9418d6f330248fe8ec78adcb7a07eae08073b6c104551d04a40a4917a83bcfa8",
+    "013/HR_013.csv": "e8020a791aa86d5bc3c0bcc353eba74241622517fd572e601a94416fd96f0dd2",
+    "014/HR_014.csv": "79a92897b64c03cd3390a2c9a59aed1b580a90ceab10ef9924838aff60388a7e",
+}
+
 # https://physionet.org/files/but-cgm/1.0.0/SHA256SUMS.txt
 BUT_CGM_SHA256: dict[str, str] = {
     "101001/101001_CGM.csv": "d05f745b5b201e4d666617cee1157221acec9418b903a1f632281e7ca8a56dee",

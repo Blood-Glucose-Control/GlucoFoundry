@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import http.client
 import io
+import threading
 import urllib.error
 import zipfile
 from email.message import Message
@@ -29,24 +30,67 @@ from src.data.models import DatasetConfig, DatasetSourceType, RemoteFile
 HOST = "https://data.example.org"
 
 
+class _FakeResponse(io.BytesIO):
+    """A response body with the status and headers ``downloads`` looks at.
+
+    ``fails_after`` makes the connection drop once that many bytes were read.
+    """
+
+    def __init__(
+        self,
+        body: bytes,
+        status: int = 200,
+        headers: dict[str, str] | None = None,
+        fails_after: int | None = None,
+    ) -> None:
+        super().__init__(body)
+        self.status = status
+        self.headers = headers or {}
+        self.fails_after = fails_after
+
+    def read(self, size: int | None = -1) -> bytes:
+        if self.fails_after is None:
+            return super().read(size)
+        if self.tell() >= self.fails_after:
+            raise ConnectionResetError("connection dropped")
+        return super().read(self.fails_after - self.tell())
+
+
 class _FakeHost:
-    """Serves bytes by URL, optionally failing the first requests for one."""
+    """Serves bytes by URL, optionally failing the first requests for one.
+
+    ``failures`` lists, per URL, what goes wrong with its next requests: an
+    exception to raise, the number of bytes sent before the connection drops,
+    or None for a request that is answered in full. ``ranges=False`` is a host that ignores range requests and always
+    sends the whole file.
+    """
 
     def __init__(self) -> None:
         self.content: dict[str, bytes] = {}
-        self.failures: dict[str, list[Exception]] = {}
+        self.failures: dict[str, list[Exception | int | None]] = {}
+        self.ranges = True
         self.requests: list[str] = []
+        self.starts: list[int] = []
 
     def add(self, name: str, content: bytes) -> str:
         url = f"{HOST}/{name}"
         self.content[url] = content
         return url
 
-    def open(self, url: str) -> io.BytesIO:
+    def open(self, url: str, start: int = 0) -> _FakeResponse:
         self.requests.append(url)
-        if self.failures.get(url):
-            raise self.failures[url].pop(0)
-        return io.BytesIO(self.content[url])
+        self.starts.append(start)
+        failure = self.failures[url].pop(0) if self.failures.get(url) else None
+        if isinstance(failure, Exception):
+            raise failure
+        content = self.content[url]
+        if not start or not self.ranges:
+            headers = {"Content-Length": str(len(content))}
+            return _FakeResponse(content, 200, headers, failure)
+        if start >= len(content):
+            raise _http_error(416)
+        headers = {"Content-Range": f"bytes {start}-{len(content) - 1}/{len(content)}"}
+        return _FakeResponse(content[start:], 206, headers, failure)
 
 
 def _http_error(code: int) -> urllib.error.HTTPError:
@@ -102,6 +146,11 @@ def _tree(root: Path) -> list[str]:
     return sorted(p.relative_to(root).as_posix() for p in root.rglob("*"))
 
 
+def _dataset_tree(raw: Path) -> list[str]:
+    """What the dataset's folder holds, apart from ``processed/`` (the lock)."""
+    return [path for path in _tree(raw.parent) if path.split("/")[0] != "processed"]
+
+
 def test_downloads_files_into_raw(host: _FakeHost, manager: CacheManager):
     config = _config(
         _remote(host, "info.csv", b"a,b"), _remote(host, "001/cgm.csv", b"1,2")
@@ -149,6 +198,7 @@ def test_checksum_mismatch_leaves_nothing_behind(
     assert changed.url in str(error.value)
     raw = manager.get_absolute_path_by_type("example", "raw")
     assert _tree(raw) == ["a.csv"]
+    assert _dataset_tree(raw) == ["raw", "raw/a.csv"]
 
 
 def test_transient_failures_are_retried(host: _FakeHost, manager: CacheManager):
@@ -174,12 +224,173 @@ def test_truncated_download_is_retried(
     monkeypatch.setattr(
         downloads,
         "_open_url",
-        lambda url: truncated.pop() if truncated else host.open(url),
+        lambda url, start=0: truncated.pop() if truncated else host.open(url, start),
     )
 
     raw = manager.ensure_raw_data("example", _config(file))
 
     assert (raw / "a.csv").read_bytes() == b"complete"
+
+
+def test_connection_that_closes_early_resumes_when_the_host_states_the_size(
+    host: _FakeHost, manager: CacheManager, monkeypatch: pytest.MonkeyPatch
+):
+    file = _remote(host, "a.csv", b"complete")
+    short = [_FakeResponse(b"comp", 200, {"Content-Length": "8"})]
+    monkeypatch.setattr(
+        downloads,
+        "_open_url",
+        lambda url, start=0: short.pop() if short else host.open(url, start),
+    )
+
+    raw = manager.ensure_raw_data("example", _config(file))
+
+    assert (raw / "a.csv").read_bytes() == b"complete"
+    assert host.starts == [4]
+
+
+def test_dropped_connection_resumes_where_it_stopped(
+    host: _FakeHost, manager: CacheManager
+):
+    file = _remote(host, "001/acc.csv", b"0123456789")
+    host.failures[file.url] = [4, 3]
+
+    raw = manager.ensure_raw_data("example", _config(file))
+
+    assert (raw / "001" / "acc.csv").read_bytes() == b"0123456789"
+    assert host.starts == [0, 4, 7]
+    assert _dataset_tree(raw) == ["raw", "raw/001", "raw/001/acc.csv"]
+
+
+def test_progress_does_not_use_up_the_attempts(host: _FakeHost, manager: CacheManager):
+    """A large file on a poor connection finishes if every attempt adds bytes."""
+    content = bytes(range(40))
+    file = _remote(host, "a.csv", content)
+    host.failures[file.url] = [2] * (3 * downloads.MAX_ATTEMPTS)
+
+    raw = manager.ensure_raw_data("example", _config(file))
+
+    assert (raw / "a.csv").read_bytes() == content
+    assert len(host.requests) == 3 * downloads.MAX_ATTEMPTS + 1
+
+
+def test_failed_run_keeps_the_partial_file_for_the_next_run(
+    host: _FakeHost, manager: CacheManager
+):
+    file = _remote(host, "a.csv", b"0123456789")
+    config = _config(file)
+    host.failures[file.url] = [6, *[_http_error(503)] * downloads.MAX_ATTEMPTS]
+
+    with pytest.raises(RuntimeError, match="Run it again to resume"):
+        manager.ensure_raw_data("example", config)
+
+    raw = manager.get_absolute_path_by_type("example", "raw")
+    assert _tree(raw) == []
+    partial = raw.parent / downloads.PARTIAL_DIRNAME / "a.csv"
+    assert partial.read_bytes() == b"012345"
+
+    host.starts.clear()
+    manager.ensure_raw_data("example", config)
+
+    assert host.starts == [6]
+    assert (raw / "a.csv").read_bytes() == b"0123456789"
+    assert _dataset_tree(raw) == ["raw", "raw/a.csv"]
+
+
+def test_host_that_sends_another_range_restarts_the_file(
+    host: _FakeHost, manager: CacheManager, monkeypatch: pytest.MonkeyPatch
+):
+    file = _remote(host, "a.csv", b"0123456789")
+    wrong = [_FakeResponse(b"89", 206, {"Content-Range": "bytes 8-9/10"})]
+    host.failures[file.url] = [4]
+
+    def open_url(url: str, start: int = 0) -> _FakeResponse:
+        if start and wrong:
+            host.starts.append(start)
+            return wrong.pop()
+        return host.open(url, start)
+
+    monkeypatch.setattr(downloads, "_open_url", open_url)
+
+    raw = manager.ensure_raw_data("example", _config(file))
+
+    assert (raw / "a.csv").read_bytes() == b"0123456789"
+    assert host.starts == [0, 4, 0]
+
+
+def test_second_download_waits_for_the_first(host: _FakeHost, manager: CacheManager):
+    """Two downloads into one raw/ would both write the same partial file."""
+    config = _config(_remote(host, "a.csv", b"a"))
+    worker = threading.Thread(target=manager.ensure_raw_data, args=("example", config))
+    with manager.processing_lock("example"):
+        worker.start()
+        worker.join(timeout=0.3)
+        assert worker.is_alive() and host.requests == []
+    worker.join(timeout=10)
+
+    raw = manager.get_absolute_path_by_type("example", "raw")
+    assert (raw / "a.csv").read_bytes() == b"a"
+
+
+def test_changed_file_on_a_poor_connection_gives_up(
+    host: _FakeHost, manager: CacheManager
+):
+    """Half of the attempts add bytes, but the content is always wrong."""
+    file = _remote(host, "a.csv", b"0123456789")
+    host.content[file.url] = b"changed upstream"
+    host.failures[file.url] = [4, None] * 50
+
+    with pytest.raises(RuntimeError, match="checksum"):
+        manager.ensure_raw_data("example", _config(file))
+
+    assert len(host.requests) == 2 * downloads.MAX_ATTEMPTS
+
+
+def test_partial_file_that_is_already_complete_is_used(
+    host: _FakeHost, manager: CacheManager
+):
+    """The run stopped after the last byte, before the file was moved to raw/."""
+    config = _config(_remote(host, "a.csv", b"0123456789"))
+    raw = manager.get_absolute_path_by_type("example", "raw")
+    partial = raw.parent / downloads.PARTIAL_DIRNAME / "a.csv"
+    partial.parent.mkdir(parents=True)
+    partial.write_bytes(b"0123456789")
+
+    manager.ensure_raw_data("example", config)
+
+    assert (raw / "a.csv").read_bytes() == b"0123456789"
+    assert host.starts == [10]
+
+
+def test_host_without_range_support_restarts_the_file(
+    host: _FakeHost, manager: CacheManager
+):
+    file = _remote(host, "a.csv", b"0123456789")
+    host.ranges = False
+    host.failures[file.url] = [4]
+
+    raw = manager.ensure_raw_data("example", _config(file))
+
+    assert (raw / "a.csv").read_bytes() == b"0123456789"
+    assert host.starts == [0, 4]
+
+
+@pytest.mark.parametrize("stale", [b"0123XX", b"0123456789-and-more"])
+def test_partial_file_that_does_not_match_is_discarded(
+    host: _FakeHost, manager: CacheManager, stale: bytes
+):
+    """Left by a changed source file or a damaged disk: start the file again."""
+    config = _config(_remote(host, "a.csv", b"0123456789"))
+    raw = manager.get_absolute_path_by_type("example", "raw")
+    partial = raw.parent / downloads.PARTIAL_DIRNAME / "a.csv"
+    partial.parent.mkdir(parents=True)
+    partial.write_bytes(stale)
+
+    manager.ensure_raw_data("example", config)
+
+    assert (raw / "a.csv").read_bytes() == b"0123456789"
+    assert host.starts == [len(stale), 0]
+    assert _dataset_tree(raw) == ["raw", "raw/a.csv"]
 
 
 def test_required_file_that_no_download_provides_is_reported(

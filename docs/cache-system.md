@@ -183,13 +183,20 @@ downloads=[
 
 - The first load without a processed cache downloads the files. Later loads
   don't use the network.
-- Each file is downloaded to a temporary directory, checked against its SHA-256
-  and then moved into `raw/`. An interrupted or corrupted download is never
-  taken for a complete one.
+- Each file is downloaded to `partial-downloads/` next to `raw/`, checked
+  against its SHA-256 and then moved into `raw/`. An interrupted or corrupted
+  download is never taken for a complete one.
 - Re-running fetches only the files that are missing. Files already in `raw/`
   are not checked again, so delete one to fetch it again.
 - Timeouts, server errors and cut-off downloads are retried. If a file can't be downloaded, the
   error gives its URL and the path to place it at by hand.
+- An interrupted download is resumed, not started again. The bytes received stay
+  in `partial-downloads/`, and the next attempt, in the same run or a later one,
+  asks the host for the rest and checks the SHA-256 of the whole file. A partial
+  file that fails the check is deleted and the file is downloaded from the start.
+  A host that doesn't support range requests sends the whole file again.
+- One process at a time downloads into a dataset's `raw/`, under the dataset's
+  processing lock. A second one waits, then fetches only what is still missing.
 
 Use `URL` when the licence allows open access and the host serves stable files
 to scripts. Use `MANUAL` when users must register, accept terms or log in, when
