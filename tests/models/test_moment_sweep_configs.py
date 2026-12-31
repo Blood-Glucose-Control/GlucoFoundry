@@ -227,9 +227,9 @@ def test_a_missing_covariate_takes_the_last_value_then_zero(patched_moment_impor
     assert train[1][:, 1].tolist() == [2.0] * 16  # the last value is before it
 
 
-def test_the_data_config_no_longer_splits_the_data():
+def test_the_config_no_longer_splits_the_data():
     """fit() holds participants out, by early_stopping_participants."""
-    with pytest.raises(TypeError, match="split_config"):
+    with pytest.raises(TypeError, match="data_config"):
         MomentConfig(data_config={"split_config": {"train": 1.0}})
 
 

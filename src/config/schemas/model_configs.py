@@ -224,8 +224,6 @@ class MomentModelConfigSchema(ModelConfigSchema):
     covariate_cols: list[str] = Field(default_factory=list)
     window_stride: Optional[int] = Field(default=None, gt=0)
     max_train_windows: Optional[int] = Field(default=None, gt=0)
-    training_config: Optional[dict[str, Any]] = Field(default=None)
-    data_config: Optional[dict[str, Any]] = Field(default=None)
 
     @field_validator("learning_rate", mode="before")
     @classmethod
