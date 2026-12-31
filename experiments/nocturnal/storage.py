@@ -20,7 +20,8 @@ Splits the monolithic nocturnal_results.json into three purpose-built tiers:
       covariates with data in the episode's model context, comma-separated
       (an empty string when there are none), and ``quiet_night``: the sleep
       evidence for the night (null when the data has no insulin to classify
-      it). A run that scored no episode writes a table with no columns.
+      it, or the evaluation was not given ``sleep_evidence``). A run that
+      scored no episode writes a table with no columns.
       Supports per-patient breakdowns, box plots, distributional analysis.
       ~1 MB per 5000 episodes.
 

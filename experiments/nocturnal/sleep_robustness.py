@@ -86,7 +86,8 @@ def load_sleep_metrics(run_dirs: Sequence[str | Path], *, metric: str = "rmse") 
     without ``input_set``, one that holds only ``nocturnal_results.json``, or
     one whose ``episodes.parquet`` has no ``quiet_night`` column. The
     evaluation always writes the column; it is empty where the data has no
-    insulin to tell a quiet night from an awake one.
+    insulin to tell a quiet night from an awake one, or the evaluation was not
+    given ``sleep_evidence``.
 
     Returns:
         A pandas DataFrame with columns ``model``, ``dataset``, ``patient_id``,
@@ -160,9 +161,9 @@ def _with_subsets(episodes: Any) -> Any:
     Every episode appears once under ``all`` and once under its stratum (``quiet``
     or ``awake``), so grouping by ``subset`` yields the full cohort and each
     sleep-evidence subset from a single pass. Episodes whose ``quiet_night`` is
-    missing (NaN: the data had no insulin to classify the night) are dropped with
-    a warning rather than being silently coerced to "quiet", so they never bias a
-    stratum.
+    missing (NaN: the data had no insulin to classify the night, or the sleep
+    signal was not requested) are dropped with a warning rather than being silently
+    coerced to "quiet", so they never bias a stratum.
     """
     import pandas as pd
 
