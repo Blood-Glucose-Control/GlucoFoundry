@@ -10,6 +10,7 @@ import pandas as pd
 import pytest
 
 from src.data.demographic_resolution import (
+    _comparable_timestamps,
     resolve_attribute_at,
     resolve_episode_demographics,
 )
@@ -245,6 +246,25 @@ def test_tz_aware_constant_attributes_resolve() -> None:
     episodes = pd.DataFrame({"patient_id": ["p1"], "anchor": [idx[1].isoformat()]})
     out = resolve_episode_demographics(pd.DataFrame(), attrs, episodes)
     assert out.loc[0, "device"] == "A"
+
+
+def test_comparable_timestamps_normalizes_mixed_offsets() -> None:
+    values = pd.Series(
+        ["2024-03-09T00:00:00-05:00", None, "2024-03-11T00:00:00-04:00"],
+        index=[7, 2, 9],
+    )
+    expected = pd.Series(
+        ["2024-03-09T05:00:00Z", None, "2024-03-11T04:00:00Z"],
+        index=values.index,
+        dtype="datetime64[ns, UTC]",
+    )
+    pd.testing.assert_series_equal(_comparable_timestamps(values), expected)
+
+
+def test_comparable_timestamps_keeps_naive_values_naive() -> None:
+    values = pd.Series(["2024-03-09T00:00:00", None], index=[7, 2])
+    expected = pd.Series(values, dtype="datetime64[ns]")
+    pd.testing.assert_series_equal(_comparable_timestamps(values), expected)
 
 
 def test_resolve_named_tz_anchors_across_dst() -> None:
