@@ -42,6 +42,7 @@ def test_timegrad_forecasts_from_the_configured_column() -> None:
 
     model = object.__new__(TimeGradForecaster)
     model.config = TimeGradConfig(target_col="glucose", forecast_length=3)
+    model.device = "cpu"
     model.predictor = RepeatsTheLastValue()
     context = CONTEXT.assign(datetime=pd.date_range("2024", periods=6, freq="5min"))
 

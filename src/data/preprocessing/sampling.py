@@ -17,16 +17,16 @@ frequencies, which is essential for many time series algorithms and cross-patien
 comparisons.
 
 Functions:
-    ensure_regular_time_intervals: Normalize data to have consistent time intervals
-    resample_to_frequency: Resample time series data to a specified frequency
+    regular_grid_interval: Check that rows are on a regular grid and return its interval
+    ensure_regular_time_intervals_with_aggregation: Put rows on a regular grid,
+        combining the ones that share a step
 """
 
 import logging
-from typing import Literal, Tuple
+from typing import Tuple
 
 import numpy as np
 import pandas as pd
-from typing_extensions import deprecated
 
 from ..models import ColumnNames
 from .time_processing import get_most_common_time_interval
@@ -59,87 +59,45 @@ SUM_COLUMNS = frozenset(
 )
 
 
-@deprecated("Use ensure_regular_time_intervals_with_aggregation instead")
-def ensure_regular_time_intervals(
-    df: pd.DataFrame, direction: Literal["backward", "forward", "nearest"] = "forward"
-) -> Tuple[pd.DataFrame, int]:
-    """Ensures regular time intervals exist in the dataframe by adding rows with NaN values
-    where timestamps are missing, and maps shifted timestamps to the nearest regular interval.
+def regular_grid_interval(df: pd.DataFrame) -> int:
+    """Interval in minutes of a frame whose rows are already on a regular grid.
+
+    For loaders that build the grid themselves, with rules of their own for
+    combining rows. Nothing is moved, combined or filled here: a frame with a
+    missing, extra, repeated or shifted row is an error, because every step after
+    this one counts rows as time.
 
     Args:
-        df (pd.DataFrame): Input dataframe with datetime index
+        df: One patient's rows with a datetime index.
 
     Returns:
-        pd.DataFrame: DataFrame with regular time intervals, missing times filled with NaN,
-                     and shifted data mapped to nearest regular intervals
-    """
-    logger.info("ensure_regular_time_intervals(): Ensuring regular time intervals...")
-    # Validate inputs
-    if df.empty:
-        return df.copy(), 0  # Return empty DataFrame with same structure
+        The interval in whole minutes; 0 for an empty frame.
 
-    if df.shape[0] <= 1:
+    Raises:
+        ValueError: If the index does not hold datetimes, there is only one row,
+            the steps are not all equal, or the step is not a whole number of
+            minutes.
+    """
+    if not isinstance(df.index, pd.DatetimeIndex) or df.index.hasnans:
+        raise ValueError("DataFrame must have datetime index with no missing times")
+    if df.empty:
+        return 0
+    if len(df) == 1:
         raise ValueError("DataFrame must contain more than 1 row")
 
-    if "patient_id" not in df.columns:
-        raise ValueError("DataFrame must contain 'patient_id' column")
-
-    if not isinstance(df.index, pd.DatetimeIndex):
-        raise ValueError("DataFrame must have datetime index")
-
-    original_data = df.copy()
-    freq = get_most_common_time_interval(df)
-    logger.info(f"\tMost common time interval: {freq} minutes")
-
-    # This is possible when there are only a few rows (new users who start and quit. They would only have system messages that are very close to each other)
-    if freq == 0:
-        gid = df[ColumnNames.P_NUM.value].iloc[0]
+    steps = df.index.to_series().diff().iloc[1:]
+    step = steps.mode().iloc[0]
+    irregular = steps[(steps != step) | (steps <= pd.Timedelta(0))]
+    if not irregular.empty:
         raise ValueError(
-            f"Time interval is 0 minutes. This may indicate duplicate timestamps or insufficient data. gid: {gid}"
+            f"Rows are not on a regular time grid: {len(irregular)} of {len(steps)} "
+            f"steps are zero, negative or not the most common step ({step}), the "
+            f"first one at {irregular.index[0]}. Put the rows on a grid first, or "
+            "pass use_aggregation=True to resample them."
         )
-
-    # Create complete time range for this patient
-    full_time_range = pd.date_range(
-        start=df.index.min(),
-        end=df.index.max(),
-        freq=f"{freq}min",
-    )
-
-    # Create a DataFrame with the complete time range
-    full_df = pd.DataFrame(index=full_time_range)
-    full_df.index.name = "datetime"
-
-    # For each data point, find the nearest regular timestamp
-    tolerance = pd.Timedelta(
-        minutes=freq * (2 / 3)
-    )  # Allow up to two-thirds of the interval as tolerance
-
-    # Use merge_asof to match each original timestamp to the nearest regular timestamp
-    # First, prepare the data
-    # original_data = result_df.reset_index()
-    regular_times = pd.DataFrame({"datetime": full_time_range})
-
-    # Use merge_asof with tolerance to map shifted timestamps to regular intervals
-    mapped_data = pd.merge_asof(
-        regular_times,  # left
-        original_data,  # right
-        on="datetime",
-        tolerance=tolerance,
-        direction=direction,
-    )
-
-    # Set datetime back as index
-    mapped_data = mapped_data.set_index("datetime")
-    mapped_data.index.name = "datetime"
-
-    # For any regular timestamps that didn't get matched, we'll have NaN values
-    # This preserves the regular time grid while capturing shifted data
-
-    logger.info(
-        f"Post-ensure_regular_time_intervals(): \n\t\t\tPatient {df['patient_id'].iloc[0]} \n\t\t\t - old index length: {len(df.index)}, \n\t\t\t - new index length: {len(mapped_data.index)}"
-    )
-
-    return mapped_data, freq
+    if step % pd.Timedelta(minutes=1) != pd.Timedelta(0):
+        raise ValueError(f"The interval must be a whole number of minutes, got {step}")
+    return int(step / pd.Timedelta(minutes=1))
 
 
 def ensure_regular_time_intervals_with_aggregation(
@@ -151,8 +109,7 @@ def ensure_regular_time_intervals_with_aggregation(
     We first round each row's timestamp to the nearest interval as "_bin" (round to the nearest multiple of the detected interval).
     This function also resamples the DataFrame to multiples of the detected frequency.
 
-    Unlike ensure_regular_time_intervals which only takes one row, this function
-    aggregates multiple rows that fall within the same "_bin" (regular interval window).
+    Rows that fall within the same "_bin" (regular interval window) are combined:
 
     - Blood glucose and heart rate (``MEAN_COLUMNS``) are averaged
     - Event quantities (``SUM_COLUMNS``), such as carbohydrates and insulin doses,

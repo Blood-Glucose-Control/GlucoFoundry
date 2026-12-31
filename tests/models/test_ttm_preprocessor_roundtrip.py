@@ -132,7 +132,7 @@ def trained_model_and_artifacts(
 
     A failure here is an error in every test that uses it.
     """
-    from src.models.ttm import TTMForecaster
+    from src.models.ttm.model import TTMForecaster
 
     checkpoint_dir = os.path.join(temp_output_dir, "checkpoint")
     os.makedirs(checkpoint_dir, exist_ok=True)
@@ -242,7 +242,7 @@ class TestPreprocessorLoading:
 
     def test_preprocessor_loads_from_checkpoint(self, trained_model_and_artifacts):
         """Verify preprocessor is restored when loading checkpoint."""
-        from src.models.ttm import TTMForecaster
+        from src.models.ttm.model import TTMForecaster
 
         _, checkpoint_dir, _ = trained_model_and_artifacts
 
@@ -255,7 +255,7 @@ class TestPreprocessorLoading:
 
     def test_loaded_scaler_matches_original(self, trained_model_and_artifacts):
         """Verify loaded preprocessor has same scaler parameters as original."""
-        from src.models.ttm import TTMForecaster
+        from src.models.ttm.model import TTMForecaster
 
         original_model, checkpoint_dir, _ = trained_model_and_artifacts
 
@@ -430,7 +430,7 @@ class TestEndToEndRoundtrip:
         self, trained_model_and_artifacts, synthetic_glucose_data
     ):
         """Verify predictions after loading are in mmol/L range."""
-        from src.models.ttm import TTMForecaster
+        from src.models.ttm.model import TTMForecaster
 
         original_model, checkpoint_dir, _ = trained_model_and_artifacts
 
@@ -463,7 +463,7 @@ class TestEndToEndRoundtrip:
         self, trained_model_and_artifacts, synthetic_glucose_data
     ):
         """The checkpoint holds the trained weights and the fitted scaler."""
-        from src.models.ttm import TTMForecaster
+        from src.models.ttm.model import TTMForecaster
 
         original_model, checkpoint_dir, _ = trained_model_and_artifacts
         loaded_model = TTMForecaster.load(checkpoint_dir)
@@ -540,7 +540,7 @@ class TestDiagnostics:
         self, synthetic_glucose_data, minimal_ttm_config
     ):
         """Zero-shot TTM has no fitted scaler and still returns mmol/L."""
-        from src.models.ttm import TTMForecaster
+        from src.models.ttm.model import TTMForecaster
 
         zs_config = dataclasses.replace(
             minimal_ttm_config,

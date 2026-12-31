@@ -48,7 +48,8 @@ deactivate
 Model families are defined in `pyproject.toml` under
 `[project.optional-dependencies]`. To add one, add an entry there and run
 `source scripts/setup_model_env.sh <model>`. Model-family tests run via the
-`Makefile` (`make test-<family>`).
+`Makefile` (`make test-<family>`). TimeGrad's environment is built differently: see
+[Model environments](docs/user-guide/modeling/model-environments.md).
 
 **When to use which:**
 | Task | Environment |
@@ -197,9 +198,16 @@ when working from a fork).
   plain `pre-commit run --all-files` type-checks every one of those files, so
   it can report errors your change didn't introduce; use the two-step sequence
   above to match CI.
-- **Model-family tests (`tests/models`) are not run in CI.** If you change a
-  model family, run `make test-<family>` in its `.venvs/<family>` environment
-  (see [Environment Setup](#environment-setup)).
+- **Model-family tests (`tests/models`) run in their own workflow,**
+  `.github/workflows/model-tests.yml`, on pull requests that touch
+  `src/models/`, `src/config/schemas/`, `tests/models/` or what builds the
+  environments. It builds each environment with `scripts/setup_model_env.sh` and
+  runs `make test-<family>` without the tests marked `slow`, which download
+  large pretrained weights (TTM's are small, so its slow tests do run). If you
+  change a model family, run `make test-<family>` yourself: that includes the
+  slow tests (see [Environment Setup](#environment-setup)). Toto is the
+  exception: its environment does not resolve today, so its model tests run
+  nowhere.
 
 ## Code quality standards
 

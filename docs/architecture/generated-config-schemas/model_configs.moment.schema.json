@@ -21,19 +21,6 @@
       "title": "Covariate Cols",
       "type": "array"
     },
-    "data_config": {
-      "anyOf": [
-        {
-          "additionalProperties": true,
-          "type": "object"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "title": "Data Config"
-    },
     "early_stopping_participants": {
       "default": 0.1,
       "exclusiveMaximum": 1.0,
@@ -86,6 +73,16 @@
       "exclusiveMinimum": 0.0,
       "title": "Learning Rate",
       "type": "number"
+    },
+    "loss_function": {
+      "default": "mse",
+      "enum": [
+        "mse",
+        "mae",
+        "huber"
+      ],
+      "title": "Loss Function",
+      "type": "string"
     },
     "max_train_windows": {
       "anyOf": [
@@ -148,19 +145,6 @@
       "minLength": 1,
       "title": "Time Col",
       "type": "string"
-    },
-    "training_config": {
-      "anyOf": [
-        {
-          "additionalProperties": true,
-          "type": "object"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "title": "Training Config"
     },
     "training_mode": {
       "default": "fine_tune",
