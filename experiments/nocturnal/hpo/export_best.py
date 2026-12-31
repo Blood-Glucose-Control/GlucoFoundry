@@ -112,6 +112,8 @@ def evaluation_flags(provenance: Dict[str, Any]) -> List[str]:
         str(provenance["context_length"]),
         "--forecast-length",
         str(provenance["forecast_length"]),
+        "--episode-imputation-threshold-mins",
+        str(provenance["selection_config"]["data"]["imputation_threshold_mins"]),
     ]
     if provenance["covariate_cols"]:
         flags += ["--covariate-cols", *provenance["covariate_cols"]]

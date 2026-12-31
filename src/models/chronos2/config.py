@@ -26,7 +26,7 @@ class Chronos2Config(ModelConfig):
     """Configuration for Chronos-2 model using AutoGluon's TimeSeriesPredictor.
 
     Inherits from ModelConfig and adds Chronos-2-specific attributes for
-    AutoGluon training, gap handling, and covariate configuration.
+    AutoGluon training and covariate configuration.
 
     Attributes:
         max_steps: Number of fine-tuning gradient steps. AutoGluon's
@@ -51,17 +51,10 @@ class Chronos2Config(ModelConfig):
             effect on zero-shot prediction or on a loaded checkpoint. With
             ``cross_learning`` it changes the predictions.
         time_limit: AutoGluon time limit in seconds (None = unlimited).
-        imputation_threshold_mins: Gaps up to this duration are interpolated.
-        min_segment_length: Minimum rows for a gap-handled segment to be kept.
-            Auto-computed as context_length + forecast_length if None.
         covariate_cols: Column names for past-only context covariates (e.g.,
             ["iob"] or ["iob", "cob"]). Included in training data and context
             windows but NOT provided for the forecast horizon. Empty (glucose
             only) by default.
-        target_col: Source column name for the target variable.
-        patient_col: Column name for patient identifiers in flat DataFrames.
-        time_col: Column name for timestamps in flat DataFrames.
-        interval_mins: Data sampling interval in minutes.
         eval_metric: AutoGluon evaluation metric.
         enable_ensemble: Whether to enable AutoGluon ensembling.
         min_past: Minimum past context for AutoGluon sliding windows.
@@ -100,10 +93,6 @@ class Chronos2Config(ModelConfig):
     # None = use HF Trainer default (500). Set explicitly to override.
     fine_tune_logging_steps: Optional[int] = None
 
-    # Gap handling (used in _prepare_training_data)
-    imputation_threshold_mins: int = 45
-    min_segment_length: Optional[int] = None
-
     # Covariates — column names to include as past-only context features.
     # These columns appear in training data and inference context windows but
     # are NOT provided for the forecast horizon (avoiding data leakage from
@@ -114,7 +103,6 @@ class Chronos2Config(ModelConfig):
     # receives these as known_covariates_names. Past-only covariates (IOB,
     # COB) stay in covariate_cols above.
     known_covariate_cols: List[str] = field(default_factory=list)
-    target_col: str = "bg_mM"
     # Joint co-target mode: when joint_target_cols has >1 entry, each column becomes
     # a separate item in the AutoGluon panel (long-format stacking). The model
     # trains jointly on all targets via shared weights. At inference, only
@@ -122,11 +110,6 @@ class Chronos2Config(ModelConfig):
     # Empty list = single-target mode (backward compatible, uses covariates).
     # covariate_cols are ignored in multi-target mode.
     joint_target_cols: List[str] = field(default_factory=list)
-    patient_col: str = "patient_id"
-    time_col: str = "datetime"
-
-    # Data grid
-    interval_mins: int = 5  # CGM sampling interval (5 min for all datasets)
 
     # AutoGluon training settings
     eval_metric: str = "WQL"
@@ -150,8 +133,8 @@ class Chronos2Config(ModelConfig):
     eval_during_fine_tune: bool = True
     # min_past=1 is AutoGluon's default. It controls the minimum number of past
     # steps required when AutoGluon creates sliding windows from each segment.
-    # With gap-handled segments (each >= context_length + forecast_length rows),
-    # most windows naturally get full context regardless of this setting.
+    # A series has at least context_length + forecast_length steps, so the longer
+    # it is, the more of its windows have a full context.
     min_past: int = 1
 
     # Periodic checkpointing during fine-tuning.
@@ -167,9 +150,6 @@ class Chronos2Config(ModelConfig):
         return len(self.joint_target_cols) > 1
 
     def __post_init__(self):
-        if self.min_segment_length is None:
-            self.min_segment_length = self.context_length + self.forecast_length
-
         # Validate multi-target config
         if self.is_multitarget and self.target_col not in self.joint_target_cols:
             raise ValueError(

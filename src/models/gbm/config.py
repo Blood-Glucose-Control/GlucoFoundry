@@ -62,16 +62,8 @@ class GBMConfig(ModelConfig):
     # Underlying tabular model hyperparameters (passed as model_hyperparameters)
     model_hyperparameters: Dict[str, Any] = field(default_factory=dict)
 
-    # Gap handling
-    imputation_threshold_mins: int = 45
-    min_segment_length: Optional[int] = None
-
     # Covariates
     covariate_cols: List[str] = field(default_factory=list)
-    target_col: str = "bg_mM"
-    patient_col: str = "patient_id"
-    time_col: str = "datetime"
-    interval_mins: int = 5
 
     # AutoGluon settings
     eval_metric: str = "WQL"
@@ -89,8 +81,6 @@ class GBMConfig(ModelConfig):
                 f"GBM backend must be one of {sorted(_BACKEND_TO_MODEL_NAME)}, "
                 f"got {self.backend!r}"
             )
-        if self.min_segment_length is None:
-            self.min_segment_length = self.context_length + self.forecast_length
 
     @property
     def autogluon_model_key(self) -> str:

@@ -4,6 +4,8 @@ import importlib.util
 
 import pytest
 
+from src.config.schemas.model_configs import build_model_runtime_config
+
 pytestmark = pytest.mark.skipif(
     importlib.util.find_spec("torch") is None,
     reason="requires torch",
@@ -27,12 +29,13 @@ class TestTimesFMConfigValidation:
         with pytest.raises(ValueError, match="interval_mins must be positive"):
             timesfm_config_cls(interval_mins=interval_mins)
 
-    @pytest.mark.parametrize("val_patient_ratio", [-0.1, 1.0, 1.5])
-    def test_val_patient_ratio_must_be_in_expected_range(
-        self, timesfm_config_cls, val_patient_ratio
-    ):
-        with pytest.raises(ValueError, match="val_patient_ratio must be in \\[0, 1\\)"):
-            timesfm_config_cls(val_patient_ratio=val_patient_ratio)
+    @pytest.mark.parametrize("setting", ["val_patient_ratio", "eval_temporal_frac"])
+    def test_the_config_no_longer_splits_the_data(self, timesfm_config_cls, setting):
+        """fit() holds participants out, by early_stopping_participants."""
+        with pytest.raises(TypeError, match=setting):
+            timesfm_config_cls(**{setting: 0.2})
+        with pytest.raises(ValueError, match=setting):
+            build_model_runtime_config("timesfm", {setting: 0.2})
 
 
 class TestSavedCheckpointConfig:

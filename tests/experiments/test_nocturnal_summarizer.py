@@ -16,6 +16,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
+from experiments.nocturnal._old_runs import OldRunError
 from experiments.nocturnal.summarize import NocturnalSummarizer
 
 # ---------------------------------------------------------------------------
@@ -33,6 +34,7 @@ _RESULTS_TEMPLATE = {
     "config": {"context_length": 512, "forecast_length": 72},
     "cov_bucket": "zero_shot",
     "input_set": "glucose",
+    "episode_imputation_threshold_mins": 45,
     "overall_rmse": 3.53,
     "total_episodes": 1830,
     "per_patient": [
@@ -104,6 +106,7 @@ class TestNocturnalParseRunDir:
         assert row["total_episodes"] == 1830
         assert row["context_length"] == 512
         assert row["forecast_length"] == 72
+        assert row["episode_imputation_threshold_mins"] == 45
         assert row["git_commit"] == "9ee5b38"
         assert row["experiment_type"] == "nocturnal_forecasting"
         assert row["ctx_fh"] == "512ctx_72fh"
@@ -163,15 +166,15 @@ class TestNocturnalParseRunDir:
         run_dir.mkdir(parents=True)
         (run_dir / "nocturnal_results.json").write_text(json.dumps(_RESULTS_TEMPLATE))
         s = NocturnalSummarizer(tmp_path)
-        with pytest.raises(ValueError, match="nocturnal_results.json") as excinfo:
+        with pytest.raises(OldRunError, match="nocturnal_results.json") as excinfo:
             s._parse_run_dir("512ctx_72fh", "ttm", run_dir)
         assert str(run_dir) in str(excinfo.value)
-        with pytest.raises(ValueError, match="nocturnal_results.json"):
+        with pytest.raises(OldRunError, match="nocturnal_results.json"):
             s.summarize()
 
-    @pytest.mark.parametrize("field", ["cov_bucket", "input_set"])
-    def test_run_without_covariate_labels_is_rejected(self, tmp_path, field):
-        """A run written before ``cov_bucket``/``input_set`` is not relabelled."""
+    @pytest.mark.parametrize("field", ["cov_bucket", "input_set", "total_episodes"])
+    def test_run_without_a_current_field_is_rejected(self, tmp_path, field):
+        """A run written before the summary had *field* is not read."""
         results = {k: v for k, v in _RESULTS_TEMPLATE.items() if k != field}
         run_dir = _make_run(
             tmp_path,
@@ -183,23 +186,28 @@ class TestNocturnalParseRunDir:
             {**_CONFIG_TEMPLATE, "cli_args": {"covariate_cols": ["iob"]}},
         )
         s = NocturnalSummarizer(tmp_path)
-        with pytest.raises(ValueError, match=f"no '{field}'") as excinfo:
+        with pytest.raises(OldRunError, match=f"no '{field}'") as excinfo:
             s._parse_run_dir("512ctx_72fh", "ttm", run_dir)
         assert str(run_dir) in str(excinfo.value)
+        with pytest.raises(OldRunError, match=f"no '{field}'"):
+            s.summarize()
 
-    def test_fallback_episode_count_from_per_patient(self, tmp_path):
-        """If total_episodes is absent, sum from per_patient list."""
-        results = {k: v for k, v in _RESULTS_TEMPLATE.items() if k != "total_episodes"}
+    def test_old_run_is_rejected_even_when_it_has_no_score(self, tmp_path):
+        """The old-format check comes first: the run is not skipped as unscored."""
+        results = {
+            k: v
+            for k, v in _RESULTS_TEMPLATE.items()
+            if k not in ("input_set", "overall_rmse")
+        }
         run_dir = _make_run(
             tmp_path, "512ctx_72fh", "ttm", "2026-02-21_2000_d_m", results
         )
         s = NocturnalSummarizer(tmp_path)
-        row = s._parse_run_dir("512ctx_72fh", "ttm", run_dir)
-        assert row is not None
-        assert row["total_episodes"] == 11  # 6 + 5 from per_patient fixture
+        with pytest.raises(OldRunError, match="no 'input_set'"):
+            s._parse_run_dir("512ctx_72fh", "ttm", run_dir)
 
-    def test_reads_alternate_config_filename(self, tmp_path):
-        """experiment_configs.json (plural) is a valid fallback."""
+    def test_plural_config_file_is_rejected(self, tmp_path):
+        """``experiment_configs.json`` is not read in place of the current name."""
         run_dir = _make_run(
             tmp_path,
             "512ctx_72fh",
@@ -210,8 +218,70 @@ class TestNocturnalParseRunDir:
             config_filename="experiment_configs.json",
         )
         s = NocturnalSummarizer(tmp_path)
-        row = s._parse_run_dir("512ctx_72fh", "ttm", run_dir)
+        with pytest.raises(OldRunError, match="experiment_configs.json") as excinfo:
+            s._parse_run_dir("512ctx_72fh", "ttm", run_dir)
+        assert str(run_dir) in str(excinfo.value)
+        assert "experiment_config.json" in str(excinfo.value)
+
+    def test_current_config_wins_over_a_leftover_plural_file(self, tmp_path):
+        run_dir = _make_run(
+            tmp_path,
+            "512ctx_72fh",
+            "ttm",
+            "2026-02-21_2000_d_m",
+            _RESULTS_TEMPLATE,
+            _CONFIG_TEMPLATE,
+        )
+        (run_dir / "experiment_configs.json").write_text(
+            json.dumps({"environment": {"git_commit": "0000000"}})
+        )
+        row = NocturnalSummarizer(tmp_path)._parse_run_dir(
+            "512ctx_72fh", "ttm", run_dir
+        )
         assert row is not None
+        assert row["git_commit"] == "9ee5b38"
+
+    @pytest.mark.parametrize("missing", ["model", "dataset"])
+    @pytest.mark.parametrize("also_missing", [None, "input_set"])
+    def test_summary_without_model_or_dataset_is_skipped(
+        self, tmp_path, caplog, missing, also_missing
+    ):
+        """Such a summary is damaged, not old. The folder's name is not used."""
+        results = {
+            k: v
+            for k, v in _RESULTS_TEMPLATE.items()
+            if k not in (missing, also_missing)
+        }
+        run_dir = _make_run(
+            tmp_path, "512ctx_72fh", "ttm", "2026-02-21_2000_d_m", results
+        )
+        s = NocturnalSummarizer(tmp_path)
+        with caplog.at_level("WARNING"):
+            assert s._parse_run_dir("512ctx_72fh", "ttm", run_dir) is None
+        assert str(run_dir) in caplog.text
+        assert "model or dataset" in caplog.text
+
+    def test_summary_that_is_not_an_object_is_skipped(self, tmp_path):
+        run_dir = _make_run(tmp_path, "512ctx_72fh", "ttm", "2026-02-21_2000_d_m", {})
+        (run_dir / "results_summary.json").write_text("[1, 2]")
+        s = NocturnalSummarizer(tmp_path)
+        assert s._parse_run_dir("512ctx_72fh", "ttm", run_dir) is None
+
+    def test_checkpoint_comes_from_the_summary(self, tmp_path):
+        """The run's config file is not a second source for the checkpoint."""
+        run_dir = _make_run(
+            tmp_path,
+            "512ctx_72fh",
+            "ttm",
+            "2026-02-21_2000_d_m",
+            _RESULTS_TEMPLATE,
+            {**_CONFIG_TEMPLATE, "cli_args": {"checkpoint": "/elsewhere/ckpt"}},
+        )
+        row = NocturnalSummarizer(tmp_path)._parse_run_dir(
+            "512ctx_72fh", "ttm", run_dir
+        )
+        assert row is not None
+        assert row["checkpoint"] is None
         assert row["git_commit"] == "9ee5b38"
 
 
@@ -312,7 +382,9 @@ class TestNocturnalBestRuns:
     def test_compute_columns_from_run_manifest(self, tmp_path):
         from src.workflows.runtime.compute import build_compute_block
 
-        new = _make_run(
+        # The manifest is written last, so a run that was stopped before the
+        # end has a summary and no manifest. It keeps its row, without a cost.
+        finished = _make_run(
             tmp_path, "512ctx_72fh", "tft", "2026-02-21_2100_d_m", _RESULTS_TEMPLATE
         )
         compute = build_compute_block(
@@ -325,7 +397,7 @@ class TestNocturnalBestRuns:
             },
             hardware={"gpu_available": True, "gpu_count": 1, "gpu_names": ["G"]},
         )
-        (new / "run_manifest.json").write_text(json.dumps({"compute": compute}))
+        (finished / "run_manifest.json").write_text(json.dumps({"compute": compute}))
         _make_run(
             tmp_path, "512ctx_72fh", "tft", "2026-02-21_2101_d_m", _RESULTS_TEMPLATE
         )
@@ -336,9 +408,9 @@ class TestNocturnalBestRuns:
         assert row["forward_flops_per_episode"] == pytest.approx(2.5e9)
         assert row["evaluate_seconds"] == pytest.approx(7.5)
         assert row["gpu_name"] == "G"
-        old = df.loc["2026-02-21_2101_d_m"]
-        assert pd.isna(old["n_parameters"]) and pd.isna(
-            old["forward_flops_per_episode"]
+        stopped = df.loc["2026-02-21_2101_d_m"]
+        assert pd.isna(stopped["n_parameters"]) and pd.isna(
+            stopped["forward_flops_per_episode"]
         )
 
     def test_best_by_model(self, tmp_path):

@@ -25,10 +25,13 @@ import pytest
 # shared autogluon venv (conftest.py also enforces this at collection time).
 pytest.importorskip("autogluon.timeseries")
 
+from src.data.preprocessing.gap_handling import (  # noqa: E402
+    TrainingSeries,
+    build_training_data,
+)
 from src.models.autogluon_data_utils import (  # noqa: E402
     build_autogluon_context_frame,
-    convert_to_patient_dict,
-    format_segments_for_autogluon,
+    format_series_for_autogluon,
 )
 from src.models.chronos2.config import Chronos2Config  # noqa: E402
 from src.models.chronos2.model import Chronos2Forecaster  # noqa: E402
@@ -50,6 +53,10 @@ def _make_patient_df(n_days=5, include_iob=True, start="2024-01-01"):
     if include_iob:
         df["iob"] = rng.exponential(0.5, n).clip(0, 5)
     return df
+
+
+def _series(frame, series_id="seg"):
+    return TrainingSeries(series_id=series_id, patient_id="p", frame=frame)
 
 
 def _make_flat_df(n_patients=3, n_days=5, include_iob=True):
@@ -161,18 +168,6 @@ class TestChronos2:
         hp_no_ckpt = cfg_no_ckpt.get_autogluon_hyperparameters()
         assert "fine_tune_trainer_kwargs" not in hp_no_ckpt["Chronos2"]
 
-    def test_flat_df_to_patient_dict(self):
-        """Registry flat df → patient dict. Regression: float 1.0 → key "1" not "1.0"."""
-        flat = _make_flat_df(n_patients=3, n_days=2)
-        flat = flat.sample(frac=1, random_state=42).reset_index(drop=True)  # shuffle
-        result = convert_to_patient_dict(flat, "patient_id", "datetime")
-
-        assert set(result.keys()) == {"1", "2", "3"}  # clean strings, not "1.0"
-        for pdf in result.values():
-            assert isinstance(pdf.index, pd.DatetimeIndex)
-            assert pdf.index.is_monotonic_increasing
-            assert "patient_id" not in pdf.columns
-
     def test_midnight_episodes(self):
         """Episodes are midnight-anchored with correct dimensions."""
         episodes = build_overnight_episodes(
@@ -237,7 +232,7 @@ class TestChronos2:
     def test_segments_without_covariates_are_glucose_only(self):
         """No covariates requested: the AutoGluon frame has only the target."""
         segment = _make_patient_df(n_days=2, include_iob=True)
-        ts = format_segments_for_autogluon({"seg": segment}, "bg_mM")
+        ts = format_series_for_autogluon([_series(segment)], "bg_mM")
         assert list(ts.columns) == ["target"]
 
     def test_evaluation_plots_without_covariates_plot_none(self, monkeypatch, tmp_path):
@@ -258,31 +253,27 @@ class TestChronos2:
         assert seen and all(cols == [] for cols in seen)
 
     def test_data_pipeline(self):
-        """Core pipeline: flat df → segments → TimeSeriesDataFrame with covariates."""
-        from src.data.preprocessing.gap_handling import segment_all_patients
-
-        flat = _make_flat_df(n_patients=2, n_days=5)
-        patient_dict = convert_to_patient_dict(flat, "patient_id", "datetime")
-        segments = segment_all_patients(
-            patient_dict,
-            imputation_threshold_mins=45,
-            min_segment_length=584,
+        """Core pipeline: table → series → TimeSeriesDataFrame with covariates."""
+        data = build_training_data(
+            _make_flat_df(n_patients=2, n_days=5),
+            min_length=584,
+            early_stopping_participants=0,
         )
-        ts = format_segments_for_autogluon(segments, "bg_mM", ["iob"])
+        ts = format_series_for_autogluon(data.train, "bg_mM", ["iob"])
 
-        assert ts.num_items == len(segments)
+        assert ts.num_items == len(data.train) > 0
         assert ts["target"].isna().sum() == 0
         assert ts["iob"].isna().sum() == 0
 
     def test_covariate_robustness(self):
         """Missing covariate column → zeros; NaN → forward-filled."""
         seg_no_iob = _make_patient_df(n_days=2, include_iob=False)
-        ts1 = format_segments_for_autogluon({"seg": seg_no_iob}, "bg_mM", ["iob"])
+        ts1 = format_series_for_autogluon([_series(seg_no_iob)], "bg_mM", ["iob"])
         assert (ts1["iob"] == 0.0).all()
 
         seg_nan = _make_patient_df(n_days=2, include_iob=True)
         seg_nan.iloc[10:20, seg_nan.columns.get_loc("iob")] = np.nan
-        ts2 = format_segments_for_autogluon({"seg": seg_nan}, "bg_mM", ["iob"])
+        ts2 = format_series_for_autogluon([_series(seg_nan)], "bg_mM", ["iob"])
         assert ts2["iob"].isna().sum() == 0
 
     def test_build_autogluon_context_frame_single_target(self):
@@ -466,15 +457,16 @@ class TestMultitarget:
     def test_segments_stacked_as_separate_items(self):
         """2 segments x 2 targets → 4 items named seg_0__bg_mM, seg_0__iob, etc."""
         rng = np.random.default_rng(42)
-        segments = {}
+        series = []
         for i in range(2):
             idx = pd.date_range("2024-01-01", periods=20, freq="5min")
-            segments[f"seg_{i}"] = pd.DataFrame(
+            frame = pd.DataFrame(
                 {"bg_mM": rng.normal(7, 1, 20), "iob": rng.exponential(0.5, 20)},
                 index=idx + pd.Timedelta(days=i),
             )
+            series.append(_series(frame, f"seg_{i}"))
 
-        ts = format_segments_for_autogluon(segments, target_cols=["bg_mM", "iob"])
+        ts = format_series_for_autogluon(series, target_cols=["bg_mM", "iob"])
 
         assert ts.num_items == 4
         assert list(ts.columns) == ["target"]
@@ -486,7 +478,7 @@ class TestMultitarget:
         ]
         # Values match originals
         np.testing.assert_array_almost_equal(
-            ts.loc["seg_0__bg_mM"]["target"].values, segments["seg_0"]["bg_mM"].values
+            ts.loc["seg_0__bg_mM"]["target"].values, series[0].frame["bg_mM"].values
         )
 
     def test_inference_extracts_primary_target_only(self):
@@ -523,7 +515,7 @@ class TestChronos2GPU:
 
     def test_fit_predict(self):
         """Full pipeline: config → fit → predict."""
-        config = Chronos2Config(max_steps=1, min_segment_length=100)
+        config = Chronos2Config(max_steps=1)
         model = Chronos2Forecaster(config)
 
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -540,7 +532,7 @@ class TestChronos2GPU:
 
     def test_save_and_load(self):
         """Trained model persists and reloads correctly."""
-        config = Chronos2Config(max_steps=1, min_segment_length=100)
+        config = Chronos2Config(max_steps=1)
         model = Chronos2Forecaster(config)
 
         with tempfile.TemporaryDirectory() as tmpdir:

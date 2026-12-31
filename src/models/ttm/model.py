@@ -5,8 +5,11 @@ This module provides a concrete implementation of TTM that inherits from
 the base TSFM framework, demonstrating how to integrate existing models.
 """
 
+import copy
 import logging
+import math
 import os
+from dataclasses import replace
 from typing import Any, Dict, List, Optional, Tuple, TypedDict, cast
 
 import numpy as np
@@ -21,14 +24,11 @@ from transformers import (
 from tsfm_public import (
     TimeSeriesForecastingPipeline,
     TimeSeriesPreprocessor,
-    get_datasets,
 )
+from tsfm_public.toolkit.dataset import ForecastDFDataset
 from tsfm_public.toolkit.get_model import get_model
 
-from ...data.models import ColumnNames
-from ...data.preprocessing.split_or_combine_patients import (
-    reduce_features_multi_patient,
-)
+from ...data.preprocessing.gap_handling import TrainingData, TrainingSeries
 from ...utils.logging_helper import debug_print, error_print, info_print
 
 # Local imports
@@ -36,11 +36,41 @@ from ..base import BaseTimeSeriesFoundationModel, ModelConfig, TrainingBackend
 from ..base.checkpoint_helpers import (
     CHECKPOINT_FILENAME_POLICY,
     _shared_load_preprocessor_artifact,
+    _shared_save_checkpoint_bundle,
     _shared_save_preprocessor_artifact,
 )
 from .config import TTMConfig
 
 logger = logging.getLogger(__name__)
+
+#: Where a checkpoint keeps TinyTimeMixer's own files (its ``config.json`` and
+#: weights), inside the checkpoint directory.
+HF_MODEL_DIR = "hf_model"
+
+#: The column that keeps the training series apart. A participant can have several.
+SERIES_COL = "series_id"
+
+
+def _keep_last_windows(
+    series: List[TrainingSeries], percent: int, window: int
+) -> List[TrainingSeries]:
+    """The last *percent* of each participant's windows, and at least one.
+
+    A participant's windows are counted over all of their series.
+    """
+    by_participant: Dict[str, List[TrainingSeries]] = {}
+    for one in series:
+        by_participant.setdefault(one.patient_id, []).append(one)
+    kept: List[TrainingSeries] = []
+    for own in by_participant.values():
+        counts = [max(len(one.frame) - window + 1, 0) for one in own]
+        left = math.ceil(sum(counts) * percent / 100)
+        for one, count in zip(reversed(own), reversed(counts)):
+            take = min(left, count)
+            if take:
+                kept.append(replace(one, frame=one.frame.iloc[-(take + window - 1) :]))
+            left -= take
+    return kept
 
 
 def _validate_preprocessor_schema(preprocessor: TimeSeriesPreprocessor) -> None:
@@ -249,54 +279,18 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
     def _initialize_model(self) -> None:
         """Initialize the TTM model architecture.
 
-        Loads pre-trained model and configures parameter gradients based
-        on training_mode.
+        Loads the pre-trained model, with the parameters the config freezes
+        frozen. For ``from_scratch``, its weights are replaced by random ones.
 
         Raises:
             Exception: If model initialization fails
         """
         try:
             info_print(f"Initializing TTM model from {self.config.model_path}")
-
-            # Prepare minimal parameters for TTM model initialization
-            model_params = {
-                "model_path": self.config.model_path,
-                "context_length": self.config.context_length,
-                "prediction_length": self.config.forecast_length,
-                "freq": f"{self.config.interval_mins}min",
-                "return_model_key": False,  # Ensure we get the model object, not a string
-            }
-
-            # Only add prediction_filter_length if it's not None
-            if self.config.prediction_filter_length is not None:
-                model_params["prediction_filter_length"] = (
-                    self.config.prediction_filter_length
-                )
-
-            info_print(
-                f"Attempting to load TTM model with the following parameters: \n {model_params}"
-            )
-            # Get TTM model using the existing tsfm_public toolkit
-            ttm_model = get_model(**model_params)
-
-            # Validate that we received a model object, not a string
-            if isinstance(ttm_model, str):
-                raise TypeError(
-                    f"Expected model object from get_model(), but received string: {ttm_model}"
-                )
-
-            # Configure parameter gradients based on training strategy
-            if self.config.training_mode == "zero_shot":
-                info_print("Freezing all parameters for zero-shot evaluation")
-                for param in ttm_model.parameters():
-                    param.requires_grad = False
-            else:
-                # For any training scenario (fine_tune, from_scratch), enable gradients
-                info_print(
-                    f"Enabling gradients for all parameters ({self.config.training_mode} mode)"
-                )
-                for param in ttm_model.parameters():
-                    param.requires_grad = True
+            ttm_model = self._load_ttm_model(cast(str, self.config.model_path))
+            if self.config.training_mode == "from_scratch":
+                info_print("Replacing the pretrained weights with random ones")
+                ttm_model = self._with_random_weights(ttm_model)
 
             self.model = ttm_model
             info_print("TTM model initialized successfully")
@@ -306,83 +300,74 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
             raise
 
     def _prepare_training_data(
-        self,
-        train_data: Any,
-    ) -> Tuple[DataLoader, Optional[DataLoader], Optional[DataLoader]]:
-        """Prepare data loaders for training, validation, and testing.
-
-        Data splitting is controlled by self.config.split_config.
+        self, data: TrainingData
+    ) -> Tuple[DataLoader, Optional[DataLoader], None]:
+        """Cut the series into windows, scaled by the statistics of ``data.train``.
 
         Args:
-            train_data: Training data (DataFrame or dict of patient DataFrames)
+            data: The series to learn from and those held out.
 
         Returns:
-            Tuple of train, validation, and test DataLoaders (split based on config)
+            Tuple of (train_loader, held_out_loader, None). The second is None
+            when nobody is held out.
 
         Raises:
-            ValueError: If train_data is not a DataFrame or dict
-            Exception: If data preprocessing fails
+            ValueError: If the data lacks a covariate the config lists
         """
-        info_print("Preparing data for TTM training...")
-        data = self._normalize_training_input(train_data)
-        self._require_training_covariates(data)
+        train_table = self._as_table(data.train)
+        self._require_training_covariates(train_table)
         # Built from the training data, not kept from an earlier predict call.
-        column_specifiers = self._create_column_specifiers(data)
+        column_specifiers = self._create_column_specifiers(train_table)
         self.column_specifiers = column_specifiers
         self._log_column_specifiers(column_specifiers)
         preprocessor = self._ensure_training_preprocessor(column_specifiers)
+        preprocessor.train(train_table)
 
-        logger.info("\n")
-        info_print("Splitting data into train/val/test sets...")
-        info_print(f"  Split config: {self.config.split_config}")
-        try:
-            dset_train, dset_val, dset_test = self._build_training_datasets(
-                data=data,
-                preprocessor=preprocessor,
+        train = data.train
+        if self.config.fewshot_percent < 100:
+            train = _keep_last_windows(
+                train,
+                self.config.fewshot_percent,
+                self.config.context_length + self.config.forecast_length,
             )
-            train_loader = self._build_data_loader(
-                dset_train,
-                shuffle=True,
+        train_loader = self._build_data_loader(
+            self._build_dataset(train, preprocessor), shuffle=True
+        )
+        held_out_loader = None
+        if data.early_stopping:
+            held_out_loader = self._build_data_loader(
+                self._build_dataset(data.early_stopping, preprocessor), shuffle=False
             )
-            val_loader = self._build_optional_data_loader(
-                dset_val,
-                shuffle=False,
-            )
-            test_loader = self._build_optional_data_loader(
-                dset_test,
-                shuffle=False,
-            )
-            self._log_dataset_sizes(dset_train, dset_val, dset_test)
-
-            return train_loader, val_loader, test_loader
-
-        except Exception as e:
-            error_print(f"Failed to prepare data: {str(e)}")
-            raise
+        info_print(
+            f"Training windows: {len(cast(Any, train_loader.dataset)):,}, held out: "
+            f"{len(cast(Any, held_out_loader.dataset)) if held_out_loader else 0:,}"
+        )
+        return train_loader, held_out_loader, None
 
     def _train_model(
         self,
-        train_data: Any,
+        data: TrainingData,
         output_dir: str = "./output",
         **kwargs,
     ) -> Dict[str, Any]:
         """Execute model training.
 
-        Data splitting for train/val/test is controlled by self.config.split_config.
+        TTM trains for all its epochs. The held-out participants are used once,
+        to score the trained model.
 
         Args:
-            train_data: Training data (will be split based on config)
+            data: The series to learn from and those held out.
             output_dir: Directory for saving checkpoints and logs
             **kwargs: Additional arguments (e.g., resume_from_checkpoint)
 
         Returns:
-            Dictionary containing train_metrics and test_metrics
+            Dictionary containing train_metrics, test_metrics (of the held-out
+            participants, empty when nobody is held out) and training_history
         """
         self._configure_training_environment()
 
         info_print("Starting TTM training using HuggingFace Trainer...")
-        # Prepare data loaders (splits based on config)
-        train_loader, val_loader, test_loader = self._prepare_training_data(train_data)
+        train_loader, held_out_loader, _ = self._prepare_training_data(data)
 
         # Create training arguments
         training_args = self._create_training_arguments(output_dir)
@@ -391,7 +376,7 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
         trainer = self._build_trainer(
             training_args=training_args,
             train_loader=train_loader,
-            val_loader=val_loader,
+            held_out_loader=held_out_loader,
         )
 
         # Train the model
@@ -402,18 +387,17 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
         else:
             train_result = trainer.train()
 
-        # Save the model
-        trainer.save_model(output_dir=output_dir)
-
-        # Save the preprocessor (critical for inference on holdout patients)
+        # The output directory is a checkpoint load() can read: this wrapper's
+        # config.json, then the weights and the preprocessor (needed for
+        # inference on holdout patients).
+        _shared_save_checkpoint_bundle(output_dir, config_payload=self.config.to_dict())
         self._save_checkpoint(output_dir)
 
         training_history = self._capture_training_history(trainer)
-        test_metrics = self._evaluate_test_loader(trainer, test_loader)
 
         return {
             "train_metrics": train_result.metrics,
-            "test_metrics": test_metrics,
+            "test_metrics": self._evaluate_held_out(trainer),
             "training_history": training_history,
         }
 
@@ -442,13 +426,23 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
 
         Returns:
             Predictions as numpy array (in original scale if inverse_scale=True).
+
+        Raises:
+            RuntimeError: If the model is ``from_scratch`` and not fitted.
         """
+        if self.config.training_mode == "from_scratch" and not self.is_fitted:
+            raise RuntimeError(
+                "TTM with training_mode=from_scratch has random weights until it "
+                "is trained. Call fit() or load() before predicting."
+            )
         self._warn_quantiles_not_supported(quantile_levels)
 
         if kwargs:
             logger.debug("Ignoring unsupported TTM predict kwargs: %s", list(kwargs))
 
         model = self._require_initialized_model()
+        if isinstance(data, pd.DataFrame):
+            self._require_prediction_covariates(data)
 
         if self.is_fitted:
             # Fine-tuned path: preprocessor handles scaling + inverse scaling
@@ -464,6 +458,7 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
                 explode_forecasts=True,
                 inverse_scale_outputs=inverse_scale,
                 batch_size=batch_size or self.config.batch_size,
+                device=self._pipeline_device(),
             )
             forecast_df = pipeline(data)
             target_col = self.preprocessor.target_columns[0]
@@ -519,6 +514,7 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
         # groups episodes correctly in a single batched forward pass.
         if self.preprocessor is None and self.config.training_mode == "zero_shot":
             model = self._require_initialized_model()
+            self._require_prediction_covariates(data)
             pipeline, target_col = self._build_zero_shot_pipeline_for_data(
                 data=data,
                 model=model,
@@ -537,7 +533,10 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
         return super()._predict_batch(data, episode_col)
 
     def _save_checkpoint(self, output_dir: str) -> None:
-        """Save model checkpoint and preprocessor.
+        """Save TinyTimeMixer's own files under ``hf_model/``, and the preprocessor.
+
+        ``save_pretrained`` writes a ``config.json`` of its own, so it gets a
+        directory to itself: ``output_dir``'s ``config.json`` is this wrapper's.
 
         Args:
             output_dir: Directory path for saving checkpoint
@@ -545,8 +544,9 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
         import pickle
 
         if self.model is not None and hasattr(self.model, "save_pretrained"):
-            self.model.save_pretrained(output_dir)  # type: ignore[union-attr]
-            info_print(f"TTM model saved to {output_dir}")
+            hf_model_dir = os.path.join(output_dir, HF_MODEL_DIR)
+            self.model.save_pretrained(hf_model_dir)  # type: ignore[union-attr]
+            info_print(f"TTM model saved to {hf_model_dir}")
 
         if self.preprocessor is None:
             logger.warning(
@@ -573,30 +573,21 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
             model_dir: Directory containing saved checkpoint
 
         Raises:
+            FileNotFoundError: If ``model_dir`` has no ``hf_model/`` directory.
             Exception: If loading fails
         """
         import pickle
 
-        model_params = {
-            "model_path": model_dir,
-            "context_length": self.config.context_length,
-            "prediction_length": self.config.forecast_length,
-            "freq": f"{self.config.interval_mins}min",
-            "return_model_key": False,
-        }
-        if self.config.prediction_filter_length is not None:
-            model_params["prediction_filter_length"] = (
-                self.config.prediction_filter_length
+        hf_model_dir = os.path.join(model_dir, HF_MODEL_DIR)
+        if not os.path.isdir(hf_model_dir):
+            # get_model would take a missing path for a model card on the hub.
+            raise FileNotFoundError(
+                f"No TTM checkpoint in {model_dir}: expected {hf_model_dir}. "
+                "A checkpoint saved before that layout has TinyTimeMixer's files "
+                "at the top level and has to be trained and saved again."
             )
-
-        info_print(
-            f"Loading TTM checkpoint from {model_dir} with params: {model_params}"
-        )
-        ttm_model = get_model(**model_params)
-        if isinstance(ttm_model, str):
-            raise TypeError(
-                f"Expected model object from get_model(), but received string: {ttm_model}"
-            )
+        info_print(f"Loading TTM checkpoint from {hf_model_dir}")
+        ttm_model = self._load_ttm_model(hf_model_dir)
 
         self.model = ttm_model
         info_print(f"TTM model checkpoint loaded from {model_dir}")
@@ -628,17 +619,104 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
         )
 
     # TTM-specific private methods
+    def _frequency(self) -> str:
+        """The sampling interval as the frequency string TSFM reads."""
+        return f"{self.config.interval_mins}min"
+
+    def _load_ttm_model(self, model_path: str) -> Any:
+        """Load the TTM weights at ``model_path`` for the configured shape.
+
+        For a model card, ``get_model`` picks the revision with the longest
+        context length not above ``context_length``. The data windows are
+        built with ``context_length``, so a model with another context length
+        cannot use them.
+
+        Raises:
+            ValueError: If the loaded model's context length is not
+                ``context_length``.
+        """
+        model_params = {
+            "model_path": model_path,
+            "context_length": self.config.context_length,
+            "prediction_length": self.config.forecast_length,
+            "freq": self._frequency(),
+            "return_model_key": False,  # Ensure we get the model object, not a string
+            # Over the loss in the weights' own config, which differs by revision.
+            "loss": self.config.loss_function,
+        }
+        if self.config.prediction_filter_length is not None:
+            model_params["prediction_filter_length"] = (
+                self.config.prediction_filter_length
+            )
+
+        info_print(
+            f"Loading TTM model with the following parameters: \n {model_params}"
+        )
+        ttm_model = get_model(**model_params)
+        if isinstance(ttm_model, str):
+            raise TypeError(
+                f"Expected model object from get_model(), but received string: {ttm_model}"
+            )
+
+        loaded_context_length = ttm_model.config.context_length
+        if loaded_context_length != self.config.context_length:
+            raise ValueError(
+                f"TTM: context_length={self.config.context_length} does not match "
+                f"the model loaded from {model_path}, whose context length is "
+                f"{loaded_context_length}. Set context_length to "
+                f"{loaded_context_length}, or to another context length that "
+                "model has."
+            )
+        self._freeze_parameters(ttm_model)
+        return ttm_model
+
+    @staticmethod
+    def _with_random_weights(ttm_model: Any) -> Any:
+        """Return a new model of the same architecture with random weights.
+
+        They are the same each time, like the rest of a fit: the seed is the
+        Trainer's default. The caller's random state is left as it was.
+        """
+        import torch
+
+        with torch.random.fork_rng(devices=[]):
+            torch.default_generator.manual_seed(42)
+            return type(ttm_model)(copy.deepcopy(ttm_model.config))
+
+    def _freeze_parameters(self, ttm_model: Any) -> None:
+        """Freeze what the config says training must not change.
+
+        ``zero_shot`` freezes every parameter. ``freeze_backbone`` freezes the
+        backbone, so that a fine-tune trains the decoder and the head only.
+        """
+        if self.config.training_mode == "zero_shot":
+            info_print("Freezing all TTM parameters (training_mode=zero_shot)")
+            frozen = ttm_model
+        elif self.config.freeze_backbone:
+            info_print("Freezing TTM's backbone (freeze_backbone=True)")
+            frozen = ttm_model.backbone
+        else:
+            return
+        for param in frozen.parameters():
+            param.requires_grad = False
+
+    @staticmethod
+    def _needs_frequency_token(model: Any) -> bool:
+        """Whether the loaded weights expect a frequency token with each window.
+
+        TTM's frequency-tuned revisions do. ``get_model`` loads one of them
+        for some shapes, for example a forecast length of 48 or less at
+        context length 512.
+        """
+        return bool(
+            getattr(getattr(model, "config", None), "resolution_prefix_tuning", False)
+        )
+
     def _require_initialized_model(self) -> Any:
         """Return model object or raise if weights are not initialized."""
         if self.model is None:
             raise RuntimeError("TTM model weights are not initialized.")
         return cast(Any, self.model)
-
-    def _get_or_create_column_specifiers(self, data: pd.DataFrame) -> ColumnSpecifiers:
-        """Get cached column specifiers, creating them lazily on first use."""
-        if self.column_specifiers is None:
-            self.column_specifiers = self._create_column_specifiers(data)
-        return self.column_specifiers
 
     def _resolve_target_columns(
         self,
@@ -657,45 +735,6 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
             f"in the input data. Available columns: {list(data.columns)}"
         )
 
-    def _normalize_training_input(self, train_data: Any) -> pd.DataFrame:
-        """Normalize supported training inputs to a DataFrame."""
-        if isinstance(train_data, pd.DataFrame):
-            return train_data
-        if isinstance(train_data, dict):
-            lacking = {
-                col: [pid for pid, df in train_data.items() if col not in df.columns]
-                for col in self.config.covariate_cols
-            }
-            lacking = {col: pids for col, pids in lacking.items() if pids}
-            if lacking:
-                raise ValueError(
-                    "TTM: covariate column(s) missing from the training data "
-                    f"(column: patients without it): {lacking}. Remove them from "
-                    "covariate_cols, or train on data that has them."
-                )
-            reduced = reduce_features_multi_patient(
-                patients_dict=train_data,
-                interval_mins=self.config.interval_mins,
-                x_features=list(self.config.covariate_cols),
-                y_feature=[self.config.target_col],
-            )
-            # Combining fills an empty step_count with zeros, so check the
-            # covariates as the kept patients gave them.
-            self._require_training_covariates(
-                pd.concat(
-                    train_data[patient_id][list(self.config.covariate_cols)]
-                    for patient_id in reduced["id"].unique()
-                )
-            )
-            info_print(
-                "Converted multi-patient dict to DataFrame\n"
-                f"dataset now has the following columns available: {reduced.columns}"
-            )
-            return reduced.reset_index()
-        raise ValueError(
-            f"train_data must be a DataFrame or dict, got {type(train_data)}"
-        )
-
     def _require_training_covariates(self, data: pd.DataFrame) -> None:
         """Fail when the training data lacks a covariate the config lists.
 
@@ -712,6 +751,26 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
                 f"TTM: covariate column(s) {missing} are missing or all-NaN in "
                 "the training data. Remove them from covariate_cols, or train "
                 "on data that has them."
+            )
+
+    def _require_prediction_covariates(self, data: pd.DataFrame) -> None:
+        """Fail when the data has no column for a covariate the model takes.
+
+        An all-NaN column is passed on: the weights get it marked as not
+        observed. Only the caller can tell a covariate nobody recorded from
+        one that was left out, so it has to give the column.
+        """
+        covariates = (
+            self.preprocessor.observable_columns
+            if self.is_fitted and self.preprocessor is not None
+            else self.config.covariate_cols
+        )
+        missing = [col for col in covariates if col not in data.columns]
+        if missing:
+            raise ValueError(
+                f"TTM: covariate column(s) {missing} not in the data to predict "
+                "from. Add the column(s), all-NaN if nothing was recorded, or use "
+                "a model whose covariate_cols does not list them."
             )
 
     @staticmethod
@@ -734,6 +793,8 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
                 scaling_id_columns=[],
                 encode_categorical=False,
                 scaler_type=self.config.scaler_type,  # type: ignore[arg-type]
+                # The frequency token comes from this; set it, don't infer it.
+                freq=self._frequency(),
             )
         else:
             _validate_preprocessor_schema(self.preprocessor)
@@ -748,23 +809,43 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
 
         return self.preprocessor
 
-    def _build_training_datasets(
-        self,
-        *,
-        data: pd.DataFrame,
-        preprocessor: TimeSeriesPreprocessor,
-    ) -> Tuple[Any, Optional[Any], Optional[Any]]:
-        """Build train/val/test datasets from normalized training input."""
-        split_config = cast(
-            Dict[str, List[int | float] | float],
-            self.config.split_config,
+    def _as_table(self, series: List[TrainingSeries]) -> pd.DataFrame:
+        """One table of the columns TTM reads, with ``SERIES_COL`` to group by."""
+        columns = [self.config.target_col, *self.config.covariate_cols]
+        return pd.concat(
+            [
+                one.frame[[col for col in columns if col in one.frame.columns]]
+                .rename_axis(index=self.config.time_col)
+                .reset_index()
+                .assign(
+                    **{
+                        self.config.patient_col: one.patient_id,
+                        SERIES_COL: one.series_id,
+                    }
+                )
+                for one in series
+            ],
+            ignore_index=True,
         )
-        return get_datasets(  # type: ignore[misc]
-            ts_preprocessor=preprocessor,
-            dataset=data,
-            split_config=split_config,
-            fewshot_fraction=self.config.fewshot_percent / 100,
-            fewshot_location="last",
+
+    def _build_dataset(
+        self, series: List[TrainingSeries], preprocessor: TimeSeriesPreprocessor
+    ) -> ForecastDFDataset:
+        """Every window of each series, scaled."""
+        frequency_token = None
+        if self._needs_frequency_token(self.model):
+            frequency_token = preprocessor.get_frequency_token(self._frequency())
+        return ForecastDFDataset(
+            cast(pd.DataFrame, preprocessor.preprocess(self._as_table(series))),
+            id_columns=[SERIES_COL],
+            timestamp_column=self.config.time_col,
+            target_columns=list(preprocessor.target_columns),
+            observable_columns=list(preprocessor.observable_columns),
+            context_length=self.config.context_length,
+            prediction_length=self.config.forecast_length,
+            frequency_token=frequency_token,
+            # Otherwise a series shorter than a window is filled up with zeros.
+            enable_padding=False,
         )
 
     def _build_data_loader(self, dataset: Any, *, shuffle: bool) -> DataLoader:
@@ -774,27 +855,6 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
             shuffle=shuffle,
             num_workers=self.config.dataloader_num_workers,
         )
-
-    def _build_optional_data_loader(
-        self,
-        dataset: Optional[Any],
-        *,
-        shuffle: bool,
-    ) -> Optional[DataLoader]:
-        if dataset is None:
-            return None
-        return self._build_data_loader(dataset, shuffle=shuffle)
-
-    @staticmethod
-    def _log_dataset_sizes(
-        train_dataset: Any,
-        val_dataset: Optional[Any],
-        test_dataset: Optional[Any],
-    ) -> None:
-        info_print("Data preparation complete:")
-        info_print(f"  Train samples: {len(train_dataset) if train_dataset else 0:,}")
-        info_print(f"  Val samples: {len(val_dataset) if val_dataset else 0:,}")
-        info_print(f"  Test samples: {len(test_dataset) if test_dataset else 0:,}")
 
     def _configure_training_environment(self) -> None:
         """Set runtime environment knobs for stable Trainer execution."""
@@ -820,15 +880,14 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
         *,
         training_args: TrainingArguments,
         train_loader: DataLoader,
-        val_loader: Optional[DataLoader],
+        held_out_loader: Optional[DataLoader],
     ) -> Trainer:
         return Trainer(
             model=self._require_initialized_model(),
             args=training_args,
             train_dataset=train_loader.dataset,
-            eval_dataset=val_loader.dataset if val_loader else None,
+            eval_dataset=held_out_loader.dataset if held_out_loader else None,
             compute_metrics=self._compute_trainer_metrics,
-            callbacks=self._get_callbacks(),
         )
 
     def _capture_training_history(self, trainer: Trainer) -> Dict[str, Any]:
@@ -848,13 +907,9 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
         info_print(f"  Total log entries: {len(trainer.state.log_history)}")
         return history
 
-    def _evaluate_test_loader(
-        self,
-        trainer: Trainer,
-        test_loader: Optional[DataLoader],
-    ) -> Dict[str, Any]:
-        """Evaluate trainer on the test dataset when available."""
-        if test_loader is None:
+    def _evaluate_held_out(self, trainer: Trainer) -> Dict[str, Any]:
+        """Score the trained model on the held-out participants, if there are any."""
+        if trainer.eval_dataset is None:
             return {}
 
         import torch
@@ -862,12 +917,20 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
         try:
-            test_metrics = trainer.evaluate(eval_dataset=test_loader.dataset)
-            info_print(f"Test metrics: {test_metrics}")
+            # Kept for every window until the end, and only the forecasts are read.
+            test_metrics = trainer.evaluate(
+                ignore_keys=[
+                    "backbone_hidden_state",
+                    "decoder_hidden_state",
+                    "loc",
+                    "scale",
+                ]
+            )
+            info_print(f"Metrics of the held-out participants: {test_metrics}")
             return cast(Dict[str, Any], test_metrics)
         except torch.cuda.OutOfMemoryError:
             info_print(
-                "Warning: Test evaluation skipped due to GPU OOM. "
+                "Warning: Evaluation skipped due to GPU OOM. "
                 "This is non-fatal — full holdout evaluation runs separately in step 8."
             )
             torch.cuda.empty_cache()
@@ -886,6 +949,13 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
             source,
         )
 
+    def _pipeline_device(self) -> Optional[str]:
+        """The device to give a pipeline: the CPU with ``use_cpu``, else None.
+
+        Given None, the pipeline moves the model to the first GPU it sees.
+        """
+        return "cpu" if self.config.use_cpu else None
+
     def _build_zero_shot_pipeline_for_data(
         self,
         *,
@@ -894,7 +964,9 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
         episode_col: Optional[str] = None,
     ) -> Tuple[TimeSeriesForecastingPipeline, str]:
         """Build a zero-shot pipeline and return the resolved target column."""
-        column_specifiers = self._get_or_create_column_specifiers(data)
+        # From this data, never kept from an earlier call: a column the first
+        # batch lacked would stay dropped for the rest of the run.
+        column_specifiers = self._create_column_specifiers(data)
         id_columns: List[str] = list(column_specifiers.get("id_columns", []))
         if episode_col and episode_col not in id_columns:
             id_columns = [episode_col] + id_columns
@@ -920,23 +992,46 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
         target_columns: List[str],
     ) -> TimeSeriesForecastingPipeline:
         """Create the zero-shot inference pipeline with shared settings."""
+        timestamp_column = column_specifiers.get(
+            "timestamp_column", self.config.time_col
+        )
+        observable_columns = column_specifiers.get("observable_columns", [])
+        if self._needs_frequency_token(model):
+            # The pipeline takes the frequency token from a preprocessor only.
+            # This one does not scale, so the model's own scaling still applies.
+            return TimeSeriesForecastingPipeline(
+                model=model,
+                feature_extractor=TimeSeriesPreprocessor(
+                    id_columns=id_columns,
+                    timestamp_column=timestamp_column,
+                    target_columns=target_columns,
+                    observable_columns=observable_columns,
+                    context_length=self.config.context_length,
+                    prediction_length=self.config.forecast_length,
+                    scaling=False,
+                    encode_categorical=False,
+                    freq=self._frequency(),
+                ),
+                explode_forecasts=True,
+                inverse_scale_outputs=False,
+                device=self._pipeline_device(),
+            )
         return TimeSeriesForecastingPipeline(
             model=model,
-            timestamp_column=column_specifiers.get(
-                "timestamp_column", ColumnNames.DATETIME.value
-            ),
+            timestamp_column=timestamp_column,
             id_columns=id_columns,
             target_columns=target_columns,
-            observable_columns=column_specifiers.get("observable_columns", []),
+            observable_columns=observable_columns,
             explode_forecasts=True,
-            freq=f"{self.config.interval_mins}min",
+            freq=self._frequency(),
+            device=self._pipeline_device(),
         )
 
     def _create_column_specifiers(self, data: pd.DataFrame) -> ColumnSpecifiers:
         """Create column specifiers for TimeSeriesPreprocessor.
 
         Args:
-            data: DataFrame containing time series data
+            data: DataFrame with a column for every covariate the config lists
 
         Returns:
             ColumnSpecifiers with properly typed column configuration
@@ -946,8 +1041,8 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
         # control_columns, observable_columns, and conditional_columns are used as INPUT features only
 
         column_specifiers: ColumnSpecifiers = {
-            "id_columns": [ColumnNames.P_NUM.value],
-            "timestamp_column": ColumnNames.DATETIME.value,
+            "id_columns": [self.config.patient_col],
+            "timestamp_column": self.config.time_col,
             "target_columns": [self.config.target_col],
             "observable_columns": list(self.config.covariate_cols),
             "control_columns": [],  # Control columns: known in past AND future (we don't have any)
@@ -955,31 +1050,15 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
             "static_categorical_columns": [],
         }
 
-        # Filter to only include columns that exist in the data AND have
-        # at least some non-NaN values (e.g. Brown 2019 has cob/carb_availability
-        # columns as all-NaN placeholders because no meal data exists)
-        available_columns = set(data.columns)
-
-        for key, columns in column_specifiers.items():
-            if isinstance(columns, list):
-                column_specifiers[key] = [
-                    col
-                    for col in columns
-                    if col in available_columns and not data[col].isna().all()
-                ]
-
-        dropped = [
-            col
-            for col in self.config.covariate_cols
-            if col not in column_specifiers["observable_columns"]
-        ]
-        if dropped:
-            logger.warning(
-                "TTM: covariate column(s) %s missing or all-NaN in the data; "
-                "using %s without them.",
-                dropped,
-                column_specifiers["observable_columns"],
-            )
+        # The covariates stay as listed: fitting and predicting check them first
+        # (_require_training_covariates, _require_prediction_covariates). The id
+        # and target columns are kept only where this data has values for them.
+        for key in ("id_columns", "target_columns"):
+            column_specifiers[key] = [
+                col
+                for col in column_specifiers[key]
+                if col in data.columns and not data[col].isna().all()
+            ]
 
         return column_specifiers
 
@@ -1110,27 +1189,6 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
             debug_print(traceback.format_exc())
             return {"custom_error": str(e)}
 
-    def _get_callbacks(self) -> List:
-        """Get training callbacks.
-
-        Returns:
-            List of callback instances for Trainer
-        """
-
-        callbacks = []
-
-        # Early stopping only works if evaluation is enabled
-        # Since we use eval_strategy="no" for speed, skip early stopping
-        # if self.config.early_stopping_patience > 0:
-        #     callbacks.append(
-        #         EarlyStoppingCallback(
-        #             early_stopping_patience=self.config.early_stopping_patience,
-        #             early_stopping_threshold=0.0,
-        #         )
-        #     )
-
-        return callbacks
-
     def _create_training_arguments(self, output_dir: str) -> TrainingArguments:
         """Create TrainingArguments for model training.
 
@@ -1153,17 +1211,14 @@ class TTMForecaster(BaseTimeSeriesFoundationModel):
             "per_device_eval_batch_size": self.config.batch_size,
             "warmup_steps": self.config.warmup_steps,
             "weight_decay": self.config.weight_decay,
+            "max_grad_norm": self.config.gradient_clip_val,  # 0 turns clipping off
             "logging_dir": self.config.logging_dir
             if self.config.logging_dir
             else os.path.join(output_dir, "logs"),
-            "logging_steps": 1000,  # Log every 1000 steps (reduces log verbosity significantly)
-            "eval_strategy": "no",  # Disable evaluation during training for speed
+            "logging_steps": self.config.logging_steps,
+            # No evaluation while training, so no early stopping and no best epoch.
+            "eval_strategy": "no",
             "save_strategy": "epoch",  # Only save at end of epoch
-            "eval_steps": None,
-            "save_steps": self.config.save_steps,
-            "metric_for_best_model": self.config.metric_for_best_model,
-            "greater_is_better": self.config.greater_is_better,
-            "load_best_model_at_end": False,  # Disabled since eval is off
             "fp16": self.config.fp16,
             "dataloader_num_workers": self.config.dataloader_num_workers,
             # Tell Trainer that 'future_values' in the batch is the labels field

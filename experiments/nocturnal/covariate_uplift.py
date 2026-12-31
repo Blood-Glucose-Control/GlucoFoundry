@@ -24,10 +24,11 @@ Policy:
   covariate observed in the model context (``covariates_present`` in
   ``episodes.parquet``). Datasets without the data (for example Brown 2019 has
   no COB) are listed in ``skipped`` as ``low_coverage`` instead.
-- A run without a recorded ``input_set`` (from before covariate accounting)
-  can't be placed in an arm. It is in an old format and stops the analysis
-  with an ``OldRunError``. Runs whose model expected covariates the run did
-  not pass (``input_set`` ``mismatch``) are skipped.
+- A run without a recorded ``input_set`` or ``configured_covariates`` (from
+  before covariate accounting) can't be placed in an arm. It is in an old
+  format and stops the analysis with an ``OldRunError``. Runs whose model
+  expected covariates the run did not pass (``input_set`` ``mismatch``) are
+  skipped.
 
 Step-weighted MAE and RMSE come from ``forecasts.npz`` (each valid forecast
 step counts once); any per-episode metric in ``episodes.parquet`` (e.g.
@@ -53,6 +54,7 @@ from experiments.nocturnal._forecast_artifacts import (
     episode_metadata,
     read_forecast_run,
 )
+from experiments.nocturnal._old_runs import refuse_old_run
 from src.evaluation.stats import (
     CriticalDifferenceResult,
     critical_difference,
@@ -157,11 +159,16 @@ def load_arm_runs(
     *,
     episode_metrics: Sequence[str] = (),
 ) -> tuple[list[ArmRun], list[dict[str, Any]]]:
-    """Read runs into :class:`ArmRun` objects; unusable runs go to the skip list."""
+    """Read runs into :class:`ArmRun` objects; unusable runs go to the skip list.
+
+    Raises:
+        OldRunError: When a run directory is in an old format.
+    """
     runs: list[ArmRun] = []
     skipped: list[dict[str, Any]] = []
     extra = ("covariates_present", *episode_metrics)
     for run_dir in map(Path, run_dirs):
+        refuse_old_run(run_dir, fields=("input_set", "configured_covariates"))
         try:
             run = read_forecast_run(run_dir, load_quantiles=False)
         except ForecastArtifactError as exc:
@@ -183,7 +190,8 @@ def load_arm_runs(
                 **keys,
             )
             continue
-        covariates = _arm_covariates(summary)
+        # The covariates the run's model was configured with.
+        covariates = tuple(str(c) for c in summary["configured_covariates"])
 
         valid = np.isfinite(run.predictions) & np.isfinite(run.actuals)
         if not valid.any():
@@ -237,18 +245,6 @@ def load_arm_runs(
             )
         )
     return runs, skipped
-
-
-def _arm_covariates(summary: dict[str, Any]) -> tuple[str, ...]:
-    """Covariates the run's model was configured with.
-
-    Runs recorded before ``configured_covariates`` existed fall back to the
-    requested covariates, then to the effective ones.
-    """
-    for key in ("configured_covariates", "requested_covariates"):
-        if summary.get(key) is not None:
-            return tuple(str(c) for c in summary[key])
-    return tuple(str(c) for c in summary.get("effective_covariates") or ())
 
 
 def covariate_coverage(episodes: pd.DataFrame, covariates: Sequence[str]) -> float:

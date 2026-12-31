@@ -39,21 +39,26 @@ os.environ.setdefault("TORCH_DISABLE_NATIVE_JIT", "1")
 
 import json  # noqa: E402
 import logging  # noqa: E402
+from collections.abc import Sequence  # noqa: E402
 from typing import Any, Dict, List, Optional, Tuple  # noqa: E402
 
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 import torch  # noqa: E402
 
+from ...data.preprocessing.gap_handling import (  # noqa: E402
+    TrainingData,
+    TrainingSeries,
+    list_windows,
+)
 from ...utils.logging_helper import error_print, info_print  # noqa: E402
 from ..base import BaseTimeSeriesFoundationModel, TrainingBackend  # noqa: E402
 from .config import TimesFM3Config  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
-# Candidate columns used to split a flat panel DataFrame into per-series frames
-# when building training windows.
-_SERIES_GROUP_COLUMNS: Tuple[str, ...] = ("episode_id", "patient_id", "p_num")
+# One training window: context_target[ctx], covariates[C, ctx] | None, future_target[H].
+Window = Tuple[np.ndarray, Optional[np.ndarray], np.ndarray]
 
 # Checkpoint filename for the persisted LoRA adapter state dict.
 _LORA_ADAPTER_FILENAME = "lora_adapter.pt"
@@ -175,52 +180,28 @@ class TimesFM3Forecaster(BaseTimeSeriesFoundationModel):
 
     # --- Training path ---
     def _prepare_training_data(
-        self,
-        train_data: Any,
-    ) -> Tuple[
-        List[Tuple[np.ndarray, Optional[np.ndarray], np.ndarray]], Optional[list], None
-    ]:
-        """Build sliding training windows and split them for early stopping.
-
-        Args:
-            train_data: DataFrame or dict/list/tuple of DataFrames.
+        self, data: TrainingData
+    ) -> Tuple[List[Window], Optional[List[Window]], None]:
+        """Cut the series into windows.
 
         Returns:
-            Tuple ``(train_windows, val_windows, None)`` where each window is
-            ``(context_target[ctx], covariates[C, ctx] | None, future_target[H])``.
-            ``val_windows`` is None when the validation split is disabled or the
-            window count is too small.
+            Tuple ``(train_windows, early_stopping_windows, None)``. The second
+            has the windows of the held-out participants, or is None when nobody
+            is held out.
         """
-        windows = self._build_windows(train_data)
-        if not windows:
-            raise ValueError(
-                "No training windows could be built from train_data "
-                f"(need >= context_length + forecast_length = "
-                f"{self.config.context_length + self.config.forecast_length} rows per series)."
-            )
-
-        val_fraction = float(getattr(self.config, "val_fraction", 0.0) or 0.0)
-        if val_fraction > 0.0 and len(windows) >= 4:
-            order = self._rng.permutation(len(windows))
-            n_val = max(1, int(round(len(windows) * val_fraction)))
-            n_val = min(n_val, len(windows) - 1)
-            val_windows = [windows[i] for i in order[:n_val]]
-            train_windows = [windows[i] for i in order[n_val:]]
-        else:
-            train_windows, val_windows = windows, None
-
-        return train_windows, val_windows, None
+        early_stopping = self._build_windows(data.early_stopping)
+        return self._build_windows(data.train), early_stopping or None, None
 
     def _train_model(
         self,
-        train_data: Any,
+        data: TrainingData,
         output_dir: str = "./output",
         **kwargs: Any,
     ) -> Dict[str, Any]:
         """Fine-tune LoRA adapters with a pinball loss and early stopping.
 
         Args:
-            train_data: Training data (DataFrame or dict/list/tuple of DataFrames).
+            data: The series to train on, and those to stop training by.
             output_dir: Directory where the adapter checkpoint and config are saved.
             **kwargs: Unused; accepted for base-class compatibility.
 
@@ -238,7 +219,7 @@ class TimesFM3Forecaster(BaseTimeSeriesFoundationModel):
         os.makedirs(output_dir, exist_ok=True)
         self._write_config_json(output_dir)
 
-        train_windows, val_windows, _ = self._prepare_training_data(train_data)
+        train_windows, val_windows, _ = self._prepare_training_data(data)
         self._inject_lora()
 
         decode_fn = getattr(
@@ -349,7 +330,7 @@ class TimesFM3Forecaster(BaseTimeSeriesFoundationModel):
 
         horizon = int(self.config.forecast_length)
         context = self._extract_context(data)
-        past_only = self._extract_covariates(data, len(context))
+        past_only = self._extract_covariates(data.tail(len(context)))
 
         want_quantiles = quantile_levels is not None
         output = next(
@@ -397,7 +378,7 @@ class TimesFM3Forecaster(BaseTimeSeriesFoundationModel):
 
         for episode_id, episode_df in data.groupby(episode_col, sort=False):
             context = self._extract_context(episode_df)
-            past_only = self._extract_covariates(episode_df, len(context))
+            past_only = self._extract_covariates(episode_df.tail(len(context)))
             contexts.append(context)
             covariates.append(past_only)
             any_covariates = any_covariates or past_only is not None
@@ -564,7 +545,7 @@ class TimesFM3Forecaster(BaseTimeSeriesFoundationModel):
 
     def _windows_to_tensors(
         self,
-        windows: List[Tuple[np.ndarray, Optional[np.ndarray], np.ndarray]],
+        windows: List[Window],
     ) -> Tuple[torch.Tensor, Optional[torch.Tensor], torch.Tensor]:
         """Stack a list of windows into (context, covariates, future) tensors."""
         cgm = torch.tensor(np.stack([w[0] for w in windows]), dtype=torch.float32)
@@ -577,72 +558,33 @@ class TimesFM3Forecaster(BaseTimeSeriesFoundationModel):
             )
         return cgm, cov, true
 
-    def _build_windows(
-        self, data: Any
-    ) -> List[Tuple[np.ndarray, Optional[np.ndarray], np.ndarray]]:
-        """Build sliding ``(context, covariates, future)`` windows from data."""
+    def _build_windows(self, series: Sequence[TrainingSeries]) -> List[Window]:
+        """Cut series into ``(context, covariates, future)`` windows."""
         ctx_len = int(self.config.context_length)
         horizon = int(self.config.forecast_length)
-        stride = int(self.config.window_stride or horizon)
-        stride = max(1, stride)
-        max_windows = int(getattr(self.config, "max_train_windows", 2048))
-        target_col = self.config.target_col
+        glucose = [
+            one.frame[self.config.target_col].to_numpy(dtype=np.float32)
+            for one in series
+        ]
+        covariates = [self._extract_covariates(one.frame) for one in series]
 
-        windows: List[Tuple[np.ndarray, Optional[np.ndarray], np.ndarray]] = []
-        for series in self._iter_series(data):
-            if target_col not in series.columns:
-                continue
-            target = series[target_col].to_numpy(dtype=np.float64)
-            cov_cols = [c for c in self.config.covariate_cols if c in series.columns]
-            cov_matrix = (
-                np.nan_to_num(series[cov_cols].to_numpy(dtype=np.float64)).T
-                if cov_cols
-                else None
-            )  # (C, T)
-
-            n_rows = target.shape[0]
-            if n_rows < ctx_len + horizon:
-                continue
-            last_start = n_rows - (ctx_len + horizon) + 1
-            for i in range(0, last_start, stride):
-                context = target[i : i + ctx_len]
-                future = target[i + ctx_len : i + ctx_len + horizon]
-                if not np.isfinite(context).all() or not np.isfinite(future).all():
-                    continue
-                cov_window = (
-                    cov_matrix[:, i : i + ctx_len].astype(np.float32)
-                    if cov_matrix is not None
-                    else None
+        windows: List[Window] = []
+        for number, start in list_windows(
+            [len(values) for values in glucose],
+            ctx_len + horizon,
+            int(self.config.window_stride or horizon),
+            max_windows=self.config.max_train_windows,
+        ):
+            end = start + ctx_len
+            matrix = covariates[number]
+            windows.append(
+                (
+                    glucose[number][start:end],
+                    None if matrix is None else matrix[:, start:end],
+                    glucose[number][end : end + horizon],
                 )
-                windows.append(
-                    (context.astype(np.float32), cov_window, future.astype(np.float32))
-                )
-                if len(windows) >= max_windows:
-                    return windows
+            )
         return windows
-
-    def _iter_series(self, data: Any):
-        """Yield per-series DataFrames from a DataFrame, dict, list, or tuple."""
-        if isinstance(data, dict):
-            for frame in data.values():
-                yield frame
-        elif isinstance(data, (list, tuple)):
-            for frame in data:
-                yield frame
-        elif isinstance(data, pd.DataFrame):
-            group_col = next(
-                (c for c in _SERIES_GROUP_COLUMNS if c in data.columns), None
-            )
-            if group_col is not None:
-                for _, frame in data.groupby(group_col, sort=False):
-                    yield frame
-            else:
-                yield data
-        else:
-            raise ValueError(
-                "train_data must be a DataFrame or dict/list/tuple of DataFrames; "
-                f"got {type(data)!r}"
-            )
 
     def _extract_context(self, data: pd.DataFrame) -> np.ndarray:
         """Return the trailing context-length target values as float32."""
@@ -656,16 +598,12 @@ class TimesFM3Forecaster(BaseTimeSeriesFoundationModel):
         context = data[target_col].to_numpy(dtype=np.float64)[-ctx_len:]
         return context.astype(np.float32)
 
-    def _extract_covariates(
-        self, data: pd.DataFrame, context_len: int
-    ) -> Optional[np.ndarray]:
-        """Return past-only covariates of shape ``(C, context_len)`` or None."""
+    def _extract_covariates(self, data: pd.DataFrame) -> Optional[np.ndarray]:
+        """Return past-only covariates of shape ``(C, rows)`` or None."""
         cov_cols = [c for c in self.config.covariate_cols if c in data.columns]
         if not cov_cols:
             return None
-        matrix = data[cov_cols].to_numpy(dtype=np.float64)[-context_len:]
-        matrix = np.nan_to_num(matrix).T  # (C, context_len)
-        return matrix.astype(np.float32)
+        return np.nan_to_num(data[cov_cols].to_numpy(dtype=np.float32)).T
 
     def _interpolate_quantiles(
         self,

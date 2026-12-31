@@ -461,8 +461,8 @@ def trained_covariate_config(
     Read from the checkpoint's own files, because some families load weights
     into a config built from the run's settings and schema defaults, which says
     nothing about training. Looks at ``config.json``, then the config inside
-    ``metadata.json`` and ``training_metadata.json``: a TTM checkpoint's
-    ``config.json`` is Hugging Face's and has no covariate field.
+    ``metadata.json`` and ``training_metadata.json``: the directory ``fit()``
+    writes has no ``config.json`` for some families.
 
     Returns ``{}`` for models without past covariates and ``None`` when the
     checkpoint does not record its covariates.

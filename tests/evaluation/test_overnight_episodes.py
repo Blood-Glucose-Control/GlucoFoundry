@@ -187,14 +187,14 @@ class TestBuildOvernightEpisodes:
             assert ep["anchor"].tz is None
 
     def test_short_bg_gap_interpolated(self):
-        """Gaps <= max_bg_gap_steps are filled via interpolation, episode kept."""
+        """Gaps within the limit are filled via interpolation, episode kept."""
         df = _make_patient_df(n_days=5, bg_value=8.0)
         # Punch a 1-step gap into Jan 3's forecast window
         gap_time = pd.Timestamp("2024-01-03 00:30")
         df.loc[gap_time, "bg_mM"] = np.nan
 
         episodes, skip_stats = build_overnight_episodes(
-            df, context_length=144, forecast_length=72, max_bg_gap_steps=2
+            df, context_length=144, forecast_length=72, imputation_threshold_mins=10
         )
         anchors = [ep["anchor"] for ep in episodes]
         assert pd.Timestamp("2024-01-03") in anchors
@@ -202,7 +202,7 @@ class TestBuildOvernightEpisodes:
         assert skip_stats["skipped_bg_nan"] == 0
 
     def test_long_bg_gap_still_skipped(self):
-        """Gaps > max_bg_gap_steps are not filled and episode is skipped."""
+        """Gaps over the limit are not filled and episode is skipped."""
         df = _make_patient_df(n_days=5, bg_value=8.0)
         # Punch a 15-step (75 min) gap into Jan 3's forecast window
         for i in range(15):  # 15 steps = 75 min gap
@@ -211,20 +211,20 @@ class TestBuildOvernightEpisodes:
             ] = np.nan
 
         episodes, skip_stats = build_overnight_episodes(
-            df, context_length=144, forecast_length=72, max_bg_gap_steps=2
+            df, context_length=144, forecast_length=72, imputation_threshold_mins=10
         )
         anchors = [ep["anchor"] for ep in episodes]
         assert pd.Timestamp("2024-01-03") not in anchors
         assert skip_stats["skipped_bg_nan"] >= 1
 
     def test_interpolation_disabled_with_zero(self):
-        """max_bg_gap_steps=0 disables interpolation entirely."""
+        """A limit of 0 disables interpolation entirely."""
         df = _make_patient_df(n_days=5, bg_value=8.0)
         gap_time = pd.Timestamp("2024-01-03 00:30")
         df.loc[gap_time, "bg_mM"] = np.nan
 
         episodes, skip_stats = build_overnight_episodes(
-            df, context_length=144, forecast_length=72, max_bg_gap_steps=0
+            df, context_length=144, forecast_length=72, imputation_threshold_mins=0
         )
         anchors = [ep["anchor"] for ep in episodes]
         assert pd.Timestamp("2024-01-03") not in anchors
@@ -239,6 +239,90 @@ class TestBuildOvernightEpisodes:
 
         with pytest.raises(ValueError, match="Target column 'bg_mM' not found"):
             build_overnight_episodes(df, context_length=144, forecast_length=72)
+
+
+class TestGapRule:
+    """Which gaps in glucose a night may have, and what its context may know."""
+
+    NIGHT = pd.Timestamp("2024-01-03")
+
+    def _build(self, missing, interval_mins=5, **settings):
+        """Five days of rising glucose, without the steps in *missing*.
+
+        *missing* is (first, last) in steps from midnight of ``NIGHT``: step -1
+        is the last one of the context, step 0 the first one of the forecast.
+        """
+        df = _make_patient_df(n_days=5, interval_mins=interval_mins)
+        df["bg_mM"] = np.arange(len(df), dtype=float)
+        step = pd.Timedelta(minutes=interval_mins)
+        first, last = missing
+        df.loc[self.NIGHT + first * step : self.NIGHT + last * step, "bg_mM"] = np.nan
+        per_hour = 60 // interval_mins
+        episodes, stats = build_overnight_episodes(
+            df,
+            context_length=12 * per_hour,
+            forecast_length=6 * per_hour,
+            interval_mins=interval_mins,
+            **settings,
+        )
+        return {episode["anchor"]: episode for episode in episodes}, stats
+
+    @pytest.mark.parametrize("first", [-60, 20], ids=["context", "forecast"])
+    def test_fills_a_gap_of_45_minutes_and_no_longer(self, first):
+        filled, _ = self._build((first, first + 8))
+        too_long, stats = self._build((first, first + 9))
+
+        night = filled[self.NIGHT]
+        glucose = np.concatenate([night["context_df"]["bg_mM"], night["target_bg"]])
+        assert np.diff(glucose) == pytest.approx(1.0)
+        assert self.NIGHT not in too_long
+        assert (stats["skipped_bg_nan"], stats["skipped_start_gap"]) == (1, 0)
+
+    def test_the_limit_is_in_minutes(self):
+        assert self.NIGHT in self._build((4, 6), interval_mins=15)[0]
+        assert self.NIGHT not in self._build((4, 7), interval_mins=15)[0]
+        assert self.NIGHT not in self._build((4, 6), imputation_threshold_mins=10)[0]
+
+    @pytest.mark.parametrize("missing", [(-1, -1), (-3, -1), (-1, 0), (-4, 4)])
+    def test_skips_a_night_without_a_reading_at_the_forecast_start(self, missing):
+        """Its last context values would lean towards a reading yet to come."""
+        nights, stats = self._build(missing)
+
+        assert self.NIGHT not in nights
+        assert stats["skipped_start_gap"] == 1
+        assert stats["skipped_bg_nan"] == 0
+        assert stats["interpolated_episodes"] == 0
+        assert stats["skipped_anchors"] == [self.NIGHT]
+
+    @pytest.mark.parametrize("missing", [(-9, -2), (0, 8)])
+    def test_keeps_a_night_whose_gap_only_touches_the_forecast_start(self, missing):
+        nights, stats = self._build(missing)
+
+        assert self.NIGHT in nights
+        assert stats["skipped_start_gap"] == 0
+        assert stats["interpolated_episodes"] == 1
+
+    def test_no_context_knows_what_comes_after_it(self):
+        """Other readings after the forecast start leave the context as it was."""
+        rng = np.random.default_rng(0)
+        df = _make_patient_df(n_days=40)
+        df["bg_mM"] = 7 + np.sin(np.arange(len(df)) / 20)
+        for start in rng.integers(0, len(df), 400):
+            df.iloc[start : start + rng.integers(1, 7), 0] = np.nan
+        settings = {"context_length": 144, "forecast_length": 72}
+        nights, stats = build_overnight_episodes(df, **settings)
+        assert len(nights) > 10 and stats["skipped_start_gap"] > 0
+
+        for night in nights:
+            other = df.copy()
+            other.loc[night["anchor"] :, "bg_mM"] += 5
+            again, _ = build_overnight_episodes(other, **settings)
+            (same,) = [e for e in again if e["anchor"] == night["anchor"]]
+            pd.testing.assert_frame_equal(same["context_df"], night["context_df"])
+
+    def test_a_negative_limit_is_an_error(self):
+        with pytest.raises(ValueError, match="imputation_threshold_mins"):
+            self._build((0, 0), imputation_threshold_mins=-5)
 
 
 # ---------------------------------------------------------------------------
