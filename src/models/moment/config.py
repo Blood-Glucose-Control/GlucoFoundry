@@ -5,89 +5,41 @@ This module provides configuration classes specific to Moment models,
 extending the base model configuration with Moment-specific parameters.
 """
 
-from dataclasses import asdict, dataclass, fields
+from dataclasses import fields
 from typing import Any, Dict, Optional
+
+import torch
 
 from ..base import ModelConfig, TrainingBackend
 
-
-@dataclass
-class MomentTrainingConfig:
-    """Moment-specific training configuration.
-
-    Contains training parameters specific to Moment models that are not part
-    of the base ModelConfig.
-
-    Attributes:
-        freeze_backbone: Whether to freeze the pre-trained Moment backbone weights.
-        use_tracking_callback: Whether to use experiment tracking callbacks.
-        find_optimal_lr: Whether to run learning rate finder before training.
-        loss_function: Loss function for training. Options: "mse", "mae",
-            "huber", or "custom".
-        scaler_type: Data normalization method. Options: "standard", "minmax",
-            or "robust".
-    """
-
-    # Moment specific training parameters
-    freeze_backbone: bool = False
-    use_tracking_callback: bool = True
-    find_optimal_lr: bool = False
-
-    # Custom Moment loss functions
-    loss_function: str = "mse"  # "mse", "mae", "huber", "custom"
-
-    # Moment preprocessing
-    scaler_type: str = "standard"  # "standard", "minmax", "robust"
-
-
-@dataclass
-class MomentDataConfig:
-    """Moment-specific data configuration.
-
-    Contains data preprocessing and feature configuration specific to Moment
-    models, particularly for blood glucose forecasting applications.
-
-    Attributes:
-        split_config: Dictionary defining train/val/test split ratios.
-            Must sum to 1.0. Example: {"train": 0.7, "val": 0.2, "test": 0.1}.
-        num_input_channels: Number of input feature channels.
-        num_output_channels: Number of output prediction channels.
-        prediction_filter_length: Optional filter length for predictions.
-            If None, uses full forecast_length.
-    """
-
-    # Data splitting
-    split_config: Dict[str, float] | None = None
-    # Data preprocessing
-    num_input_channels: int = 5
-    num_output_channels: int = 1
-    prediction_filter_length: Optional[int] = None
-
-    def __post_init__(self):
-        if self.split_config is None:
-            self.split_config = {"train": 0.7, "val": 0.2, "test": 0.1}
+#: The losses MOMENT can train on, by their ``loss_function`` name. They are of
+#: the forecast in glucose units, so huber turns linear at an error of 1 mmol/L.
+LOSS_FUNCTIONS: Dict[str, type[torch.nn.Module]] = {
+    "mse": torch.nn.MSELoss,
+    "mae": torch.nn.L1Loss,
+    "huber": torch.nn.HuberLoss,
+}
 
 
 class MomentConfig(ModelConfig):
     """Extended configuration class for Moment-specific parameters.
 
-    Inherits from ModelConfig and adds Moment-specific attributes for training,
-    data preprocessing, and model architecture configuration.
+    Inherits from ModelConfig and adds Moment-specific attributes.
 
     Attributes:
         model_type: Always "moment" for this configuration.
         model_path: HuggingFace model identifier or local path.
         context_length: Input sequence length (lookback window).
         forecast_length: Output prediction horizon.
-        d_model: Model embedding dimension.
-        n_heads: Number of attention heads.
-        n_layers: Number of transformer layers.
-        dropout: Dropout rate.
-        mask_ratio: Ratio of time steps to mask during pre-training.
+        freeze_backbone: Whether fine-tuning leaves MOMENT's patch embedding
+            and encoder as pretrained and trains the output layer only. True
+            unless given. False trains every part of the model.
+        loss_function: What fine-tuning minimizes, and picks the best epoch by:
+            "mse" (the default), "mae" or "huber".
+        fp16: Whether fine-tuning on a GPU uses mixed precision. True unless
+            given. On the CPU, and to forecast, MOMENT uses full precision.
         covariate_cols: Optional list of covariate columns to stack with
             target as additional input channels.
-        training_config: Moment-specific training parameters.
-        data_config: Moment-specific data configuration.
     """
 
     def __init__(self, **kwargs):
@@ -98,26 +50,16 @@ class MomentConfig(ModelConfig):
                 - model_path (str): Model identifier or path
                 - context_length (int): Input sequence length
                 - forecast_length (int): Output prediction horizon
-                - d_model (int): Model dimension
-                - n_heads (int): Number of attention heads
-                - n_layers (int): Number of transformer layers
-                - dropout (float): Dropout rate
-                - mask_ratio (float): Masking ratio for pre-training
+                - freeze_backbone (bool): Train the output layer only
                 - learning_rate (float): Learning rate
                 - batch_size (int): Training batch size
                 - num_epochs (int): Number of training epochs
+                - loss_function (str): "mse", "mae" or "huber"
+                - fp16 (bool): Fine-tune in mixed precision on a GPU
         """
         # Extract Moment-specific parameters before calling parent
         moment_specific_params = {
-            "d_model",
-            "n_heads",
-            "n_layers",
-            "dropout",
-            "mask_ratio",
             "covariate_cols",
-            "training_config",
-            "data_config",
-            "target_col",
             "window_stride",
             "max_train_windows",
         }
@@ -140,36 +82,25 @@ class MomentConfig(ModelConfig):
 
         base_kwargs = {k: kwargs[k] for k in base_kwargs}
         base_kwargs.setdefault("model_path", "AutonLab/MOMENT-1-small")
+        base_kwargs.setdefault("freeze_backbone", True)
 
         # Call parent with filtered kwargs
         super().__init__(**base_kwargs)
+        if self.loss_function not in LOSS_FUNCTIONS:
+            raise ValueError(
+                f"loss_function must be one of {sorted(LOSS_FUNCTIONS)}, "
+                f"got {self.loss_function!r}"
+            )
 
         # Set Moment-specific parameters
         self.model_type = "moment"
 
-        # Moment architecture specifics
-        self.d_model = kwargs.get("d_model", 512)
-        self.n_heads = kwargs.get("n_heads", 8)
-        self.n_layers = kwargs.get("n_layers", 6)
-        self.dropout = kwargs.get("dropout", 0.1)
-        self.mask_ratio = kwargs.get("mask_ratio", 0.15)
         self.covariate_cols = kwargs.get("covariate_cols", [])
-        self.target_col: str = kwargs.get("target_col", "bg_mM")
         # Training windows: the step between them (None: one forecast length)
-        # and the most that are built.
+        # and the most to train on, drawn at random from all series, and to pick
+        # the best epoch by (None: every window).
         self.window_stride: Optional[int] = kwargs.get("window_stride")
-        self.max_train_windows: int = kwargs.get("max_train_windows", 2048)
-
-        # Initialize Moment-specific configs (support dicts from checkpoint JSON)
-        training_cfg = kwargs.get("training_config", MomentTrainingConfig())
-        if isinstance(training_cfg, dict):
-            training_cfg = MomentTrainingConfig(**training_cfg)
-        data_cfg = kwargs.get("data_config", MomentDataConfig())
-        if isinstance(data_cfg, dict):
-            data_cfg = MomentDataConfig(**data_cfg)
-
-        self.training_config = training_cfg
-        self.data_config = data_cfg
+        self.max_train_windows: Optional[int] = kwargs.get("max_train_windows")
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert configuration to dictionary (JSON-serializable).
@@ -180,17 +111,9 @@ class MomentConfig(ModelConfig):
         base_dict = super().to_dict()
         base_dict.update(
             {
-                "d_model": self.d_model,
-                "n_heads": self.n_heads,
-                "n_layers": self.n_layers,
-                "dropout": self.dropout,
-                "mask_ratio": self.mask_ratio,
                 "covariate_cols": list(self.covariate_cols or []),
-                "target_col": self.target_col,
                 "window_stride": self.window_stride,
                 "max_train_windows": self.max_train_windows,
-                "training_config": asdict(self.training_config),
-                "data_config": asdict(self.data_config),
             }
         )
         return base_dict
@@ -209,9 +132,6 @@ def create_default_moment_config(**kwargs) -> MomentConfig:
         "model_path": "AutonLab/MOMENT-1-large",
         "context_length": 512,
         "forecast_length": 96,
-        "d_model": 512,
-        "n_heads": 8,
-        "n_layers": 6,
         "batch_size": 32,
         "learning_rate": 1e-4,
         "num_epochs": 10,
@@ -221,7 +141,10 @@ def create_default_moment_config(**kwargs) -> MomentConfig:
 
 
 def create_moment_fine_tuning_config(**kwargs) -> MomentConfig:
-    """Create a Moment configuration optimized for fine-tuning.
+    """Create a Moment configuration for fine-tuning.
+
+    Like every ``MomentConfig`` it trains the output layer only, unless
+    ``freeze_backbone=False`` is given.
 
     Args:
         **kwargs: Override default parameters.
@@ -239,9 +162,7 @@ def create_moment_fine_tuning_config(**kwargs) -> MomentConfig:
         "num_epochs": 20,
     }
     defaults.update(kwargs)
-    config = MomentConfig(**defaults)
-    config.training_config.freeze_backbone = False
-    return config
+    return MomentConfig(**defaults)
 
 
 def create_moment_zero_shot_config(**kwargs) -> MomentConfig:
@@ -262,6 +183,4 @@ def create_moment_zero_shot_config(**kwargs) -> MomentConfig:
         "batch_size": 64,
     }
     defaults.update(kwargs)
-    config = MomentConfig(**defaults)
-    config.training_config.freeze_backbone = True
-    return config
+    return MomentConfig(**defaults)

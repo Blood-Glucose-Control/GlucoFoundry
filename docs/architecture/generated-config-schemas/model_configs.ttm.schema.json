@@ -1,35 +1,4 @@
 {
-  "$defs": {
-    "TTMSplitConfigSchema": {
-      "additionalProperties": false,
-      "description": "Schema contract for TTM train/val/test split configuration.",
-      "properties": {
-        "test": {
-          "default": 0.05,
-          "maximum": 1.0,
-          "minimum": 0.0,
-          "title": "Test",
-          "type": "number"
-        },
-        "train": {
-          "default": 0.9,
-          "maximum": 1.0,
-          "minimum": 0.0,
-          "title": "Train",
-          "type": "number"
-        },
-        "val": {
-          "default": 0.05,
-          "maximum": 1.0,
-          "minimum": 0.0,
-          "title": "Val",
-          "type": "number"
-        }
-      },
-      "title": "TTMSplitConfigSchema",
-      "type": "object"
-    }
-  },
   "additionalProperties": false,
   "description": "Schema contract for TTM (TinyTimeMixer) YAML configs.",
   "properties": {
@@ -58,39 +27,25 @@
       "title": "Dataloader Num Workers",
       "type": "integer"
     },
-    "early_stopping_patience": {
-      "default": 10,
+    "early_stopping_participants": {
+      "default": 0.1,
+      "exclusiveMaximum": 1.0,
+      "minimum": 0.0,
+      "title": "Early Stopping Participants",
+      "type": "number"
+    },
+    "early_stopping_seed": {
+      "default": 42,
       "minimum": 0,
-      "title": "Early Stopping Patience",
+      "title": "Early Stopping Seed",
       "type": "integer"
-    },
-    "eval_steps": {
-      "default": 1000,
-      "exclusiveMinimum": 0,
-      "title": "Eval Steps",
-      "type": "integer"
-    },
-    "eval_strategy": {
-      "default": "steps",
-      "enum": [
-        "steps",
-        "epoch",
-        "no"
-      ],
-      "title": "Eval Strategy",
-      "type": "string"
     },
     "fewshot_percent": {
-      "default": 5,
+      "default": 100,
       "maximum": 100,
-      "minimum": 0,
+      "minimum": 1,
       "title": "Fewshot Percent",
       "type": "integer"
-    },
-    "find_optimal_lr": {
-      "default": false,
-      "title": "Find Optimal Lr",
-      "type": "boolean"
     },
     "forecast_length": {
       "default": 96,
@@ -114,10 +69,17 @@
       "title": "Gradient Clip Val",
       "type": "number"
     },
-    "greater_is_better": {
-      "default": false,
-      "title": "Greater Is Better",
-      "type": "boolean"
+    "imputation_method": {
+      "const": "linear",
+      "default": "linear",
+      "title": "Imputation Method",
+      "type": "string"
+    },
+    "imputation_threshold_mins": {
+      "default": 45,
+      "minimum": 0,
+      "title": "Imputation Threshold Mins",
+      "type": "integer"
     },
     "interval_mins": {
       "default": 5,
@@ -160,11 +122,18 @@
       "title": "Loss Function",
       "type": "string"
     },
-    "metric_for_best_model": {
-      "default": "eval_loss",
-      "minLength": 1,
-      "title": "Metric For Best Model",
-      "type": "string"
+    "min_segment_length": {
+      "anyOf": [
+        {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Min Segment Length"
     },
     "model_path": {
       "default": "ibm-granite/granite-timeseries-ttm-r2",
@@ -184,6 +153,12 @@
       "title": "Num Epochs",
       "type": "integer"
     },
+    "patient_col": {
+      "default": "patient_id",
+      "minLength": 1,
+      "title": "Patient Col",
+      "type": "string"
+    },
     "prediction_filter_length": {
       "anyOf": [
         {
@@ -197,12 +172,6 @@
       "default": null,
       "title": "Prediction Filter Length"
     },
-    "save_steps": {
-      "default": 2000,
-      "exclusiveMinimum": 0,
-      "title": "Save Steps",
-      "type": "integer"
-    },
     "scaler_type": {
       "default": "standard",
       "enum": [
@@ -212,13 +181,16 @@
       "title": "Scaler Type",
       "type": "string"
     },
-    "split_config": {
-      "$ref": "#/$defs/TTMSplitConfigSchema"
-    },
     "target_col": {
       "default": "bg_mM",
       "minLength": 1,
       "title": "Target Col",
+      "type": "string"
+    },
+    "time_col": {
+      "default": "datetime",
+      "minLength": 1,
+      "title": "Time Col",
       "type": "string"
     },
     "training_mode": {
@@ -234,11 +206,6 @@
     "use_cpu": {
       "default": false,
       "title": "Use Cpu",
-      "type": "boolean"
-    },
-    "use_tracking_callback": {
-      "default": true,
-      "title": "Use Tracking Callback",
       "type": "boolean"
     },
     "warmup_steps": {

@@ -4,6 +4,9 @@ These tests only touch the pure-Python config surface and therefore run in the
 shared ``.venv`` without the heavy ``timesfm3`` / ``peft`` runtime deps.
 """
 
+import pytest
+
+from src.config.schemas.model_configs import build_model_runtime_config
 from src.models.base import TrainingBackend
 from src.models.timesfm3 import TimesFM3Config
 
@@ -36,8 +39,7 @@ def test_timesfm3_config_defaults() -> None:
     assert config.weight_decay == 0.01
     assert config.batch_size == 32
     assert config.early_stopping_patience == 3
-    assert config.val_fraction == 0.2
-    assert config.max_train_windows == 2048
+    assert config.max_train_windows is None  # every window
     assert config.grad_clip_norm == 1.0
     assert config.covariate_jitter == 1e-3
 
@@ -54,7 +56,6 @@ def test_timesfm3_config_overrides() -> None:
         learning_rate=5e-5,
         num_epochs=2,
         batch_size=8,
-        val_fraction=0.0,
         device="cpu",
     )
 
@@ -67,7 +68,6 @@ def test_timesfm3_config_overrides() -> None:
     assert config.learning_rate == 5e-5
     assert config.num_epochs == 2
     assert config.batch_size == 8
-    assert config.val_fraction == 0.0
     assert config.device == "cpu"
     # Still a timesfm3 config regardless of overrides.
     assert config.model_type == "timesfm3"
@@ -93,7 +93,6 @@ def test_timesfm3_config_to_dict_roundtrip() -> None:
         "lora_alpha",
         "lora_dropout",
         "lora_target_modules",
-        "val_fraction",
         "grad_clip_norm",
         "covariate_jitter",
     ):
@@ -109,3 +108,11 @@ def test_timesfm3_config_to_dict_roundtrip() -> None:
     assert restored.covariate_cols == ["iob", "cob"]
     assert restored.quantiles == [0.25, 0.5, 0.75]
     assert restored.training_backend == TrainingBackend.PYTORCH
+
+
+def test_timesfm3_config_no_longer_splits_the_data() -> None:
+    """fit() holds participants out, by early_stopping_participants."""
+    with pytest.raises(TypeError, match="val_fraction"):
+        TimesFM3Config(val_fraction=0.2)
+    with pytest.raises(ValueError, match="val_fraction"):
+        build_model_runtime_config("timesfm3", {"val_fraction": 0.2})

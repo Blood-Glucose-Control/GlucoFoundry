@@ -24,10 +24,11 @@ Policy:
   covariate observed in the model context (``covariates_present`` in
   ``episodes.parquet``). Datasets without the data (for example Brown 2019 has
   no COB) are listed in ``skipped`` as ``low_coverage`` instead.
-- A run without a recorded ``input_set`` (from before covariate accounting)
-  can't be placed in an arm. It is in an old format and stops the analysis
-  with an ``OldRunError``. Runs whose model expected covariates the run did
-  not pass (``input_set`` ``mismatch``) are skipped.
+- A run without a recorded ``input_set`` or ``configured_covariates`` (from
+  before covariate accounting) can't be placed in an arm. It is in an old
+  format and stops the analysis with an ``OldRunError``. Runs whose model
+  expected covariates the run did not pass (``input_set`` ``mismatch``) are
+  skipped.
 
 Step-weighted MAE and RMSE come from ``forecasts.npz`` (each valid forecast
 step counts once); any per-episode metric in ``episodes.parquet`` (e.g.
@@ -53,6 +54,7 @@ from experiments.nocturnal._forecast_artifacts import (
     episode_metadata,
     read_forecast_run,
 )
+from experiments.nocturnal._old_runs import refuse_old_run
 from src.evaluation.stats import (
     CriticalDifferenceResult,
     critical_difference,
@@ -106,8 +108,8 @@ class ArmRun:
 
     ``episodes`` has one row per evaluated episode (at least one valid step):
     ``patient_id``, ``anchor``, ``n_valid_steps``, ``sum_abs_err``,
-    ``sum_sq_err``, ``covariates_present`` (or missing) and any requested
-    per-episode metrics. ``covariates`` are the ones the model was configured
+    ``sum_sq_err``, ``covariates_present`` and any requested per-episode
+    metrics. ``covariates`` are the ones the model was configured
     with; ``horizon`` is the forecast length in steps.
     """
 
@@ -157,11 +159,16 @@ def load_arm_runs(
     *,
     episode_metrics: Sequence[str] = (),
 ) -> tuple[list[ArmRun], list[dict[str, Any]]]:
-    """Read runs into :class:`ArmRun` objects; unusable runs go to the skip list."""
+    """Read runs into :class:`ArmRun` objects; unusable runs go to the skip list.
+
+    Raises:
+        OldRunError: When a run directory is in an old format.
+    """
     runs: list[ArmRun] = []
     skipped: list[dict[str, Any]] = []
     extra = ("covariates_present", *episode_metrics)
     for run_dir in map(Path, run_dirs):
+        refuse_old_run(run_dir, fields=("input_set", "configured_covariates"))
         try:
             run = read_forecast_run(run_dir, load_quantiles=False)
         except ForecastArtifactError as exc:
@@ -183,7 +190,8 @@ def load_arm_runs(
                 **keys,
             )
             continue
-        covariates = _arm_covariates(summary)
+        # The covariates the run's model was configured with.
+        covariates = tuple(str(c) for c in summary["configured_covariates"])
 
         valid = np.isfinite(run.predictions) & np.isfinite(run.actuals)
         if not valid.any():
@@ -199,7 +207,11 @@ def load_arm_runs(
         errors = np.where(valid, run.predictions - run.actuals, 0.0)
         metadata = pd.DataFrame(
             episode_metadata(
-                run_dir, run.episode_ids, run.patient_ids, extra_columns=extra
+                run_dir,
+                run.episode_ids,
+                run.patient_ids,
+                extra_columns=extra,
+                required_columns=("covariates_present",),
             )
         )
         if "anchor" not in metadata.columns or metadata["anchor"].isna().any():
@@ -239,24 +251,13 @@ def load_arm_runs(
     return runs, skipped
 
 
-def _arm_covariates(summary: dict[str, Any]) -> tuple[str, ...]:
-    """Covariates the run's model was configured with.
-
-    Runs recorded before ``configured_covariates`` existed fall back to the
-    requested covariates, then to the effective ones.
-    """
-    for key in ("configured_covariates", "requested_covariates"):
-        if summary.get(key) is not None:
-            return tuple(str(c) for c in summary[key])
-    return tuple(str(c) for c in summary.get("effective_covariates") or ())
-
-
 def covariate_coverage(episodes: pd.DataFrame, covariates: Sequence[str]) -> float:
     """Share of episodes whose context had every covariate in *covariates*.
 
-    Returns ``nan`` when ``covariates_present`` was not recorded.
+    *episodes* needs the ``covariates_present`` column. ``nan`` when it has no
+    rows.
     """
-    if "covariates_present" not in episodes.columns or episodes.empty:
+    if episodes.empty:
         return float("nan")
     required = set(covariates)
 
@@ -500,15 +501,6 @@ def covariate_uplift(
                 continue
             paired = _paired(glucose.episodes, arm.episodes)
             coverage = covariate_coverage(arm.episodes, arm.covariates)
-            if not np.isfinite(coverage):
-                _skip(
-                    skipped,
-                    "no_coverage_record",
-                    run_id=arm.run_id,
-                    detail="episodes.parquet lacks covariates_present",
-                    **arm_keys,
-                )
-                continue
             if coverage < min_covariate_coverage:
                 _skip(
                     skipped,

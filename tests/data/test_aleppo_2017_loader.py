@@ -105,6 +105,42 @@ def test_data_translation_rejects_interim_files_without_bolus_duration():
         data_translation(stale)
 
 
+def test_day_with_hours_of_missing_glucose_is_kept():
+    """A long gap stays in the record as blank glucose, with its whole day."""
+    ts = pd.date_range("2020-01-01", "2020-01-04", freq="5min", inclusive="left")
+    gap = (ts >= "2020-01-02 09:00") & (ts < "2020-01-02 16:00")
+    cgm = pd.DataFrame(
+        {"date": ts, "tableType": "cgm", "bgMgdl": 90.0 + np.arange(len(ts)) % 50}
+    )[~gap]
+    # The first and last bolus make the kept period span all three days.
+    boluses = pd.DataFrame(
+        {
+            "date": pd.to_datetime([ts[0], "2020-01-02 12:00", ts[-1]]),
+            "tableType": "bolus",
+            "bolusType": "normal",
+            "normalBolus": [1.0, 6.0, 1.0],
+        }
+    )
+    meals = pd.DataFrame(
+        {
+            "date": pd.to_datetime([ts[0], "2020-01-02 12:00", ts[-1]]),
+            "tableType": "wizard",
+            "foodG": [10.0, 60.0, 10.0],
+        }
+    )
+    raw = pd.concat([cgm, boluses, meals], ignore_index=True).assign(pid=140)
+    raw = raw.reindex(columns=_patient_frame(140).columns)
+
+    out = process_one_patient(raw)
+
+    assert out is not None
+    pd.testing.assert_index_equal(out.index, ts, check_names=False)
+    assert out["bg_mM"].isna().tolist() == gap.tolist()
+    noon = pd.Timestamp("2020-01-02 12:00")
+    assert out.loc[noon, "dose_units"] == pytest.approx(6.0)
+    assert out.loc[noon, "carbohydrate_g"] == pytest.approx(60.0)
+
+
 # ---------------------------------------------------------------------------
 # Extended boluses: insulin a pump delivers over time enters dose_units spread
 # over the delivery, not at the bolus start.

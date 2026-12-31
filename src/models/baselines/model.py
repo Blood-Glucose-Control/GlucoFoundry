@@ -37,6 +37,7 @@ import numpy as np
 import pandas as pd
 from sklearn.linear_model import Ridge
 
+from ...data.preprocessing.gap_handling import TrainingData, list_windows
 from ...utils.logging_helper import info_print
 from ..base import BaseTimeSeriesFoundationModel, TrainingBackend
 from .config import BaselinesConfig
@@ -85,81 +86,44 @@ class BaselinesForecaster(BaseTimeSeriesFoundationModel):
         self._ridge: Optional[Ridge] = None
 
     def _prepare_training_data(
-        self,
-        train_data: Any,
+        self, data: TrainingData
     ) -> Tuple[np.ndarray, np.ndarray, None]:
         """Build sliding ``(context -> horizon)`` windows for the Ridge variant.
 
-        Groups the flat panel by ``patient_col`` (or treats the frame as a single
-        series when the column is absent) and slides a window of
-        ``context_length + forecast_length`` points with stride 1 over each
-        series. Series shorter than one full window are skipped.
-
-        Args:
-            train_data: Flat DataFrame with ``target_col`` (and optionally
-                ``patient_col``), or an array-like single target series.
+        A Ridge has no epochs to stop early, so the held-out participants of
+        ``data`` are not used.
 
         Returns:
             Tuple of ``(X, Y, None)`` where ``X`` has shape
             ``(n_windows, context_length)`` and ``Y`` has shape
             ``(n_windows, forecast_length)``.
-
-        Raises:
-            ValueError: If no series is long enough to form a single window.
         """
         context_length = self.config.context_length
-        forecast_length = self.config.forecast_length
-        window = context_length + forecast_length
-
-        series_list: List[np.ndarray] = []
-        if isinstance(train_data, pd.DataFrame):
-            target_col = self.config.target_col
-            if target_col not in train_data.columns:
-                raise ValueError(
-                    f"Training data is missing target column '{target_col}'. "
-                    f"Available columns: {list(train_data.columns)}"
+        window = context_length + self.config.forecast_length
+        glucose = [
+            one.frame[self.config.target_col].to_numpy(dtype=float)
+            for one in data.train
+        ]
+        windows = np.stack(
+            [
+                glucose[number][start : start + window]
+                for number, start in list_windows(
+                    [len(values) for values in glucose], window, stride=1
                 )
-            patient_col = self.config.patient_col
-            if patient_col in train_data.columns:
-                for _, group in train_data.groupby(patient_col):
-                    ordered = self._ordered(group)
-                    series_list.append(ordered[target_col].to_numpy(dtype=float))
-            else:
-                series_list.append(
-                    self._ordered(train_data)[target_col].to_numpy(dtype=float)
-                )
-        else:
-            series_list.append(np.asarray(train_data, dtype=float).ravel())
-
-        x_rows: List[np.ndarray] = []
-        y_rows: List[np.ndarray] = []
-        for series in series_list:
-            n_points = series.shape[0]
-            if n_points < window:
-                continue
-            for start in range(0, n_points - window + 1):
-                x_rows.append(series[start : start + context_length])
-                y_rows.append(series[start + context_length : start + window])
-
-        if not x_rows:
-            raise ValueError(
-                "linear baseline needs at least "
-                f"context_length + forecast_length ({window}) consecutive "
-                "points in a series to build training windows."
-            )
-
-        return np.vstack(x_rows), np.vstack(y_rows), None
+            ]
+        )
+        return windows[:, :context_length], windows[:, context_length:], None
 
     def _train_model(
         self,
-        train_data: Any,
+        data: TrainingData,
         output_dir: str,
         **kwargs: Any,
     ) -> Dict[str, Any]:
         """Fit the Ridge model for ``linear``; a no-op for stateless variants.
 
         Args:
-            train_data: Flat panel DataFrame from the registry.
+            data: The series to train on.
             output_dir: Unused; stateless variants write nothing and the Ridge is
                 persisted later by :meth:`_save_checkpoint`.
             **kwargs: Ignored.
@@ -175,7 +139,7 @@ class BaselinesForecaster(BaseTimeSeriesFoundationModel):
             )
             return {"train_metrics": {"status": "completed", "model_name": model_name}}
 
-        features, targets, _ = self._prepare_training_data(train_data)
+        features, targets, _ = self._prepare_training_data(data)
         info_print(
             f"Starting BaselinesForecaster (linear) training: "
             f"context={self.config.context_length}, "

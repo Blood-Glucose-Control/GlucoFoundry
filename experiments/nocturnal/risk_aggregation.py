@@ -22,12 +22,13 @@ from __future__ import annotations
 
 import json
 import logging
+import zipfile
 from pathlib import Path
 from typing import Any, Sequence
 
 import numpy as np
 
-from experiments.nocturnal._old_runs import refuse_old_run
+from experiments.nocturnal._old_runs import refuse_old_forecasts, refuse_old_run
 from experiments.nocturnal.covariates import run_model_label
 from src.evaluation.metrics import (
     AGGREGATIONS,
@@ -113,7 +114,8 @@ def load_episode_risk(
     aggregated under every method in ``aggregations``; the episode-level hypo
     indicator is ``any(BG_t < threshold)``. Non-probabilistic runs (empty
     ``quantile_forecasts``) and runs missing files/labels are skipped with a
-    warning. A run in an old format is not skipped: it stops the load.
+    warning. A run in an old format, or whose ``forecasts.npz`` has no
+    ``episode_ids``, is not skipped: it stops the load.
 
     Returns:
         A pandas DataFrame with ``model``, ``dataset``, ``patient_id``,
@@ -150,7 +152,7 @@ def load_episode_risk(
                 actuals = npz["actuals"] if "actuals" in names else None
                 episode_ids = npz["episode_ids"] if "episode_ids" in names else None
                 levels = npz["quantile_levels"] if "quantile_levels" in names else None
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, zipfile.BadZipFile) as exc:
             log.warning("skipping %s: could not read artifacts (%s)", run_dir, exc)
             continue
         if not isinstance(summary, dict):
@@ -165,6 +167,7 @@ def load_episode_risk(
                 run_dir,
             )
             continue
+        refuse_old_forecasts(run_dir, names)
         if (
             qf is None
             or qf.size == 0

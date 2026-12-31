@@ -14,8 +14,6 @@ gradient_accumulation_steps: 4
 weight_decay: 0.01
 torch_dtype: bfloat16
 eval_during_training: true
-eval_temporal_frac: 0.1
 target_col: bg_mM
 interval_mins: 5
-imputation_threshold_mins: 45
 freq_type: 0
