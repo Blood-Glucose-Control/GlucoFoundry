@@ -1,0 +1,1 @@
+../../.github/instructions/model-wiring.instructions.md

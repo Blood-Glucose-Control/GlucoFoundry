@@ -141,6 +141,28 @@ src/data/diabetes_datasets/<name>/
 - Document the native sampling interval and any resampling or sensor-selection
   choice in the README.
 
+### Participants and columns
+
+- **Follow the published study's exclusions.** If the study left participants out
+  of its analysis, for health criteria, data quality or too little data, the
+  loader leaves them out too. Check the result against the paper's participant
+  counts. Don't add a rule that only one experiment needs, such as a minimum
+  number of nights; that belongs in the experiment.
+- **Exclude what the source can't explain.** When source data is wrong and the
+  source's own documentation doesn't say how to correct it, leave the affected
+  participants out. Don't apply a correction based on a guess. Report the problem
+  to the dataset's authors, and look again when they publish a new version.
+- **Record every exclusion.** List the participants in one constant,
+  `EXCLUDED_PARTICIPANTS`, in `data_cleaner.py`. Say in the README who is left out,
+  why, and how they were identified.
+- **Load every usable signal the source has,** not glucose alone: insulin, meals,
+  activity, sleep, meter readings, lab results and participant attributes. If a
+  signal has no canonical column name, propose one in the issue, because other
+  datasets will follow it. List in the README what the loader leaves out and why.
+- **Don't add a script for one dataset to `scripts/`.** That folder is for tools
+  that work across datasets. Evidence for a cleaning decision goes in the README or
+  the pull request description.
+
 ## 4) Demographics
 
 - Expose patient attributes with the canonical vocabulary in
@@ -210,6 +232,8 @@ reference example.
 - [ ] Package layout and `register.py` follow §2; `DatasetConfig` and the
       patient-ID prefix added.
 - [ ] Loader follows the `DatasetBase` and output contract in §3.
+- [ ] Exclusions follow the published study and are recorded in the README; every
+      usable signal is loaded, or listed there as left out.
 - [ ] Demographics mapped onto the canonical vocabulary, or documented as
       unavailable.
 - [ ] README has the required sections (§5).
