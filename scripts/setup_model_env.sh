@@ -9,10 +9,10 @@
 #   source scripts/setup_model_env.sh sundial
 #
 # Available models:
-#   - Optional dependency groups in pyproject.toml (e.g., ttm, sundial, moirai)
-#   - timegrad, which is not a dependency group: it needs Python 3.11 and
-#     pandas<2, so its packages are listed in scripts/requirements-timegrad.txt
-#     and the project is put on the environment's path instead of installed.
+#   - Extras in pyproject.toml, [project.optional-dependencies] (e.g., ttm, sundial, moirai)
+#   - timegrad, which needs Python 3.11 and pandas<2: its packages are under
+#     [dependency-groups] in pyproject.toml, and the project is put on the
+#     environment's path instead of installed.
 #   - AutoGluon-backed model aliases:
 #       autogluon, chronos2, tide, deepar, patchtst, tft, naive_baseline, statistical, gbm
 #     These all resolve to the shared .venvs/autogluon environment.
@@ -58,12 +58,13 @@ case "${DEP_GROUP}" in
     *)        PYTHON_VERSION="3.12" ;;
 esac
 
-# Models whose packages come from a requirements file, not from a dependency
-# group in pyproject.toml, because the project cannot be installed alongside
-# them. The repository is put on the environment's path instead.
+# The section of pyproject.toml that lists the model's packages. Most are extras
+# of the project. Models the project cannot be installed alongside are under
+# [dependency-groups], which pip installs without the project's requirements;
+# the repository is put on the environment's path instead.
 case "${DEP_GROUP}" in
-    timegrad) REQUIREMENTS_FILE="${REPO_ROOT}/scripts/requirements-timegrad.txt" ;;
-    *)        REQUIREMENTS_FILE="" ;;
+    timegrad) DEP_SECTION="dependency-groups" ;;
+    *)        DEP_SECTION="project.optional-dependencies" ;;
 esac
 
 # Find the required Python version
@@ -95,9 +96,9 @@ add_repo_to_env_path() {
 }
 
 install_model_dependencies() {
-    if [ -n "${REQUIREMENTS_FILE}" ]; then
-        echo "Installing ${DEP_GROUP} packages from ${REQUIREMENTS_FILE} (the project itself is not installed)..."
-        pip install -r "${REQUIREMENTS_FILE}" || return 1
+    if [ "${DEP_SECTION}" = "dependency-groups" ]; then
+        echo "Installing the ${DEP_GROUP} dependency group (the project itself is not installed)..."
+        pip install --group "${REPO_ROOT}/pyproject.toml:${DEP_GROUP}" || return 1
         add_repo_to_env_path || return 1
         return 0
     fi
@@ -141,19 +142,17 @@ install_model_dependencies() {
     fi
 }
 
-# Validate model name exists in pyproject.toml [project.optional-dependencies],
-# or has a requirements file of its own.
-OPT_DEPS=$(sed -n '/^\[project.optional-dependencies\]/,/^\[/p' "${REPO_ROOT}/pyproject.toml" 2>/dev/null | tail -n +2)
-if [ -n "${REQUIREMENTS_FILE}" ]; then
-    if [ ! -f "${REQUIREMENTS_FILE}" ]; then
-        echo "Error: ${REQUIREMENTS_FILE} not found (required for ${MODEL})."
-        return 1 2>/dev/null || exit 1
-    fi
-elif ! echo "${OPT_DEPS}" | grep -qF "${DEP_GROUP} = ["; then
-    echo "Error: Model '${MODEL}' resolved to dependency group '${DEP_GROUP}', which is not found in pyproject.toml [project.optional-dependencies]"
+# Print the names listed in a section of pyproject.toml, one per line.
+list_section() {
+    sed -n "/^\[$1\]/,/^\[/p" "${REPO_ROOT}/pyproject.toml" 2>/dev/null | sed -n 's/^\([A-Za-z0-9_-]*\) = \[.*/\1/p'
+}
+
+# Validate that the model's packages are listed in pyproject.toml
+if ! list_section "${DEP_SECTION}" | grep -qxF "${DEP_GROUP}"; then
+    echo "Error: Model '${MODEL}' resolved to '${DEP_GROUP}', which is not found in pyproject.toml [${DEP_SECTION}]"
     echo "Available models:"
-    echo "${OPT_DEPS}" | grep -F ' = [' | sed 's/ = \[.*//'
-    echo "timegrad"
+    list_section "project.optional-dependencies"
+    list_section "dependency-groups"
     echo ""
     echo "AutoGluon aliases (all use .venvs/autogluon):"
     echo "  chronos2 tide deepar patchtst tft naive_baseline statistical gbm"
@@ -216,8 +215,8 @@ else
     else
         echo "Activated existing shared '${VENV_NAME}' environment for model '${MODEL}'."
     fi
-    if [ -n "${REQUIREMENTS_FILE}" ]; then
-        echo "To reinstall deps: pip install -r ${REQUIREMENTS_FILE}"
+    if [ "${DEP_SECTION}" = "dependency-groups" ]; then
+        echo "To reinstall deps: pip install --group ${REPO_ROOT}/pyproject.toml:${DEP_GROUP}"
     elif [ "${DEP_GROUP}" = "moment" ]; then
         echo "To reinstall deps: pip install -e '.[moment]' (fallback: pip install -e . && pip install --no-deps momentfm)"
     else

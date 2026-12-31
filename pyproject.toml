@@ -90,10 +90,7 @@ autogluon = [
     "datasets>=2.14,<5",
     "pyarrow>=14.0.0,<21",
 ]
-# timegrad has no extra: pytorchts needs Python 3.11 and pandas<2, which this
-# project's own requirements exclude. Its packages are listed in
-# scripts/requirements-timegrad.txt; build the environment with
-# `source scripts/setup_model_env.sh timegrad`.
+# timegrad is not an extra: see [dependency-groups] below.
 moment = [
     "momentfm",
 ]
@@ -139,6 +136,34 @@ toto = [
 ]
 tracking = [
     "mlflow>=2.14",
+]
+
+# Models the project itself cannot be installed alongside. An extra always brings
+# in the project's own requirements; a dependency group does not. Build the
+# environment with `source scripts/setup_model_env.sh <model>`, which puts the
+# repository on its path instead of installing it.
+[dependency-groups]
+# pytorchts 0.6.0 (2022, the latest release) needs pandas<2 and numpy<2, so
+# Python 3.11. This is what TimeGrad and the project's own code need at run time.
+timegrad = [
+    "pytorchts==0.6.0",
+    "gluonts>=0.14.0,<0.15.0",
+    "lightning>=2.0",
+    "numba",
+    "optuna",
+    # pyarrow>=24 needs numpy 2; pytorchts holds numpy at 1.26.
+    "pyarrow>=14.0.0,<24",
+    "pydantic>=2,<3",
+    "pytest",
+    "pytest-mock",
+    "pyyaml",
+    "scikit-learn",
+    "scipy",
+    # pytorchts imports pkg_resources, which setuptools 81 removed.
+    "setuptools<81",
+    "tabulate",
+    "torch",
+    "tqdm",
 ]
 
 [tool.setuptools.packages.find]

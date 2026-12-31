@@ -22,7 +22,6 @@ on:
       - 'tests/models/**'
       - 'pyproject.toml'
       - 'scripts/setup_model_env.sh'
-      - 'scripts/requirements-*.txt'
       - 'Makefile'
       - '.github/workflows/model-tests.yml'
 
@@ -55,7 +54,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/pip
-          key: ${{ runner.os }}-pip-${{ matrix.model }}-${{ hashFiles('pyproject.toml', 'scripts/setup_model_env.sh', 'scripts/requirements-*.txt') }}
+          key: ${{ runner.os }}-pip-${{ matrix.model }}-${{ hashFiles('pyproject.toml', 'scripts/setup_model_env.sh') }}
           restore-keys: |
             ${{ runner.os }}-pip-${{ matrix.model }}-
 
