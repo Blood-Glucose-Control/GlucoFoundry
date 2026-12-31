@@ -48,7 +48,8 @@ deactivate
 Model families are defined in `pyproject.toml` under
 `[project.optional-dependencies]`. To add one, add an entry there and run
 `source scripts/setup_model_env.sh <model>`. Model-family tests run via the
-`Makefile` (`make test-<family>`).
+`Makefile` (`make test-<family>`). TimeGrad's environment is built differently: see
+[Model environments](docs/user-guide/modeling/model-environments.md).
 
 **When to use which:**
 | Task | Environment |
