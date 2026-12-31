@@ -28,10 +28,23 @@
       "title": "Dropout Rate",
       "type": "number"
     },
+    "early_stopping_participants": {
+      "default": 0.1,
+      "exclusiveMaximum": 1.0,
+      "minimum": 0.0,
+      "title": "Early Stopping Participants",
+      "type": "number"
+    },
     "early_stopping_patience": {
       "default": 20,
       "minimum": 0,
       "title": "Early Stopping Patience",
+      "type": "integer"
+    },
+    "early_stopping_seed": {
+      "default": 42,
+      "minimum": 0,
+      "title": "Early Stopping Seed",
       "type": "integer"
     },
     "enable_ensemble": {
@@ -63,9 +76,15 @@
       "title": "Hidden Dim",
       "type": "integer"
     },
+    "imputation_method": {
+      "const": "linear",
+      "default": "linear",
+      "title": "Imputation Method",
+      "type": "string"
+    },
     "imputation_threshold_mins": {
       "default": 45,
-      "exclusiveMinimum": 0,
+      "minimum": 0,
       "title": "Imputation Threshold Mins",
       "type": "integer"
     },

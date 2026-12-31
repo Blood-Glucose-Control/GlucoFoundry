@@ -14,10 +14,23 @@
       "title": "Context Length",
       "type": "integer"
     },
+    "early_stopping_participants": {
+      "default": 0.1,
+      "exclusiveMaximum": 1.0,
+      "minimum": 0.0,
+      "title": "Early Stopping Participants",
+      "type": "number"
+    },
     "early_stopping_patience": {
       "default": 10,
       "minimum": 0,
       "title": "Early Stopping Patience",
+      "type": "integer"
+    },
+    "early_stopping_seed": {
+      "default": 42,
+      "minimum": 0,
+      "title": "Early Stopping Seed",
       "type": "integer"
     },
     "encoder_lr_mult": {
@@ -64,6 +77,24 @@
       "title": "Head Type",
       "type": "string"
     },
+    "imputation_method": {
+      "const": "linear",
+      "default": "linear",
+      "title": "Imputation Method",
+      "type": "string"
+    },
+    "imputation_threshold_mins": {
+      "default": 45,
+      "minimum": 0,
+      "title": "Imputation Threshold Mins",
+      "type": "integer"
+    },
+    "interval_mins": {
+      "default": 5,
+      "exclusiveMinimum": 0,
+      "title": "Interval Mins",
+      "type": "integer"
+    },
     "learning_rate": {
       "default": 0.001,
       "exclusiveMinimum": 0.0,
@@ -92,6 +123,19 @@
       ],
       "default": null,
       "title": "Max Train Windows"
+    },
+    "min_segment_length": {
+      "anyOf": [
+        {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Min Segment Length"
     },
     "model_path": {
       "anyOf": [
@@ -122,6 +166,12 @@
       "exclusiveMinimum": 0.0,
       "title": "Out Scale Mgdl",
       "type": "number"
+    },
+    "patient_col": {
+      "default": "patient_id",
+      "minLength": 1,
+      "title": "Patient Col",
+      "type": "string"
     },
     "pretrained_local_dir": {
       "anyOf": [
@@ -176,6 +226,18 @@
       "title": "Seed",
       "type": "integer"
     },
+    "target_col": {
+      "default": "bg_mM",
+      "minLength": 1,
+      "title": "Target Col",
+      "type": "string"
+    },
+    "time_col": {
+      "default": "datetime",
+      "minLength": 1,
+      "title": "Time Col",
+      "type": "string"
+    },
     "token_pool": {
       "default": "mean_last",
       "enum": [
@@ -200,13 +262,6 @@
       "default": false,
       "title": "Use Cpu",
       "type": "boolean"
-    },
-    "val_fraction": {
-      "default": 0.2,
-      "exclusiveMaximum": 1.0,
-      "minimum": 0.0,
-      "title": "Val Fraction",
-      "type": "number"
     },
     "weight_decay": {
       "default": 0.01,

@@ -33,6 +33,7 @@ from experiments.nocturnal.hpo._shared.study_base import (
     SELECTION_CONFIG_ATTR,
     default_output_root,
 )
+from src.config.schemas.model_configs import build_model_runtime_config
 from src.workflows.forecasting.modeling import (
     create_model,
     load_model_config_from_yaml,
@@ -501,6 +502,7 @@ class TestStudyCompatibility:
             {},
             # Spelled-out defaults equal the ones left out, lists equal tuples.
             {"data": {"validation": {"seed": 1042}}},
+            {"data": {"imputation_threshold_mins": 45, "early_stopping_seed": 42}},
             {"search_space": {"lr_max": 1e-2, "hidden_dim_choices": [16, 32, 64]}},
         ],
     )
@@ -524,6 +526,18 @@ class TestStudyCompatibility:
             ),
             ({"data": {"forecast_length": 72}}, "data.forecast_length: 96"),
             ({"data": {"patient_limit": 2}}, "data.patient_limit: None"),
+            (
+                {"data": {"imputation_threshold_mins": 30}},
+                "data.imputation_threshold_mins: 45, this worker: 30",
+            ),
+            (
+                {"data": {"early_stopping_participants": 0}},
+                "data.early_stopping_participants: 0.1",
+            ),
+            (
+                {"data": {"early_stopping_seed": 7}},
+                "data.early_stopping_seed: 42, this worker: 7",
+            ),
             ({"primary_metric": "rmse"}, "objectives"),
             ({"direction": "maximize"}, "objectives"),
             ({"objectives": [{"metric": "wql"}, {"metric": "rmse"}]}, "objectives"),
@@ -612,6 +626,91 @@ class TestStudyCompatibility:
         # The same study name still works once the setting is corrected.
         study = create_study(spec, {**config, "input_set": "glucose"})
         assert study.user_attrs["input_set"] == "glucose"
+
+
+class TestTrainingDataSettings:
+    """What ``fit()`` does with the table is the study's choice (#338, #339)."""
+
+    DEFAULTS = {
+        "imputation_threshold_mins": 45,
+        "early_stopping_participants": 0.1,
+        "early_stopping_seed": 42,
+    }
+
+    def _model_kwargs(self, family, tmp_path, fake_pipeline, **changes) -> dict:
+        """The settings that the first trial of *family*'s study builds a model from."""
+        config = _family_config(family, output_root=str(tmp_path), **changes)
+        objective = _family(family).build_objective(
+            config, _data(), _Bounds({"context_length": 64}), "", ["wql"], False
+        )
+        optuna.create_study().optimize(objective, n_trials=1)
+        return fake_pipeline["models"][-1][1]
+
+    @pytest.mark.parametrize("family", FAMILIES)
+    @pytest.mark.parametrize(
+        "given",
+        [
+            {},
+            {"imputation_threshold_mins": 30},
+            {"early_stopping_participants": 0.2, "early_stopping_seed": 7},
+        ],
+    )
+    def test_every_model_gets_the_studys(self, family, given, tmp_path, fake_pipeline):
+        model_kwargs = self._model_kwargs(family, tmp_path, fake_pipeline, data=given)
+
+        assert model_kwargs.items() >= {**self.DEFAULTS, **given}.items()
+        # The model takes them.
+        build_model_runtime_config(family, model_kwargs)
+
+    @pytest.mark.parametrize(("given", "limit"), [(None, 45), (30, 30)])
+    def test_validation_nights_have_the_same_limit(
+        self, given, limit, tmp_path, fake_pipeline
+    ):
+        data = {"imputation_threshold_mins": given} if given else {}
+        self._model_kwargs("tft", tmp_path, fake_pipeline, data=data)
+
+        (scored,) = fake_pipeline["eval"]
+        assert scored["episode_imputation_threshold_mins"] == limit
+
+    def test_a_study_scored_on_other_nights_is_not_resumed(self):
+        """Sweeps used to fill up to 55 minutes in their validation nights."""
+        study = optuna.create_study()
+        _family("tft").apply_dashboard_metadata(study, _family_config("tft"))
+        recorded = study.user_attrs["selection_config"]
+        del recorded["data"]["validation"]["episode_imputation_threshold_mins"]
+        study.set_user_attr("selection_config", recorded)
+
+        with pytest.raises(ValueError, match="episode_imputation_threshold_mins"):
+            _family("tft").apply_dashboard_metadata(study, _family_config("tft"))
+
+    @pytest.mark.parametrize("name", DEFAULTS)
+    def test_a_trial_cannot_choose_its_own(self, name, tmp_path, fake_pipeline):
+        point = {"context_length": 64, name: self.DEFAULTS[name]}
+        objective = NocturnalObjective(
+            _data(), _Bounds(point), tmp_path, model_type="tft", forecast_length=12
+        )
+        with pytest.raises(ValueError, match=f"{name}.*under data"):
+            objective(optuna.create_study().ask())
+
+    @pytest.mark.parametrize("name", DEFAULTS)
+    def test_a_search_space_cannot_set_them(self, name):
+        config = _family_config("tft", search_space={name: self.DEFAULTS[name]})
+        with pytest.raises(ValueError, match=f"{name}.*under data"):
+            _family("tft").build_bounds(config)
+
+    @pytest.mark.parametrize(
+        "given",
+        [{"imputation_threshold_mins": -5}, {"early_stopping_participants": 1.0}],
+    )
+    def test_a_bad_value_does_not_bind_the_study(self, given, tmp_path):
+        from src.workflows.hpo.engine import create_study
+
+        storage = str(tmp_path / "study.journal")
+        with pytest.raises(ValueError, match=next(iter(given))):
+            create_study(
+                _family("tft"), _family_config("tft", storage=storage, data=given)
+            )
+        create_study(_family("tft"), _family_config("tft", storage=storage))
 
 
 class TestOutputRoot:
@@ -705,6 +804,8 @@ class TestExport:
             "256",
             "--forecast-length",
             "96",
+            "--episode-imputation-threshold-mins",
+            "45",
             "--covariate-cols",
             "iob",
             "--strict-covariates",

@@ -125,15 +125,19 @@ src/data/diabetes_datasets/<name>/
   `<prefix>_<number>`, unless the source already provides stable, namespaced
   IDs (a documented exemption in the contract suite).
 - Pass each patient through `preprocessing_pipeline`
-  (`src/data/preprocessing/pipeline.py`). It validates the required columns,
-  puts the series on a regular time grid and derives carbohydrate and insulin
-  features (`cob`, `iob`, and their availability curves). Missing optional
-  inputs are allowed; CGM-only datasets get NaN for the derived features.
+  (`src/data/preprocessing/pipeline.py`). It validates the required columns and
+  derives carbohydrate and insulin features (`cob`, `iob`, and their
+  availability curves). Missing optional inputs are allowed; CGM-only datasets
+  get NaN for the derived features. With `use_aggregation=True` it first puts
+  the rows on a regular time grid and combines those that share a step. Without
+  it, the cleaner must have built the grid: irregular rows are an error.
   When both `rate` and `dose_units` are present, pass `basal_delivery_type`:
   `"temp"` for explicit-duration basal records (with `basal_duration_mins`),
   or `"automated"` for rates that persist until the next rate-change event.
-- Raise an error when no patient can be processed, so an empty result is
-  never cached.
+- Raise an error when a patient cannot be processed, so a dataset with patients
+  missing, or saved without their features, is never cached as complete. To try
+  every patient first and name all that failed, use `raise_for_failed_patients`
+  (`src/data/utils/patient_failures.py`).
 - Document the native sampling interval and any resampling or sensor-selection
   choice in the README.
 
