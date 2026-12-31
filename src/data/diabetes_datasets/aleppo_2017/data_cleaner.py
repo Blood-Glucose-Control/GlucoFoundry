@@ -16,6 +16,7 @@ from ....utils.unit import mg_dl_to_mmol_l
 from ...models import ColumnNames
 from ...preprocessing.pipeline import preprocessing_pipeline
 from ...preprocessing.time_processing import get_most_common_time_interval
+from ...utils.patient_failures import raise_for_failed_patients
 from ...utils.patient_id import format_patient_id
 
 logger = logging.getLogger(__name__)
@@ -406,13 +407,7 @@ def clean_all_patients(
                     f"{'-' * 10}Done processing pid {patient_id} {progress} {'-' * 10}"
                 )
 
-    if failures:
-        listed = "; ".join(f"{name}: {exc}" for name, exc in failures[:5])
-        more = f" (and {len(failures) - 5} more)" if len(failures) > 5 else ""
-        raise RuntimeError(
-            f"Failed to clean {len(failures)} of {total_patients} Aleppo patients: "
-            f"{listed}{more}"
-        ) from failures[0][1]
+    raise_for_failed_patients("Aleppo", failures, total_patients)
     return processed_data
 
 

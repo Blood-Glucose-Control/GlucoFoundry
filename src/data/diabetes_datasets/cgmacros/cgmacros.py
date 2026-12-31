@@ -23,6 +23,7 @@ from tqdm import tqdm
 
 from ...cache_manager import get_cache_manager
 from ...dataset_configs import DatasetConfig, get_dataset_config
+from ...utils.patient_failures import raise_for_failed_patients
 from ..dataset_base import DatasetBase, ProcessedPatientDataFrames
 from .data_cleaner import (
     BIO_FILENAME,
@@ -162,6 +163,11 @@ class CGMacrosDataLoader(DatasetBase):
 
         Returns:
             Dict mapping patient_id -> DataFrame.
+
+        Raises:
+            RuntimeError: If any participant cannot be processed, or none has
+                glucose readings. Every participant is tried first, so the error
+                lists all failures.
         """
         raw_by_patient = self.load_raw()
         patient_tuples = [
@@ -169,6 +175,7 @@ class CGMacrosDataLoader(DatasetBase):
         ]
 
         patient_dict: ProcessedPatientDataFrames = {}
+        failures: list[tuple[str, BaseException]] = []
 
         if self.parallel and len(patient_tuples) > 1:
             # Parallel processing
@@ -193,6 +200,7 @@ class CGMacrosDataLoader(DatasetBase):
                             patient_dict[pid] = patient_df
                     except Exception as e:
                         logger.error(f"Patient {patient_id} failed: {e}")
+                        failures.append((patient_id, e))
         else:
             # Sequential processing (for debugging or single patient)
             logger.info(f"Processing {len(patient_tuples)} patients sequentially")
@@ -203,12 +211,14 @@ class CGMacrosDataLoader(DatasetBase):
                         patient_dict[pid] = patient_df
                 except Exception as e:
                     logger.error(f"Patient {patient_tuple[0]} failed: {e}")
+                    failures.append((patient_tuple[0], e))
 
+        raise_for_failed_patients("CGMacros", failures, len(patient_tuples))
         if not patient_dict:
             # Don't cache an empty dataset; a later use_cached=True would hide the error
             raise RuntimeError(
-                f"All {len(patient_tuples)} CGMacros participants failed to process; "
-                "see the errors above."
+                f"None of the {len(patient_tuples)} CGMacros participants has "
+                "glucose readings."
             )
 
         logger.info(f"Processed {len(patient_dict)} patients")
