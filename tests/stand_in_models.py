@@ -7,10 +7,8 @@ itself is the real thing.
 
 from __future__ import annotations
 
-import contextlib
 import functools
 import importlib
-import sys
 from typing import Any
 
 import pytest
@@ -20,22 +18,14 @@ from src.models.base import ModelConfig
 
 
 def config_class(model_type: str) -> type:
-    """The model's config class, imported without the model's packages.
-
-    A model package imports its config module before its model module, so the
-    config module is there even when the model's import fails. Two attempts,
-    because Moirai 2's config builds on Moirai's.
-    """
+    """The model's config class, imported without the model's packages."""
     return _config_class(MODEL_REGISTRY[model_type].forecaster)
 
 
 @functools.cache
 def _config_class(forecaster: str) -> type:
     module_name = forecaster.partition(":")[0].rpartition(".")[0] + ".config"
-    for _ in range(2):
-        with contextlib.suppress(ImportError):
-            importlib.import_module(module_name)
-    module = sys.modules[module_name]
+    module = importlib.import_module(module_name)
     (found,) = [
         value
         for value in vars(module).values()

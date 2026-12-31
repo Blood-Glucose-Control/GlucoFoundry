@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from experiments.nocturnal._old_runs import OldRunError
 from experiments.nocturnal.sleep_robustness import (
     load_sleep_metrics,
     metric_by_sleep_subset,
@@ -196,19 +197,16 @@ def test_load_sleep_metrics_reads_and_skips(tmp_path) -> None:
             }
         ).to_parquet(rd / "episodes.parquet")
 
-    # A run that predates the sleep signal (no quiet_night column) is skipped.
-    legacy = tmp_path / "run_legacy"
-    legacy.mkdir()
-    (legacy / "results_summary.json").write_text(
-        json.dumps({"model": "A", "dataset": "d1", "input_set": "glucose"})
-    )
-    pd.DataFrame({"patient_id": ["p1"], "rmse": [9.0]}).to_parquet(
-        legacy / "episodes.parquet"
-    )
+    # A run that scored no episode has an episodes table with no columns, and a
+    # deterministic run has no wql column. Both are left out.
+    summary = json.dumps({"model": "A", "dataset": "d1", "input_set": "glucose"})
+    empty = tmp_path / "run_empty"
+    empty.mkdir()
+    (empty / "results_summary.json").write_text(summary)
+    pd.DataFrame([]).to_parquet(empty / "episodes.parquet")
 
-    out = load_sleep_metrics(
-        [tmp_path / "run_a", tmp_path / "run_b", legacy], metric="rmse"
-    )
+    runs = [tmp_path / "run_a", tmp_path / "run_b", empty]
+    out = load_sleep_metrics(runs, metric="rmse")
     assert list(out.columns) == [
         "model",
         "dataset",
@@ -217,7 +215,26 @@ def test_load_sleep_metrics_reads_and_skips(tmp_path) -> None:
         "rmse",
     ]
     assert out["quiet_night"].dtype == bool
-    assert len(out) == 4  # the legacy run is skipped
+    assert len(out) == 4  # the empty run is skipped
+    assert load_sleep_metrics(runs, metric="wql").empty
+
+
+def test_load_sleep_metrics_refuses_a_run_without_the_sleep_signal(tmp_path) -> None:
+    # The evaluation always writes quiet_night, so a table without the column
+    # comes from an older version. It stops the load; it is not skipped.
+    old = tmp_path / "run_old"
+    old.mkdir()
+    (old / "results_summary.json").write_text(
+        json.dumps({"model": "A", "dataset": "d1", "input_set": "glucose"})
+    )
+    pd.DataFrame({"patient_id": ["p1"], "rmse": [9.0]}).to_parquet(
+        old / "episodes.parquet"
+    )
+
+    with pytest.raises(OldRunError, match="quiet_night") as error:
+        load_sleep_metrics([old], metric="rmse")
+
+    assert str(old) in str(error.value)
 
 
 def test_load_sleep_metrics_preserves_missing_quiet(tmp_path) -> None:

@@ -42,20 +42,6 @@ _MOIRAI_PAST = {"covariate_cols": ["iob"], "past_covariate_dim": 1}
 _MOIRAI_KNOWN = {"known_covariate_cols": ["iob"], "known_covariate_dim": 1}
 _TIDE_HIDDEN = {"encoder_hidden_dim": 128, "decoder_hidden_dim": 128}
 
-#: Every key of MOMENT's two nested configs, each changed from its default.
-MOMENT_TRAINING = {
-    "freeze_backbone": True,
-    "use_tracking_callback": False,
-    "find_optimal_lr": True,
-    "loss_function": "mae",
-    "scaler_type": "minmax",
-}
-MOMENT_DATA = {
-    "num_input_channels": 3,
-    "num_output_channels": 2,
-    "prediction_filter_length": 48,
-}
-
 #: Settings for the fields whose value cannot be changed on its own.
 EXAMPLES: dict[tuple[str, str], dict[str, Any]] = {
     ("chronos2", "joint_target_cols"): {"joint_target_cols": ["bg_mM", "iob"]},
@@ -69,8 +55,6 @@ EXAMPLES: dict[tuple[str, str], dict[str, Any]] = {
             ("known_covariate_dim", _MOIRAI_KNOWN),
         )
     },
-    ("moment", "training_config"): {"training_config": MOMENT_TRAINING},
-    ("moment", "data_config"): {"data_config": MOMENT_DATA},
     ("tide", "encoder_hidden_dim"): _TIDE_HIDDEN,
     ("tide", "decoder_hidden_dim"): _TIDE_HIDDEN,
     ("ttm", "training_mode"): {"training_mode": "zero_shot", "num_epochs": 0},

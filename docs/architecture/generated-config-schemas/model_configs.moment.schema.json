@@ -21,32 +21,6 @@
       "title": "Covariate Cols",
       "type": "array"
     },
-    "d_model": {
-      "default": 512,
-      "exclusiveMinimum": 0,
-      "title": "D Model",
-      "type": "integer"
-    },
-    "data_config": {
-      "anyOf": [
-        {
-          "additionalProperties": true,
-          "type": "object"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "title": "Data Config"
-    },
-    "dropout": {
-      "default": 0.1,
-      "maximum": 1.0,
-      "minimum": 0.0,
-      "title": "Dropout",
-      "type": "number"
-    },
     "early_stopping_participants": {
       "default": 0.1,
       "exclusiveMaximum": 1.0,
@@ -72,7 +46,7 @@
       "type": "boolean"
     },
     "freeze_backbone": {
-      "default": false,
+      "default": true,
       "title": "Freeze Backbone",
       "type": "boolean"
     },
@@ -100,12 +74,15 @@
       "title": "Learning Rate",
       "type": "number"
     },
-    "mask_ratio": {
-      "default": 0.15,
-      "maximum": 1.0,
-      "minimum": 0.0,
-      "title": "Mask Ratio",
-      "type": "number"
+    "loss_function": {
+      "default": "mse",
+      "enum": [
+        "mse",
+        "mae",
+        "huber"
+      ],
+      "title": "Loss Function",
+      "type": "string"
     },
     "max_train_windows": {
       "anyOf": [
@@ -145,18 +122,6 @@
       "title": "Model Type",
       "type": "string"
     },
-    "n_heads": {
-      "default": 8,
-      "exclusiveMinimum": 0,
-      "title": "N Heads",
-      "type": "integer"
-    },
-    "n_layers": {
-      "default": 6,
-      "exclusiveMinimum": 0,
-      "title": "N Layers",
-      "type": "integer"
-    },
     "num_epochs": {
       "default": 10,
       "minimum": 0,
@@ -180,19 +145,6 @@
       "minLength": 1,
       "title": "Time Col",
       "type": "string"
-    },
-    "training_config": {
-      "anyOf": [
-        {
-          "additionalProperties": true,
-          "type": "object"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "title": "Training Config"
     },
     "training_mode": {
       "default": "fine_tune",

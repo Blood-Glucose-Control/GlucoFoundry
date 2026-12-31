@@ -440,8 +440,8 @@ def _policy_gate(
     skipped: list[dict[str, str]] = []
     for raw in run_dirs:
         run_dir = Path(raw)
-        # Before the policy check: an old run has no manifest either, and
-        # would otherwise be left out here as "policy unknown".
+        # Before the policy check, which would otherwise leave out a run in
+        # an old format as "policy unknown" when it has no manifest.
         refuse_old_run(run_dir)
         if conversion_policy is not None:
             policy = _read_conversion_policy(run_dir)
@@ -620,7 +620,9 @@ def load_regime_stats(
     (point forecasts and actuals in mmol/L). Steps where either value is not
     finite are masked; the rest of the episode is kept. Episode anchors, the
     glucose state at forecast start and demographics are attached only when
-    ``episodes.parquet`` aligns with the forecasts by ``episode_id``.
+    ``episodes.parquet`` aligns with the forecasts by ``episode_id``. A run
+    whose ``episodes.parquet`` has no ``context_last_bg`` or ``context_roc``
+    column is in an old format and stops the load.
 
     Args:
         run_dirs: Nocturnal evaluation run directories.
@@ -634,6 +636,9 @@ def load_regime_stats(
     Returns:
         A :class:`RegimeData`. Unusable runs are listed in ``skipped_runs``;
         one bad run never aborts the batch.
+
+    Raises:
+        OldRunError: When a run directory is in an old format.
     """
     resolved_axes = _validate_axes(axes)
     _check_interval(interval_mins)
@@ -655,7 +660,11 @@ def load_regime_stats(
             skipped.append({"run_id": run.run_id, "reason": "no_finite_steps"})
             continue
         metadata = episode_metadata(
-            run_dir, run.episode_ids, run.patient_ids, extra_columns=_ANCHOR_COLUMNS
+            run_dir,
+            run.episode_ids,
+            run.patient_ids,
+            extra_columns=_ANCHOR_COLUMNS,
+            required_columns=_ANCHOR_COLUMNS,
         )
         if not include_demographics:
             keep = {"patient_id", "anchor", *_ANCHOR_COLUMNS}

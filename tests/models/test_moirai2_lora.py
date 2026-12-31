@@ -1,8 +1,7 @@
 """Which layers of Moirai 2 / Moirai-MoE get LoRA adapters.
 
-No weights are loaded: the adapters are added to a small stand-in module.
-``peft`` is not guarded with ``importorskip``, so a Moirai environment built
-without it fails here instead of skipping.
+No weights are loaded: the adapters are added to a small stand-in module. A
+Moirai environment built without ``peft`` fails here.
 """
 
 from __future__ import annotations
@@ -13,9 +12,6 @@ from typing import Any
 import pytest
 import torch
 from torch import nn
-
-pytest.importorskip("gluonts")
-pytest.importorskip("uni2ts")
 
 
 class ResidualBlock(nn.Module):

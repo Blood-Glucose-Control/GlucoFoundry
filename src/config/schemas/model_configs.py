@@ -211,24 +211,21 @@ class MomentModelConfigSchema(ModelConfigSchema):
     training_mode: str = Field(default="fine_tune")
     context_length: int = Field(default=512, gt=0)
     forecast_length: int = Field(default=96, gt=0)
-    freeze_backbone: bool = Field(default=False)
+    # True: fine-tuning trains MOMENT's output layer only. False: it trains
+    # the patch embedding and the encoder as well.
+    freeze_backbone: bool = Field(default=True)
     use_cpu: bool = Field(default=False)
+    # Fine-tune in mixed precision. Without a GPU this does nothing.
     fp16: bool = Field(default=True)
 
     learning_rate: float = Field(default=1e-4, gt=0.0)
     batch_size: int = Field(default=64, gt=0)
     num_epochs: int = Field(default=10, ge=0)
+    loss_function: Literal["mse", "mae", "huber"] = Field(default="mse")
 
-    d_model: int = Field(default=512, gt=0)
-    n_heads: int = Field(default=8, gt=0)
-    n_layers: int = Field(default=6, gt=0)
-    dropout: float = Field(default=0.1, ge=0.0, le=1.0)
-    mask_ratio: float = Field(default=0.15, ge=0.0, le=1.0)
     covariate_cols: list[str] = Field(default_factory=list)
     window_stride: Optional[int] = Field(default=None, gt=0)
     max_train_windows: Optional[int] = Field(default=None, gt=0)
-    training_config: Optional[dict[str, Any]] = Field(default=None)
-    data_config: Optional[dict[str, Any]] = Field(default=None)
 
     @field_validator("learning_rate", mode="before")
     @classmethod

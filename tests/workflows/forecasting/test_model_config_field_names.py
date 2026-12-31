@@ -184,8 +184,6 @@ def test_yaml_and_code_defaults_match(model_type: str) -> None:
 #: given, so the schema has no default for them.
 DERIVED_BY_THE_CONFIG_CLASS = {
     ("cgm_jepa", "pretrained_repo_id"),  # model_path
-    ("moment", "data_config"),  # a nested config with defaults of its own
-    ("moment", "training_config"),  # likewise
     ("toto", "max_steps"),  # 3000 unless num_epochs is given
 }
 

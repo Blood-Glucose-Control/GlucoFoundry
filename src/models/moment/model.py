@@ -25,7 +25,7 @@ from ...data.preprocessing.gap_handling import (
 from ...utils.logging_helper import error_print, info_print
 from ..base import BaseTimeSeriesFoundationModel, TrainingBackend
 from ..base.checkpoint_helpers import CHECKPOINT_FILENAME_POLICY
-from .config import MomentConfig
+from .config import LOSS_FUNCTIONS, MomentConfig
 
 # MOMENT sequence length limit (from notebook)
 MOMENT_MAX_LEN = 512
@@ -165,6 +165,21 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
         return self._forecast_batch(context[None], self.config.forecast_length)[0]
 
     # --- Model init ---
+    def _pipeline_kwargs(self) -> Dict[str, Any]:
+        """Options for every ``MOMENTPipeline.from_pretrained`` call.
+
+        momentfm decides which parameters can train when it builds the model,
+        and unless told otherwise it freezes the patch embedding and the
+        encoder and leaves the output layer trainable. ``freeze_backbone``
+        sets both, so ``False`` makes the whole model trainable.
+        """
+        freeze_backbone = bool(self.config.freeze_backbone)
+        return {
+            "enable_gradient_checkpointing": True,
+            "freeze_embedder": freeze_backbone,
+            "freeze_encoder": freeze_backbone,
+        }
+
     def _initialize_model(self) -> None:
         if not self.config.model_path:
             raise ValueError("model_path must be specified in config")
@@ -176,7 +191,7 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
         try:
             model = MOMENTPipeline.from_pretrained(
                 self.config.model_path,
-                model_kwargs={"enable_gradient_checkpointing": True},
+                model_kwargs=self._pipeline_kwargs(),
             )
             model = cast(Any, model)
             model.init()
@@ -484,7 +499,7 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
             )
             model = MOMENTPipeline.from_pretrained(
                 base_id,
-                model_kwargs={"enable_gradient_checkpointing": True},
+                model_kwargs=self._pipeline_kwargs(),
             )
             model = cast(Any, model)
             ckpt_path = best_pt if os.path.isfile(best_pt) else final_pt
@@ -505,7 +520,12 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
                     f"No MOMENT checkpoint in {model_dir}: expected "
                     f"best_model.pt, final_model.pt or {hf_model_dir}"
                 )
-            self.model = cast(Any, MOMENTPipeline.from_pretrained(hf_model_dir))
+            self.model = cast(
+                Any,
+                MOMENTPipeline.from_pretrained(
+                    hf_model_dir, model_kwargs=self._pipeline_kwargs()
+                ),
+            )
 
         model = cast(Any, self.model)
         model.init()
@@ -520,27 +540,22 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
         with open(config_path, "w") as f:
             json.dump(self.config.to_dict(), f, indent=2)
 
-    def _resolve_freeze_backbone(self) -> bool:
-        freeze_backbone = bool(getattr(self.config, "freeze_backbone", False))
-        if hasattr(self.config, "training_config") and hasattr(
-            self.config.training_config, "freeze_backbone"
-        ):
-            freeze_backbone = self.config.training_config.freeze_backbone
-        return freeze_backbone
-
     def _resolve_trainable_parameters(self) -> List[torch.nn.Parameter]:
+        """The parameters to train: those momentfm did not freeze.
+
+        ``freeze_backbone`` decided which when the model was built, in
+        ``_pipeline_kwargs``.
+        """
         if self.model is None:
             raise ValueError("Model not initialized")
 
-        freeze_backbone = self._resolve_freeze_backbone()
-        if not freeze_backbone:
-            return list(self.model.parameters())  # type: ignore[union-attr]
-
-        info_print("Freezing backbone parameters")
-        if hasattr(self.model, "model"):
-            for param in self.model.model.parameters():  # type: ignore[union-attr]
-                param.requires_grad = False
-        return [p for p in self.model.parameters() if p.requires_grad]  # type: ignore[union-attr]
+        parameters = list(self.model.parameters())
+        trainable = [p for p in parameters if p.requires_grad]
+        info_print(
+            f"Training {len(trainable)} of {len(parameters)} parameter tensors "
+            f"(freeze_backbone={self.config.freeze_backbone})"
+        )
+        return trainable
 
     def _build_forecast_inputs(
         self,
@@ -681,8 +696,17 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
         total_steps = len(train_loader) * num_epochs
         scheduler = CosineAnnealingLR(optimizer, T_max=total_steps)
 
-        # Loss function
-        loss_fn = torch.nn.MSELoss()
+        loss_fn = LOSS_FUNCTIONS[self.config.loss_function]()
+
+        # Half precision rounds small gradients to 0, so the scaler multiplies
+        # the loss before the backward pass and divides the gradients after it.
+        # Without mixed precision, the scaler and autocast do nothing.
+        mixed_precision = self.config.fp16 and self._device.type == "cuda"
+        scaler = torch.amp.GradScaler(self._device.type, enabled=mixed_precision)
+        info_print(
+            f"Loss: {self.config.loss_function}, "
+            f"precision: {'mixed (fp16)' if mixed_precision else 'full'}"
+        )
 
         # Training loop
         training_history = []
@@ -707,20 +731,29 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
                     context_lens,
                     targets,
                 )
-                output = self.model.forecast(x_enc=x_enc, input_mask=input_mask)  # type: ignore[call-overload]
+                with torch.autocast(
+                    self._device.type, dtype=torch.float16, enabled=mixed_precision
+                ):
+                    output = self.model.forecast(x_enc=x_enc, input_mask=input_mask)  # type: ignore[call-overload]
                 # output.forecast: [B, C, full_len] — take channel 0, last forecast_len steps
                 preds = output.forecast[:, 0, -forecast_len:]  # type: ignore[union-attr] # [B, forecast_len]
                 batch_loss = loss_fn(preds, targets)
 
                 # Backward pass
-                batch_loss.backward()
+                scaler.scale(batch_loss).backward()
 
-                # Gradient clipping
+                # Gradient clipping, of the gradients at their own size
+                scaler.unscale_(optimizer)
                 grad_clip = getattr(self.config, "gradient_clip_val", 1.0)
                 torch.nn.utils.clip_grad_norm_(trainable_params, grad_clip)
 
-                optimizer.step()
-                scheduler.step()
+                # The scaler skips a step whose gradients overflowed and lowers
+                # its scale. The learning rate moves on only with a step.
+                scale = scaler.get_scale()
+                scaler.step(optimizer)
+                scaler.update()
+                if scaler.get_scale() >= scale:
+                    scheduler.step()
 
                 epoch_loss += batch_loss.item()
                 num_batches += 1

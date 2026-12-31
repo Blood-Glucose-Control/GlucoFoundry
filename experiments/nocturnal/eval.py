@@ -147,6 +147,9 @@ def evaluate_nocturnal_forecasting(
             :func:`~experiments.nocturnal.episodes.build_overnight_episodes`).
             It belongs to the evaluation and not to the model, so that all
             models are scored on the same nights, and is part of the results.
+        sleep_evidence: How to tell a quiet night from an awake one. When
+            ``None``, ``quiet_night`` is ``None`` for every episode, and the
+            sleep-robustness analysis leaves these episodes out.
 
     Returns:
         Dict with overall_rmse, mean_discontinuity, total_episodes, per_patient,
@@ -418,12 +421,11 @@ def evaluate_nocturnal_forecasting(
             ep_result["brier"] = ep_brier
             ep_result.update(ep_prob)
 
-        if sleep_evidence is not None:
-            # Always emit the column when the signal is requested (None when the
-            # night couldn't be classified, e.g. no insulin data) so episodes.parquet
-            # keeps a stable schema for Phase B stratification.
-            qn = meta.get("quiet_night")
-            ep_result["quiet_night"] = None if qn is None else bool(qn)
+        # Always written, so that every episodes.parquet has the column: None when
+        # the signal was not requested or the night could not be classified (no
+        # insulin data).
+        qn = meta.get("quiet_night")
+        ep_result["quiet_night"] = None if qn is None else bool(qn)
 
         all_episode_results.append(ep_result)
 

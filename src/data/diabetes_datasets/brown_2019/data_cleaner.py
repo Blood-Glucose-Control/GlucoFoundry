@@ -363,6 +363,10 @@ def process_single_patient_data(args: tuple) -> tuple[str, pd.DataFrame]:
 
     Returns:
         Tuple of (patient_id_str, processed_df).
+
+    Raises:
+        ValueError: If the pipeline cannot process the patient, for example
+            because the rows are not on a regular grid.
     """
     patient_id, patient_df, use_aggregation, basal_delivery_type = args
 
@@ -370,17 +374,12 @@ def process_single_patient_data(args: tuple) -> tuple[str, pd.DataFrame]:
         ColumnNames.DOSE_UNITS.value
     ].copy()
 
-    try:
-        patient_df = preprocessing_pipeline(
-            str(patient_id),
-            patient_df,
-            use_aggregation=use_aggregation,
-            basal_delivery_type=basal_delivery_type,
-        )
-    except Exception as e:
-        logger.warning(
-            f"Patient {patient_id} preprocessing failed: {e}. Using cleaned data."
-        )
+    patient_df = preprocessing_pipeline(
+        str(patient_id),
+        patient_df,
+        use_aggregation=use_aggregation,
+        basal_delivery_type=basal_delivery_type,
+    )
 
     return str(patient_id), patient_df
 

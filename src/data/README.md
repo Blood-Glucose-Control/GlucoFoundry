@@ -19,4 +19,5 @@ Documentation:
 
 - Data format: [`docs/user-guide/datasets/data-preparation.md`](../../docs/user-guide/datasets/data-preparation.md)
 - Adding or changing a dataset: [`docs/architecture/dataset-implementation-quality-checklist.md`](../../docs/architecture/dataset-implementation-quality-checklist.md)
+- Checking a loader against BabelBetes: [`docs/user-guide/datasets/babelbetes-comparison.md`](../../docs/user-guide/datasets/babelbetes-comparison.md)
 - Cache layout and raw-data sources: [`docs/cache-system.md`](../../docs/cache-system.md)
