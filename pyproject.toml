@@ -49,6 +49,8 @@ dependencies = [
     "torch",
     "transformers",
     "tqdm",
+    # xlrd: pandas reads .xls workbooks with it (the Shanghai datasets)
+    "xlrd>=2.0.1",
 
     # Visualization
     "matplotlib>=3.8",
