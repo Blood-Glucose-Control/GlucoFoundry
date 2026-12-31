@@ -56,8 +56,8 @@ from the base model framework unless there is a documented, necessary exception.
   `fine_tune_steps` or `fine_tune_batch_size` fails.
 - These settings still have a second name. They are not deliberate
   exceptions; nobody has decided on them yet:
-  - Chronos-2's `fine_tune_logging_steps` and `checkpoint_save_steps` (the base
-    config and TTM have `logging_steps` and `save_steps`);
+  - Chronos-2's `fine_tune_logging_steps` (the base config and TTM have
+    `logging_steps`);
   - `max_epochs` in DeepAR, PatchTST, TFT and TiDE (`num_epochs` elsewhere);
   - Toto's `train_batch_size` (`batch_size` elsewhere);
   - TimeGrad's `freq`, a pandas string (`interval_mins` elsewhere).

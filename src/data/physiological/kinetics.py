@@ -44,7 +44,9 @@ def compartment_kernel(rates: np.ndarray, ts_min: float, n_steps: int) -> np.nda
         raise ValueError(f"ts_min must be a positive number of minutes, got {ts_min}")
     if n_steps < 1:
         raise ValueError(f"n_steps must be at least 1, got {n_steps}")
-    rates = np.asarray(rates, dtype=float)
+    # A copy: scipy 1.11 (the Moirai environment) rejects a read-only matrix in
+    # expm from 3x3 up, and the model constants are read-only (#296).
+    rates = np.array(rates, dtype=float)
     step = expm(rates * ts_min)
     states = np.zeros((n_steps, rates.shape[0]))
     states[0, 0] = 1.0
@@ -62,7 +64,9 @@ def action_window_min(rates: np.ndarray) -> int:
     Raises:
         ValueError: If the dose is still on board after ``MAX_ACTION_WINDOW_MIN``.
     """
-    rates = np.asarray(rates, dtype=float)
+    # A copy: scipy 1.11 (the Moirai environment) rejects a read-only matrix in
+    # expm from 3x3 up, and the model constants are read-only (#296).
+    rates = np.array(rates, dtype=float)
     step = expm(rates)
     state = np.zeros(rates.shape[0])
     state[0] = 1.0

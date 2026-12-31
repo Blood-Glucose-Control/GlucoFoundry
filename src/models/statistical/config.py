@@ -66,20 +66,10 @@ class StatisticalConfig(ModelConfig):
     # Theta-specific hyperparameters
     theta_decomposition_type: str = "additive"  # additive safe for CGM near-zero values
 
-    # Minimal segment length to keep after gap handling
-    min_segment_length: Optional[int] = None
-
-    # Gap handling
-    imputation_threshold_mins: int = 45
-
     # Covariate config
     # AutoARIMA: covariate_cols are passed as exogenous regressors.
     # Theta/NPTS: covariate_cols ignored by the model but kept for pipeline compat.
     covariate_cols: List[str] = field(default_factory=list)
-    target_col: str = "bg_mM"
-    patient_col: str = "patient_id"
-    time_col: str = "datetime"
-    interval_mins: int = 5
 
     # AutoGluon settings
     eval_metric: str = "WQL"
@@ -97,9 +87,6 @@ class StatisticalConfig(ModelConfig):
                 f"model_name must be one of {sorted(_VALID_MODEL_NAMES)}, "
                 f"got '{self.model_name}'."
             )
-        if self.min_segment_length is None:
-            # Statistical models need at least context_length points to fit
-            self.min_segment_length = self.context_length + self.forecast_length
 
     def get_autogluon_hyperparameters(self) -> Dict:
         """Build hyperparameters dict for TimeSeriesPredictor.fit().
