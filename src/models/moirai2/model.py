@@ -28,6 +28,7 @@ from typing import Any, Callable, Optional, cast
 
 import torch
 
+from src.data.preprocessing.gap_handling import TrainingData
 from src.models.moirai.model import MoiraiForecaster, _MoiraiPatchedDataset
 from src.utils.logging_helper import info_print  # type: ignore
 
@@ -121,7 +122,7 @@ class Moirai2LoraForecaster(MoiraiForecaster):
 
     def _train_model(
         self,
-        train_data: Any,
+        data: TrainingData,
         output_dir: str,
         epoch_callback: Optional[Callable[[int, float], None]] = None,
         **kwargs,
@@ -130,7 +131,7 @@ class Moirai2LoraForecaster(MoiraiForecaster):
         variant = self.variant
         info_print(f"👉 Starting {variant} LoRA fine-tuning")
 
-        loader, _, _ = self._prepare_training_data(train_data)
+        loader, _, _ = self._prepare_training_data(data)
         n_samples = len(cast(_MoiraiPatchedDataset, loader.dataset))
         if self.model is None:
             self.model = self._initialize_model()

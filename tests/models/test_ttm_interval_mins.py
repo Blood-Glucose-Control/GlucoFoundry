@@ -2,17 +2,18 @@
 
 from __future__ import annotations
 
-import pandas as pd
+from types import SimpleNamespace
+
 import pytest
-
-pytest.importorskip("tsfm_public")
-
-import torch  # noqa: E402
+import torch
 
 
-def _patient(freq: str) -> pd.DataFrame:
-    index = pd.date_range("2024-01-01", periods=4, freq=freq, name="datetime")
-    return pd.DataFrame({"bg_mM": [5.0, 6.0, 7.0, 8.0]}, index=index)
+class _Weights(torch.nn.Linear):
+    """Stands in for the model ``get_model`` returns."""
+
+    def __init__(self, context_length: int = 512) -> None:
+        super().__init__(1, 1)
+        self.config = SimpleNamespace(context_length=context_length)
 
 
 def _forecaster(monkeypatch: pytest.MonkeyPatch, **config_kwargs):
@@ -24,18 +25,6 @@ def _forecaster(monkeypatch: pytest.MonkeyPatch, **config_kwargs):
 
     monkeypatch.setattr(TTMForecaster, "_initialize_model", _no_weights)
     return TTMForecaster(TTMConfig(**config_kwargs))
-
-
-def test_ttm_dict_input_keeps_the_patients_sampled_at_interval_mins(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    model = _forecaster(monkeypatch, interval_mins=15)
-
-    data = model._normalize_training_input(
-        {"five": _patient("5min"), "fifteen": _patient("15min")}
-    )
-
-    assert data["id"].unique().tolist() == ["fifteen"]
 
 
 def test_ttm_zero_shot_pipeline_uses_interval_mins_as_its_frequency(
@@ -72,10 +61,43 @@ def test_ttm_loads_its_weights_at_the_interval_mins_frequency(
 
     def _get_model(**kwargs):
         captured.update(kwargs)
-        return torch.nn.Linear(1, 1)
+        return _Weights()
 
     monkeypatch.setattr(ttm_model, "get_model", _get_model)
 
     ttm_model.TTMForecaster(TTMConfig(interval_mins=15))
 
     assert captured["freq"] == "15min"
+
+
+def test_ttm_rejects_weights_with_another_context_length(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``get_model`` returns the nearest shorter model, not an error (#299)."""
+    from src.models.ttm import model as ttm_model
+    from src.models.ttm.config import TTMConfig
+
+    monkeypatch.setattr(
+        ttm_model, "get_model", lambda **kwargs: _Weights(context_length=52)
+    )
+
+    with pytest.raises(ValueError, match="context_length=64.*context length is 52"):
+        ttm_model.TTMForecaster(TTMConfig(context_length=64, forecast_length=12))
+
+
+def test_ttm_rejects_a_checkpoint_with_another_context_length(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    from src.models.ttm import model as ttm_model
+    from src.models.ttm.config import TTMConfig
+
+    monkeypatch.setattr(ttm_model, "get_model", lambda **kwargs: _Weights())
+    model = ttm_model.TTMForecaster(TTMConfig())
+    monkeypatch.setattr(
+        ttm_model, "get_model", lambda **kwargs: _Weights(context_length=1024)
+    )
+
+    (tmp_path / "hf_model").mkdir()
+
+    with pytest.raises(ValueError, match="context_length=512.*context length is 1024"):
+        model._load_checkpoint(str(tmp_path))

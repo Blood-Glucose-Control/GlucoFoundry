@@ -332,7 +332,7 @@ class _LastValueModel:
         }
 
 
-def _evaluated_run(root: Path, *, insulin: bool) -> Path:
+def _evaluated_run(root: Path, *, insulin: bool, sleep: bool = True) -> Path:
     """A run written by the evaluation's own functions, on made-up data."""
     index = pd.date_range("2026-01-01 12:00", "2026-01-04 06:00", freq="5min")
     frames = []
@@ -353,8 +353,9 @@ def _evaluated_run(root: Path, *, insulin: bool) -> Path:
         forecast_length=4,
         covariate_cols=[],
         compute_dilate=False,
-        # run_evaluation.py always asks for the sleep signal.
-        sleep_evidence=SleepEvidenceConfig(),
+        # run_evaluation.py always asks for the sleep signal; other callers of
+        # the evaluation may not.
+        sleep_evidence=SleepEvidenceConfig() if sleep else None,
     )
     run = root / ("with_insulin" if insulin else "without_insulin")
     run.mkdir()
@@ -375,11 +376,12 @@ def _evaluated_run(root: Path, *, insulin: bool) -> Path:
 
 @pytest.mark.parametrize("name", LOADERS)
 @pytest.mark.parametrize("insulin", [True, False])
+@pytest.mark.parametrize("sleep", [True, False])
 def test_a_run_the_evaluation_writes_is_read_by_every_analysis(
-    tmp_path: Path, name: str, insulin: bool
+    tmp_path: Path, name: str, insulin: bool, sleep: bool
 ) -> None:
     """The checks ask for nothing the current evaluation does not write."""
-    run = _evaluated_run(tmp_path, insulin=insulin)
+    run = _evaluated_run(tmp_path, insulin=insulin, sleep=sleep)
 
     loaded = LOADERS[name]([run])
 
@@ -409,6 +411,18 @@ def test_the_evaluation_writes_quiet_night_even_without_insulin(
     assert sorted(with_insulin["quiet_night"].unique()) == [False, True]
     assert "quiet_night" in without.columns
     assert without["quiet_night"].isna().all()
+
+
+def test_the_evaluation_writes_quiet_night_when_the_sleep_signal_is_not_requested(
+    tmp_path: Path,
+) -> None:
+    """Without the column, sleep robustness would refuse a new run as an old one."""
+    run = _evaluated_run(tmp_path, insulin=True, sleep=False)
+
+    episodes = pd.read_parquet(run / "episodes.parquet")
+
+    assert "quiet_night" in episodes.columns
+    assert episodes["quiet_night"].isna().all()
 
 
 def test_refuse_old_run_ignores_a_folder_that_is_not_a_run(tmp_path: Path) -> None:

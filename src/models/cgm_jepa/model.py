@@ -14,9 +14,8 @@ Two operating modes (``config.freeze_encoder``):
 * fine-tune -> encoder trains at ``learning_rate * encoder_lr_mult``.
 
 Units: the encoder was pre-trained on raw mg/dL, so the net works in mg/dL.
-:meth:`fit` takes either ``(X, Y)`` mg/dL arrays or a DataFrame with ``bg_mM``;
-:meth:`predict` takes ``bg_mM`` and returns mmol/L (:meth:`predict_arrays` is the
-mg/dL version). Conversion happens at the boundary.
+:meth:`fit` and :meth:`predict` take mmol/L, and :meth:`predict` returns mmol/L
+(:meth:`predict_arrays` is the mg/dL version). Conversion happens at the boundary.
 """
 
 from __future__ import annotations
@@ -30,7 +29,11 @@ import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader, TensorDataset
 
-from ...data.models import ColumnNames
+from ...data.preprocessing.gap_handling import (
+    TrainingData,
+    TrainingSeries,
+    list_windows,
+)
 from ...utils.logging_helper import info_print
 from ..base import BaseTimeSeriesFoundationModel, TrainingBackend
 from .config import MGDL_PER_MMOL, CgmJepaConfig
@@ -154,40 +157,6 @@ def prepare_contexts(contexts: Sequence[np.ndarray], context_length: int) -> np.
     return out
 
 
-def make_windows(
-    series: Sequence[np.ndarray],
-    context_length: int,
-    forecast_length: int,
-    stride: int,
-    max_windows: Optional[int] = None,
-    seed: int = 0,
-) -> Tuple[np.ndarray, np.ndarray]:
-    """Sliding (context, target) windows over mg/dL series; drops non-finite."""
-    xs: List[np.ndarray] = []
-    ys: List[np.ndarray] = []
-    for s in series:
-        s = np.asarray(s, dtype=np.float32)
-        n = len(s) - context_length - forecast_length + 1
-        if n <= 0:
-            continue
-        for start in range(0, n, stride):
-            x = s[start : start + context_length]
-            y = s[start + context_length : start + context_length + forecast_length]
-            if np.isfinite(x).all() and np.isfinite(y).all():
-                xs.append(x)
-                ys.append(y)
-    if not xs:
-        return (
-            np.empty((0, context_length), np.float32),
-            np.empty((0, forecast_length), np.float32),
-        )
-    x_arr, y_arr = np.stack(xs), np.stack(ys)
-    if max_windows is not None and len(x_arr) > max_windows:
-        idx = np.random.default_rng(seed).choice(len(x_arr), max_windows, replace=False)
-        x_arr, y_arr = x_arr[np.sort(idx)], y_arr[np.sort(idx)]
-    return x_arr, y_arr
-
-
 class CgmJepaForecaster(BaseTimeSeriesFoundationModel):
     """CGM-JEPA encoder + quantile head (see module docstring)."""
 
@@ -259,79 +228,50 @@ class CgmJepaForecaster(BaseTimeSeriesFoundationModel):
         self.net.to(self._device)
 
     # -- data --------------------------------------------------------------
-    def _frame_to_series(self, data: pd.DataFrame) -> List[np.ndarray]:
-        col = ColumnNames.BG.value
-        if col not in data.columns:
+    def _glucose_mgdl(self, frame: pd.DataFrame) -> np.ndarray:
+        col = self.config.target_col
+        if col not in frame.columns:
             raise ValueError(f"DataFrame needs a '{col}' column")
-        if "episode_id" in data.columns:
-            groups = [
-                g[col].to_numpy() for _, g in data.groupby("episode_id", sort=False)
+        return frame[col].to_numpy(dtype=np.float64) * MGDL_PER_MMOL
+
+    def _window_loader(
+        self, series: Sequence[TrainingSeries], *, shuffle: bool
+    ) -> DataLoader:
+        """Cut series into (context, target) windows in mg/dL."""
+        cfg: CgmJepaConfig = self.config  # type: ignore[assignment]
+        window = cfg.context_length + cfg.forecast_length
+        glucose = [self._glucose_mgdl(one.frame).astype(np.float32) for one in series]
+        windows = np.stack(
+            [
+                glucose[number][start : start + window]
+                for number, start in list_windows(
+                    [len(values) for values in glucose],
+                    window,
+                    cfg.window_stride,
+                    max_windows=cfg.max_train_windows,
+                    seed=int(cfg.seed),
+                )
             ]
-        else:
-            groups = [data[col].to_numpy()]
-        return [np.asarray(g, dtype=np.float64) * MGDL_PER_MMOL for g in groups]
+        )
+        x, y = torch.from_numpy(windows).split(
+            [cfg.context_length, cfg.forecast_length], dim=1
+        )
+        return DataLoader(
+            TensorDataset(x, y), batch_size=cfg.batch_size, shuffle=shuffle
+        )
 
     def _prepare_training_data(
-        self, train_data: Any
-    ) -> Tuple[Any, Optional[Any], Optional[Any]]:
+        self, data: TrainingData
+    ) -> Tuple[DataLoader, Optional[DataLoader], None]:
         """Return ``(train_loader, val_loader, None)``.
 
-        ``train_data`` is either an ``(X, Y)`` tuple of mg/dL arrays or a
-        DataFrame with ``bg_mM`` (and optional ``episode_id``). A
-        ``val_fraction`` share is held out for early stopping: whole episodes
-        for DataFrames (overlapping windows would leak), random windows for
-        arrays. ``val_loader`` is ``None`` when ``val_fraction`` is 0.
+        ``val_loader`` has the windows of the held-out participants, for early
+        stopping, or is ``None`` when nobody is held out.
         """
-        cfg: CgmJepaConfig = self.config  # type: ignore[assignment]
-        rng = np.random.default_rng(int(cfg.seed))
-        val_fraction = float(cfg.val_fraction or 0.0)
-        x_val = y_val = None
-        if isinstance(train_data, tuple) and len(train_data) == 2:
-            x, y = (np.asarray(a, dtype=np.float32) for a in train_data)
-            x = prepare_contexts(list(x), cfg.context_length)
-            if val_fraction > 0.0 and len(x) >= 4:
-                order = rng.permutation(len(x))
-                n_val = min(max(1, round(len(x) * val_fraction)), len(x) - 1)
-                x_val, y_val = x[order[:n_val]], y[order[:n_val]]
-                x, y = x[order[n_val:]], y[order[n_val:]]
-        elif isinstance(train_data, pd.DataFrame):
-            series = self._frame_to_series(train_data)
-            val_series: List[np.ndarray] = []
-            if val_fraction > 0.0 and len(series) >= 2:
-                order = rng.permutation(len(series))
-                n_val = min(max(1, round(len(series) * val_fraction)), len(series) - 1)
-                val_series = [series[i] for i in order[:n_val]]
-                series = [series[i] for i in order[n_val:]]
-            x, y = make_windows(
-                series,
-                cfg.context_length,
-                cfg.forecast_length,
-                cfg.window_stride,
-                cfg.max_train_windows,
-                int(cfg.seed),
-            )
-            if val_series:
-                x_val, y_val = make_windows(
-                    val_series,
-                    cfg.context_length,
-                    cfg.forecast_length,
-                    cfg.window_stride,
-                )
-        else:
-            raise TypeError("train_data must be a (X, Y) tuple or a DataFrame")
-        if len(x) == 0:
-            raise ValueError("No training windows could be built from train_data")
-
-        def _loader(xa: np.ndarray, ya: np.ndarray, shuffle: bool) -> DataLoader:
-            ds = TensorDataset(
-                torch.from_numpy(xa), torch.from_numpy(ya.astype(np.float32))
-            )
-            return DataLoader(ds, batch_size=cfg.batch_size, shuffle=shuffle)
-
         val_loader = None
-        if x_val is not None and y_val is not None and len(x_val) > 0:
-            val_loader = _loader(x_val, y_val, shuffle=False)
-        return _loader(x, y, shuffle=True), val_loader, None
+        if data.early_stopping:
+            val_loader = self._window_loader(data.early_stopping, shuffle=False)
+        return self._window_loader(data.train, shuffle=True), val_loader, None
 
     # -- training ----------------------------------------------------------
     def _compute_loss(self, pred: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
@@ -346,7 +286,7 @@ class CgmJepaForecaster(BaseTimeSeriesFoundationModel):
 
     def _train_model(
         self,
-        train_data: Any,
+        data: TrainingData,
         output_dir: str,
         epoch_callback: Optional[Callable[[int, float], None]] = None,
         **kwargs: Any,
@@ -354,7 +294,7 @@ class CgmJepaForecaster(BaseTimeSeriesFoundationModel):
         del kwargs
         cfg: CgmJepaConfig = self.config  # type: ignore[assignment]
         assert self.net is not None
-        loader, val_loader, _ = self._prepare_training_data(train_data)
+        loader, val_loader, _ = self._prepare_training_data(data)
         net, device = self.net, self._device
         freeze = bool(cfg.freeze_encoder)
         for p in net.encoder.parameters():
@@ -502,8 +442,8 @@ class CgmJepaForecaster(BaseTimeSeriesFoundationModel):
         **kwargs: Any,
     ) -> np.ndarray:
         del kwargs
-        series = self._frame_to_series(data)[0]
-        out = self.predict_arrays([series], quantile_levels)[0] / MGDL_PER_MMOL
+        context = self._glucose_mgdl(data)
+        out = self.predict_arrays([context], quantile_levels)[0] / MGDL_PER_MMOL
         return out[0] if quantile_levels is None else out
 
     def _predict_batch(
@@ -512,11 +452,10 @@ class CgmJepaForecaster(BaseTimeSeriesFoundationModel):
         episode_col: str,
         quantile_levels: Optional[List[float]] = None,
     ) -> Dict[str, np.ndarray]:
-        col = ColumnNames.BG.value
         ids, ctxs = [], []
         for ep_id, g in data.groupby(episode_col, sort=False):
             ids.append(str(ep_id))
-            ctxs.append(g[col].to_numpy(dtype=np.float64) * MGDL_PER_MMOL)
+            ctxs.append(self._glucose_mgdl(g))
         preds = self.predict_arrays(ctxs, quantile_levels) / MGDL_PER_MMOL
         return {
             ep: (p[0] if quantile_levels is None else p) for ep, p in zip(ids, preds)

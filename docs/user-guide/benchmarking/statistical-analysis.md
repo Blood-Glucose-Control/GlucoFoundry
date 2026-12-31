@@ -321,9 +321,10 @@ when:
   `covariates_present` in the covariate uplift report.
 
 A column that is present and empty is not missing. `quiet_night` is empty for
-data with no insulin, and those episodes are left out of the sleep strata. A
-run that scored no episode has an `episodes.parquet` with no columns and no
-`forecasts.npz`; it is skipped, not refused.
+data with no insulin, and for an evaluation called without `sleep_evidence`
+(`run_evaluation.py` always passes it). Those episodes are left out of the sleep
+strata. A run that scored no episode has an `episodes.parquet` with no columns
+and no `forecasts.npz`; it is skipped, not refused.
 
 **Regime axes.** `DEFAULT_AXES` defines:
 

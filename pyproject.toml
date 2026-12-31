@@ -45,7 +45,6 @@ dependencies = [
     "scikit-learn>=1.4",
     "scipy>=1.10",
     "sqlalchemy",
-    "sktime",
     "tabulate",
     "torch",
     "transformers",
@@ -71,7 +70,7 @@ Issues = "https://github.com/Blood-Glucose-Control/GlucoFoundry/issues"
 
 [project.optional-dependencies]
 ttm = [
-    "granite-tsfm[notebooks] @ git+https://github.com/ibm-granite/granite-tsfm.git@v0.3.3",
+    "granite-tsfm[notebooks] @ git+https://github.com/ibm-granite/granite-tsfm.git@v0.3.4",
     "transformers[torch]==4.56.0",
 ]
 sundial = [
@@ -133,6 +132,9 @@ moirai = [
     # below that boundary (the publication venv runs pyarrow 23.0.1 with numpy
     # 1.26; datasets only needs pyarrow>=12).
     "pyarrow>=14.0.0,<24",
+    # LoRA adapters for Moirai 2 and Moirai-MoE fine-tuning
+    # (src/models/moirai2/model.py); same floor as the timesfm3 extra.
+    "peft>=0.21.0",
 ]
 toto = [
     "toto-ts",

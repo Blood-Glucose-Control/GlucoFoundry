@@ -7,7 +7,9 @@ Splits the monolithic nocturnal_results.json into three purpose-built tiers:
 
   Tier 1 — ``results_summary.json``: Overall scalar metrics + run metadata
       (including ``input_set``, ``requested_covariates``,
-      ``effective_covariates`` and per-covariate ``covariate_coverage``).
+      ``effective_covariates``, per-covariate ``covariate_coverage`` and
+      ``episode_imputation_threshold_mins``, the longest glucose gap filled in a
+      scored night).
       Used by the summarizer for leaderboard CSV and quick comparisons.
 
   Tier 2 — ``episodes.parquet``: One row per episode with scalar metrics only
@@ -18,7 +20,8 @@ Splits the monolithic nocturnal_results.json into three purpose-built tiers:
       covariates with data in the episode's model context, comma-separated
       (an empty string when there are none), and ``quiet_night``: the sleep
       evidence for the night (null when the data has no insulin to classify
-      it). A run that scored no episode writes a table with no columns.
+      it, or the evaluation was not given ``sleep_evidence``). A run that
+      scored no episode writes a table with no columns.
       Supports per-patient breakdowns, box plots, distributional analysis.
       ~1 MB per 5000 episodes.
 
@@ -147,6 +150,7 @@ def _write_tier1(
         "overall_rmse",
         "mean_discontinuity",
         "total_episodes",
+        "episode_imputation_threshold_mins",
         "overall_wql",
         "overall_brier",
         "overall_mace",
