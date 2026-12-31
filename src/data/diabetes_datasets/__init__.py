@@ -19,6 +19,7 @@ from .sugimoto_2025.sugimoto_2025 import Sugimoto2025DataLoader
 from .tamborlane_2008.tamborlane_2008 import (
     Tamborlane2008DataLoader,
 )
+from .wadwa_2023.wadwa_2023 import Wadwa2023DataLoader
 
 # Export anything needed at package level (if applicable)
 __all__ = [
@@ -34,4 +35,5 @@ __all__ = [
     "Colas2019DataLoader",
     "Sugimoto2025DataLoader",
     "Shah2019DataLoader",
+    "Wadwa2023DataLoader",
 ]

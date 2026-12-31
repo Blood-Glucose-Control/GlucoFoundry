@@ -8,3 +8,13 @@ this software except in compliance with the License. You may obtain a copy of
 the License in the LICENSE file or at:
 
     http://www.apache.org/licenses/LICENSE-2.0
+
+--------------------------------------------------------------------------------
+Third-party work
+
+BabelBetes 0.3.2 (commit 07a7f07), https://github.com/nudgebg/babelbetes
+Copyright (c) 2025 nudgebg. Licensed under the MIT License.
+The wadwa_2023 dataset loader follows two of its documented decisions for the
+PEDAP trial data: how long an extended bolus logged without an immediate part
+ran, and leaving out boluses without a timestamp. No BabelBetes code is
+included.
