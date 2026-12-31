@@ -61,6 +61,7 @@ Records are binned to the grid: glucose is averaged, carbohydrates and insulin d
 ## Notes
 
 - Raw tables store days from enrollment plus device time of day; the loader adds the day offset to a 2020-01-01 base date, so dates are not real calendar dates.
+- BabelBetes counts the same day offsets from 2015-01-01. To [compare the two](../../../../docs/user-guide/datasets/babelbetes-comparison.md), pass `--ours-base-date 2020-01-01 --reference-base-date 2015-01-01`.
 - Records before enrollment (the run-in period) are excluded.
 - For each patient only the period where all of their record types overlap is kept.
 - Every 5-minute step in that period has a row. A step without a CGM reading has blank `bg_mM`, however long the gap, and keeps the boluses and carbohydrates recorded in it. Training fills short gaps and splits at longer ones (`src/data/preprocessing/gap_handling.py`).

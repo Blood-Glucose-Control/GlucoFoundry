@@ -191,6 +191,8 @@ reference example.
   - the loader: process, cache and reload with `use_cached=True`, using a
     `CacheManager(cache_root=<tmp_path>)` patched into the loader module.
 - Tests must not need network access or the real dataset.
+- Optional: if BabelBetes covers the study, compare the loader's real output with
+  it. See [Compare a loader with BabelBetes](../user-guide/datasets/babelbetes-comparison.md).
 - The contract suite (§9) covers the new dataset automatically once its
   `register.py` exists.
 
