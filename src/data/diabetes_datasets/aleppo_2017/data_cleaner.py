@@ -14,9 +14,9 @@ from pydantic import BaseModel
 from ....utils.os_helper import get_project_root
 from ....utils.unit import mg_dl_to_mmol_l
 from ...models import ColumnNames
-from ...preprocessing.generic_cleaning import erase_consecutive_nan_values
 from ...preprocessing.pipeline import preprocessing_pipeline
 from ...preprocessing.time_processing import get_most_common_time_interval
+from ...utils.patient_failures import raise_for_failed_patients
 from ...utils.patient_id import format_patient_id
 
 logger = logging.getLogger(__name__)
@@ -245,8 +245,10 @@ def process_one_patient(
         3. Spread each extended bolus over its delivery time into dose_units
         4. Rollover basal rate to the next few rows if the rate is not null
         5. preprocessing_pipeline (This include resampling and deriving cob and iob)
+
+    A step without a reading keeps its row, with blank glucose, however long the
+    gap. Filling or splitting at gaps is up to the training and evaluation code.
     """
-    HOURS_OF_CONSECUTIVE_NAN_VALUES = 6
     df = df_raw.copy()
 
     # Translate the data
@@ -284,16 +286,6 @@ def process_one_patient(
         use_aggregation=True,
         basal_delivery_type="temp",
         freq_mins=freq_mins,
-    )
-
-    # Drop days with more than 6 hours of consecutive NaN values
-    freq_mins = get_most_common_time_interval(df)
-    max_consecutive_nan_values_per_day = (
-        HOURS_OF_CONSECUTIVE_NAN_VALUES * 60
-    ) // freq_mins
-    # Note that it is possible that we have bolus from the deleted days. because we rollover first then delete.
-    df = erase_consecutive_nan_values(
-        df, max_consecutive_nan_values_per_day=max_consecutive_nan_values_per_day
     )
 
     # Debug only
@@ -415,13 +407,7 @@ def clean_all_patients(
                     f"{'-' * 10}Done processing pid {patient_id} {progress} {'-' * 10}"
                 )
 
-    if failures:
-        listed = "; ".join(f"{name}: {exc}" for name, exc in failures[:5])
-        more = f" (and {len(failures) - 5} more)" if len(failures) > 5 else ""
-        raise RuntimeError(
-            f"Failed to clean {len(failures)} of {total_patients} Aleppo patients: "
-            f"{listed}{more}"
-        ) from failures[0][1]
+    raise_for_failed_patients("Aleppo", failures, total_patients)
     return processed_data
 
 

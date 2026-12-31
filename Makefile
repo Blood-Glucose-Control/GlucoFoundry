@@ -9,7 +9,7 @@ BASE_REF ?= origin/main
 # Most models have their own venv; AutoGluon-backed models share .venvs/autogluon.
 # ─────────────────────────────────────────────────────────────────────────────
 
-.PHONY: test-ttm test-sundial test-timesfm test-timesfm3 test-cgm_jepa test-timegrad test-autogluon test-chronos2 test-models test lint ci help smoke smoke-hpo
+.PHONY: test-ttm test-sundial test-timesfm test-timesfm3 test-cgm_jepa test-timegrad test-moment test-autogluon test-chronos2 test-models test lint ci help smoke smoke-hpo
 
 test-ttm:
 	$(VENVS_DIR)/ttm/bin/python -m pytest tests/models/ -v -k ttm
@@ -34,13 +34,20 @@ test-cgm_jepa:
 test-timegrad:
 	$(VENVS_DIR)/timegrad/bin/python -m pytest tests/models/ -v -k timegrad
 
+# MOMENT: the test_moment_real_library tests run the real momentfm library and
+# download AutonLab/MOMENT-1-small (about 145 MB) from the Hugging Face hub on
+# first use. -rs lists every skipped test with its reason: a run in which the
+# real-library tests skipped has not tested MOMENT.
+test-moment:
+	$(VENVS_DIR)/moment/bin/python -m pytest tests/models/ -v -rs -k moment
+
 test-autogluon:
 	$(VENVS_DIR)/autogluon/bin/python -m pytest tests/models/ -v -k "chronos2 or autogluon_base or deepar or patchtst or tft or naive_baseline or statistical"
 
 test-chronos2: test-autogluon
 
 ## Run all per-model tests sequentially with their correct venvs
-test-models: test-ttm test-sundial test-timesfm test-autogluon
+test-models: test-ttm test-sundial test-timesfm test-moment test-autogluon
 
 # ─────────────────────────────────────────────────────────────────────────────
 # General tests (main venv — no model-specific deps required)
@@ -86,6 +93,7 @@ help:
 	@echo "  test-timesfm   Run TimesFM tests using .venvs/timesfm"
 	@echo "  test-timesfm3  Run TimesFM 3.0 tests using .venvs/timesfm3"
 	@echo "  test-timegrad  Run TimeGrad tests using .venvs/timegrad"
+	@echo "  test-moment    Run MOMENT tests using .venvs/moment"
 	@echo "  test-autogluon Run AutoGluon-family tests using .venvs/autogluon"
 	@echo "  test-chronos2  Alias for test-autogluon (backward compatible)"
 	@echo "  test-models    Run all model tests (all venvs)"

@@ -28,8 +28,7 @@ def _synthetic_patient(n: int = 60) -> pd.DataFrame:
 def test_process_single_patient_sets_datetime_as_index_only():
     """Regression for the 'datetime is both an index level and a column label'
     failure: the cleaner must set datetime as the index *only* (drop the column),
-    like every other dataset cleaner, so the downstream merge_asof on "datetime"
-    in ensure_regular_time_intervals() is unambiguous.
+    like every other dataset cleaner, so "datetime" is unambiguous downstream.
     """
     df = _synthetic_patient()
 

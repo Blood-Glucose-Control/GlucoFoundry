@@ -7,6 +7,7 @@ network that still goes through every step.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -14,6 +15,7 @@ import pandas as pd
 import pytest
 import torch
 
+from src.data.preprocessing.gap_handling import build_training_data
 from src.models.timegrad import TimeGradConfig, TimeGradForecaster
 from src.workflows.forecasting.modeling import create_model
 
@@ -122,9 +124,28 @@ def test_a_series_too_short_to_train_on_is_left_out(
     model = create_model("timegrad", SMALL_SETTINGS)
     frame = pd.concat([training_frame, _series(10, "short")], ignore_index=True)
 
-    dataset = model._dataframe_to_list_dataset(frame)
+    data = build_training_data(
+        frame,
+        min_length=model.config.required_series_length,
+        early_stopping_participants=0,
+    )
+
+    dataset, _, _ = model._prepare_training_data(data)
 
     assert len(list(dataset)) == 2
+
+
+def test_timegrad_trains_on_a_series_of_one_window(tmp_path: Path) -> None:
+    """Its sampler fills up the lags it reads before the context."""
+    one_window = CONTEXT_LENGTH + FORECAST_LENGTH
+    model = create_model(
+        "timegrad", {**SMALL_SETTINGS, "early_stopping_participants": 0}
+    )
+    assert model.config.required_series_length == one_window
+
+    model.fit(_series(one_window), output_dir=str(tmp_path))
+
+    assert np.isfinite(model.predict(_series(CONTEXT_LENGTH))).all()
 
 
 # --- One thread for prediction on CPU (#298) --------------------------------

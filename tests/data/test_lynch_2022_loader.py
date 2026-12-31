@@ -13,11 +13,13 @@ from src.data.diabetes_datasets.lynch_2022.data_cleaner import (
     clean_dataset_data,
     load_raw_dataset_data,
     parse_device_datetime,
+    process_single_patient_data,
 )
 from src.data.diabetes_datasets.lynch_2022.lynch_2022 import Lynch2022DataLoader
 
 START = pd.Timestamp("2020-01-01 06:00:00")
 MEAL_TIME = START + pd.Timedelta(minutes=60)
+STEP = pd.Timedelta(minutes=5)
 
 
 def _device_dttm(ts: pd.Timestamp) -> str:
@@ -64,12 +66,15 @@ def _ilet_frame(pid: int, bg_offset: float = 0.0) -> pd.DataFrame:
 
 
 def _write_raw_files(data_tables: Path) -> None:
-    """Write the two pipe-separated raw tables the loader reads."""
+    """Write the three pipe-separated raw tables the loader reads."""
     data_tables.mkdir(parents=True)
     ilet = pd.concat([_ilet_frame(270), _ilet_frame(271, 10.0)], ignore_index=True)
     ilet.to_csv(data_tables / "IOBP2DeviceiLet.txt", sep="|", index=False)
     demo = pd.DataFrame({"PtID": [270, 271], "DiagAge": [12, 30], "Sex": ["F", "M"]})
     demo.to_csv(data_tables / "IOBP2DiabScreening.txt", sep="|", index=False)
+    # The roster also lists participants without any iLet record (272).
+    roster = pd.DataFrame({"PtID": [271, 270, 272], "AgeAsofEnrollDt": [41, 15, 8]})
+    roster.to_csv(data_tables / "IOBP2PtRoster.txt", sep="|", index=False)
 
 
 def test_cleaner_maps_columns_and_units(
@@ -99,6 +104,53 @@ def test_cleaner_maps_columns_and_units(
     assert (patient["carbohydrate_g"] == 0).all()
     assert patient["age_at_diagnosis"].iloc[0] == 12
     assert patient["sex"].iloc[0] == "F"
+    # Age at enrollment, from the roster.
+    ages = out.groupby("patient_id")["age_years"].unique()
+    assert ages.loc["lyn_270"].tolist() == [15]
+    assert ages.loc["lyn_271"].tolist() == [41]
+
+
+def test_loader_needs_the_roster(tmp_path: Path):
+    data_tables = tmp_path / "Data Tables"
+    _write_raw_files(data_tables)
+    (data_tables / "IOBP2PtRoster.txt").unlink()
+    with pytest.raises(FileNotFoundError, match="IOBP2PtRoster.txt"):
+        load_raw_dataset_data(data_tables)
+
+
+def test_readings_in_one_step_are_averaged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Two glucose readings in one 5-minute step give their mean."""
+    cm = CacheManager(cache_root=str(tmp_path))
+    monkeypatch.setattr(cleaner_module, "get_cache_manager", lambda: cm)
+    data_tables = tmp_path / "Data Tables"
+    _write_raw_files(data_tables)
+    ilet_path = data_tables / "IOBP2DeviceiLet.txt"
+    ilet = pd.read_csv(ilet_path, sep="|")
+    # 07:00 holds 112 mg/dL and 3.07 U. Add 142 mg/dL and 0.5 U a minute later.
+    second = pd.DataFrame(
+        {
+            "PtID": [270],
+            "DeviceDtTm": [_device_dttm(MEAL_TIME + pd.Timedelta(minutes=1))],
+            "CGMVal": [142.0],
+            "BolusDelivPrev": [0.5],
+        }
+    )
+    pd.concat([ilet, second]).to_csv(ilet_path, sep="|", index=False)
+
+    out = clean_dataset_data(load_raw_dataset_data(data_tables))
+    patient = out[out["patient_id"] == "lyn_270"]
+    _, processed = process_single_patient_data(("lyn_270", patient, None))
+
+    step = processed.loc[MEAL_TIME]
+    assert step["bg_mM"] == pytest.approx(127.0 / 18.01559)
+    # The insulin of both rows, counted once.
+    assert step["dose_units"] == pytest.approx(3.57)
+    # Neighbouring steps keep their own reading.
+    before, after = MEAL_TIME - STEP, MEAL_TIME + STEP
+    assert processed.loc[before, "bg_mM"] == pytest.approx(111.0 / 18.01559)
+    assert processed.loc[after, "bg_mM"] == pytest.approx(113.0 / 18.01559)
 
 
 def test_loader_processes_and_reloads_cache(
@@ -121,6 +173,11 @@ def test_loader_processes_and_reloads_cache(
     assert df["bg_mM"].notna().any()
     assert df["dose_units"].max() >= 3.0
     assert df["iob"].max() > 0
+    # One age per participant, on every row that has a reading.
+    assert (df.loc[df["bg_mM"].notna(), "age_years"] == 15).all()
+    attributes = loader.patient_attributes
+    ages = attributes[attributes["field"] == "age_years"].set_index("patient_id")
+    assert ages["value"].to_dict() == {"lyn_270": 15, "lyn_271": 41}
 
     cached = Lynch2022DataLoader(use_cached=True, parallel=False)
     assert cached.processed_data is not None

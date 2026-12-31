@@ -33,7 +33,7 @@ from typing import Any, Sequence
 
 import numpy as np
 
-from experiments.nocturnal._old_runs import refuse_old_run
+from experiments.nocturnal._old_runs import refuse_old_episodes, refuse_old_run
 from experiments.nocturnal.covariates import run_model_label
 from src.evaluation.stats import spearman_rank_corr
 
@@ -78,12 +78,16 @@ def load_sleep_metrics(run_dirs: Sequence[str | Path], *, metric: str = "rmse") 
 
     Each run directory must hold ``results_summary.json`` (providing the ``model``
     and ``dataset`` labels) and ``episodes.parquet`` with ``patient_id``, the
-    ``quiet_night`` flag and the metric. Runs missing files/labels, the metric, or
-    — crucially — the ``quiet_night`` column (runs that predate the Phase A sleep
-    signal) are skipped with a warning so one old run never breaks the analysis.
+    ``quiet_night`` flag and the metric. A run missing files, labels or the
+    metric (``wql`` on a deterministic run), or one that scored no episode, is
+    skipped with a warning.
 
-    A run in an old format (one without ``input_set``, or one that holds only
-    ``nocturnal_results.json``) is not skipped: it stops the load.
+    A run in an old format is not skipped: it stops the load. That is a run
+    without ``input_set``, one that holds only ``nocturnal_results.json``, or
+    one whose ``episodes.parquet`` has no ``quiet_night`` column. The
+    evaluation always writes the column; it is empty where the data has no
+    insulin to tell a quiet night from an awake one, or the evaluation was not
+    given ``sleep_evidence``.
 
     Returns:
         A pandas DataFrame with columns ``model``, ``dataset``, ``patient_id``,
@@ -126,6 +130,7 @@ def load_sleep_metrics(run_dirs: Sequence[str | Path], *, metric: str = "rmse") 
                 run_dir,
             )
             continue
+        refuse_old_episodes(run_dir, episodes.columns, required=(_QUIET_COLUMN,))
         required = {"patient_id", _QUIET_COLUMN, metric}
         if not required.issubset(episodes.columns):
             log.warning(
@@ -156,8 +161,9 @@ def _with_subsets(episodes: Any) -> Any:
     Every episode appears once under ``all`` and once under its stratum (``quiet``
     or ``awake``), so grouping by ``subset`` yields the full cohort and each
     sleep-evidence subset from a single pass. Episodes whose ``quiet_night`` is
-    missing (NaN) are dropped with a warning rather than being silently coerced to
-    "quiet", so a mixed-vintage concatenation never biases a stratum.
+    missing (NaN: the data had no insulin to classify the night, or the sleep
+    signal was not requested) are dropped with a warning rather than being silently
+    coerced to "quiet", so they never bias a stratum.
     """
     import pandas as pd
 

@@ -14,8 +14,8 @@ import torch
 import torch.nn as nn
 from gluonts.dataset.common import ListDataset
 from gluonts.torch.model.predictor import PyTorchPredictor
-from torch.utils.data import DataLoader
 
+from ...data.preprocessing.gap_handling import TrainingData
 from ...utils.logging_helper import info_print
 from ..base import BaseTimeSeriesFoundationModel, TrainingBackend
 from . import _gluonts_compat  # noqa: F401
@@ -195,7 +195,8 @@ class TimeGradForecaster(BaseTimeSeriesFoundationModel):
         """Make predictions given context data.
 
         Args:
-            data: DataFrame with 'bg_mM' column containing context window.
+            data: DataFrame with the config's target and time columns, containing
+                the context window.
             quantile_levels: When set, return quantile forecasts as shape
                 (len(quantile_levels), forecast_length) derived from samples.
             **kwargs: Optional overrides (num_samples).
@@ -210,7 +211,7 @@ class TimeGradForecaster(BaseTimeSeriesFoundationModel):
                 "Model has no trained predictor. Call fit() or load() first."
             )
 
-        bg_col = "bg_mM"
+        bg_col = self.config.target_col
         if bg_col not in data.columns:
             raise ValueError(f"DataFrame must contain '{bg_col}' column")
 
@@ -220,7 +221,7 @@ class TimeGradForecaster(BaseTimeSeriesFoundationModel):
         context_2d = context.reshape(1, -1)
 
         # Build a single-entry ListDataset for inference
-        start = pd.Timestamp(data["datetime"].iloc[0])
+        start = pd.Timestamp(data[self.config.time_col].iloc[0])
 
         test_ds = ListDataset(
             [{"target": context_2d, "start": start}],
@@ -231,8 +232,9 @@ class TimeGradForecaster(BaseTimeSeriesFoundationModel):
         num_samples = kwargs.get("num_samples", self.config.num_samples)
         # On CPU, one thread: see _one_torch_thread. On a GPU it does not matter.
         with _one_torch_thread() if self.device == "cpu" else contextlib.nullcontext():
-            forecast_it = self.predictor.predict(test_ds, num_samples=num_samples)
-            forecast = next(forecast_it)
+            # Read the iterator to its end: GluonTS turns the gradients off while it
+            # is open, and with next() it stayed open, so the next training failed.
+            (forecast,) = self.predictor.predict(test_ds, num_samples=num_samples)
 
         # samples shape: (num_samples, prediction_length, target_dim)
         forecast_samples = getattr(forecast, "samples", None)
@@ -247,13 +249,12 @@ class TimeGradForecaster(BaseTimeSeriesFoundationModel):
         return np.median(samples, axis=0)
 
     def _train_model(
-        self, train_data: Any, output_dir: str, **kwargs
+        self, data: TrainingData, output_dir: str, **kwargs
     ) -> Dict[str, Any]:
         """Train TimeGrad on blood glucose data.
 
         Args:
-            train_data: DataFrame with 'bg_mM' and 'patient_id' columns,
-                        or a pre-built GluonTS ListDataset.
+            data: The series to train on.
             output_dir: Directory for saving outputs.
 
         Returns:
@@ -261,10 +262,7 @@ class TimeGradForecaster(BaseTimeSeriesFoundationModel):
         """
         info_print("Preparing training data for TimeGrad...")
 
-        if isinstance(train_data, pd.DataFrame):
-            dataset = self._dataframe_to_list_dataset(train_data)
-        else:
-            dataset = train_data
+        dataset, _, _ = self._prepare_training_data(data)
 
         info_print(
             f"Training TimeGrad for {self.config.num_epochs} epochs "
@@ -286,47 +284,25 @@ class TimeGradForecaster(BaseTimeSeriesFoundationModel):
             }
         }
 
-    def _dataframe_to_list_dataset(self, df: pd.DataFrame) -> ListDataset:
-        """Convert a DataFrame with bg_mM + patient_id into a GluonTS ListDataset."""
-        from pts.feature import lags_for_fourier_time_features_from_frequency
-
-        bg_col = "bg_mM"
-        patient_col = "patient_id"
-        lag_offsets = lags_for_fourier_time_features_from_frequency(self.config.freq)
-        max_lag = max(lag_offsets) if lag_offsets else 0
-        min_required_steps = (
-            self.config.context_length + max_lag + self.config.forecast_length
-        )
-
-        entries = []
-        for pid, group in df.groupby(patient_col):
-            bg = np.asarray(group[bg_col].to_numpy(dtype=np.float64), dtype=np.float64)
-
-            if len(bg) < min_required_steps:
-                logger.warning(
-                    f"Skipping patient {pid}: only {len(bg)} steps "
-                    f"(need {min_required_steps}; context={self.config.context_length}, "
-                    f"max_lag={max_lag}, forecast={self.config.forecast_length})"
-                )
-                continue
-
-            # Determine start timestamp
-            start = pd.Timestamp(group["datetime"].iloc[0])
-
-            # TimeGrad multivariate API: (target_dim, timesteps)
-            entries.append({"target": bg.reshape(1, -1), "start": start})
-
-        info_print(f"Built ListDataset with {len(entries)} patient time series")
-        return ListDataset(entries, freq=self.config.freq, one_dim_target=False)
-
     def _prepare_training_data(
-        self, train_data: Any
-    ) -> Tuple[DataLoader, Optional[DataLoader], Optional[DataLoader]]:
-        """Not used — TimeGrad handles data loading internally via GluonTS."""
-        raise NotImplementedError(
-            "TimeGrad uses GluonTS data loading internally. "
-            "Use _train_model() directly."
-        )
+        self, data: TrainingData
+    ) -> Tuple[ListDataset, None, None]:
+        """The series, for GluonTS to draw windows from.
+
+        TimeGrad trains for a fixed number of epochs, so the held-out
+        participants of ``data`` are not used.
+        """
+        target_col = self.config.target_col
+        entries = [
+            {
+                # TimeGrad multivariate API: (target_dim, timesteps)
+                "target": one.frame[target_col].to_numpy(dtype=float).reshape(1, -1),
+                "start": one.frame.index[0],
+            }
+            for one in data.train
+        ]
+        dataset = ListDataset(entries, freq=self.config.freq, one_dim_target=False)
+        return dataset, None, None
 
     def _save_checkpoint(self, output_dir: str) -> None:
         """Save the trained predictor weights to disk."""

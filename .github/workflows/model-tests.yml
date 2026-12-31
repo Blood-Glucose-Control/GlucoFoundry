@@ -13,7 +13,7 @@ on:
         required: true
         default: 'ttm'
         type: choice
-        options: [ttm, sundial, timegrad]
+        options: [ttm, sundial, moment, timegrad]
 
   push:
     branches: [ main ]
@@ -36,7 +36,7 @@ jobs:
       matrix:
         # Every environment here is built by scripts/setup_model_env.sh, the
         # same command a contributor runs, and tested with `make test-<model>`.
-        model: [ttm, sundial]
+        model: [ttm, sundial, moment]
         python-version: ['3.12']
         include:
           # pytorchts needs pandas<2, so TimeGrad has a Python 3.11 environment.
@@ -68,6 +68,38 @@ jobs:
           bash scripts/setup_model_env.sh ${{ matrix.model }}
           .venvs/${{ matrix.model }}/bin/python -m pip list
 
+      # The real-library tests load AutonLab/MOMENT-1-small (about 145 MB).
+      - name: Cache MOMENT weights from the Hugging Face hub
+        if: matrix.model == 'moment'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface/hub
+          key: hf-hub-AutonLab-MOMENT-1-small
+
+      - name: Record MOMENT test results for the check below
+        if: matrix.model == 'moment'
+        run: echo "PYTEST_ADDOPTS=--junitxml=moment-test-results.xml" >> "$GITHUB_ENV"
+
       - name: Run ${{ matrix.model }} model tests
         run: |
           make test-${{ matrix.model }}
+
+      # A skipped test counts as success for pytest, so a run in which every
+      # real-library test skipped (momentfm missing, say) would pass having
+      # tested nothing.
+      - name: Fail if no MOMENT real-library test ran
+        if: matrix.model == 'moment'
+        run: |
+          .venvs/moment/bin/python - <<'EOF'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          cases = [
+              case
+              for case in ET.parse("moment-test-results.xml").iter("testcase")
+              if "test_moment_real_library" in case.get("classname", "")
+          ]
+          ran = [case for case in cases if case.find("skipped") is None]
+          print(f"MOMENT real-library tests that ran: {len(ran)}")
+          sys.exit(0 if ran else 1)
+          EOF
