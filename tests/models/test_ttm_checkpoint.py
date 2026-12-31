@@ -70,7 +70,8 @@ def stand_in_weights(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture
 def saved_model_dir(stand_in_weights: None, tmp_path: Path) -> str:
     """A directory holding a model saved with non-default settings and weights."""
-    from src.models.ttm import TTMConfig, TTMForecaster
+    from src.models.ttm import TTMConfig
+    from src.models.ttm.model import TTMForecaster
 
     model = TTMForecaster(TTMConfig(**SAVED_SETTINGS))
     model.model.weights = "fine-tuned"
@@ -94,7 +95,8 @@ def test_save_keeps_the_wrapper_config_beside_the_library_files(
 
 
 def test_a_saved_model_loads_with_no_config_given(saved_model_dir: str) -> None:
-    from src.models.ttm import TTMConfig, TTMForecaster
+    from src.models.ttm import TTMConfig
+    from src.models.ttm.model import TTMForecaster
 
     loaded = TTMForecaster.load(saved_model_dir)
 
@@ -106,7 +108,8 @@ def test_a_checkpoint_with_the_library_files_at_the_top_level_does_not_load(
     stand_in_weights: None, tmp_path: Path
 ) -> None:
     """The layout before #300. It must not load the pretrained model instead."""
-    from src.models.ttm import TTMConfig, TTMForecaster
+    from src.models.ttm import TTMConfig
+    from src.models.ttm.model import TTMForecaster
 
     _SavableTTM(weights="fine-tuned").save_pretrained(tmp_path)
 
@@ -118,7 +121,7 @@ def test_a_config_json_that_is_not_the_wrappers_is_named_as_such(
     stand_in_weights: None, tmp_path: Path
 ) -> None:
     """Before #300 the top-level ``config.json`` was TinyTimeMixer's own."""
-    from src.models.ttm import TTMForecaster
+    from src.models.ttm.model import TTMForecaster
 
     _SavableTTM(weights="fine-tuned").save_pretrained(tmp_path)
 
@@ -135,7 +138,8 @@ def test_ttm_config_round_trips_through_its_dict() -> None:
 
 
 def test_a_config_dict_with_an_unknown_setting_is_rejected(tmp_path: Path) -> None:
-    from src.models.ttm import TTMConfig, TTMForecaster
+    from src.models.ttm import TTMConfig
+    from src.models.ttm.model import TTMForecaster
 
     payload = {**TTMConfig(**SAVED_SETTINGS).to_dict(), "resolution_min": 5}
     write_checkpoint_json(str(tmp_path / "config.json"), payload)
@@ -178,7 +182,8 @@ def _assert_same_weights(loaded, saved) -> None:
 @pytest.mark.slow
 def test_a_real_zero_shot_model_saves_and_loads(tmp_path: Path) -> None:
     """Forecast length 12: the weights are a revision other than ``main``."""
-    from src.models.ttm import TTMConfig, TTMForecaster
+    from src.models.ttm import TTMConfig
+    from src.models.ttm.model import TTMForecaster
 
     model = TTMForecaster(
         TTMConfig(
@@ -207,7 +212,8 @@ def test_a_real_zero_shot_model_saves_and_loads(tmp_path: Path) -> None:
 @pytest.mark.slow
 def test_a_real_fine_tuned_model_saves_and_loads(tmp_path: Path) -> None:
     """Both the directory ``fit()`` wrote and the one ``save()`` wrote load."""
-    from src.models.ttm import TTMConfig, TTMForecaster
+    from src.models.ttm import TTMConfig
+    from src.models.ttm.model import TTMForecaster
 
     model = TTMForecaster(
         TTMConfig(

@@ -16,7 +16,8 @@ import pytest
 import torch
 
 from src.data.preprocessing.gap_handling import build_training_data
-from src.models.timegrad import TimeGradConfig, TimeGradForecaster
+from src.models.timegrad import TimeGradConfig
+from src.models.timegrad.model import TimeGradForecaster
 from src.workflows.forecasting.modeling import create_model
 
 CONTEXT_LENGTH = 24

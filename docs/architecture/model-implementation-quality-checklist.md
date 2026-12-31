@@ -84,8 +84,9 @@ When reordering in existing files, preserve behavior and keep the diff focused.
 
 The config class must import without the model's packages, so that the core test
 suite can check it against its schema. If `model.py` imports those packages at
-the top, the package's `__init__.py` imports the model class on first use, as
-`src/models/ttm/__init__.py` does
+the top, the package's `__init__.py` imports only the config, as
+`src/models/ttm/__init__.py` does. Import the model class from the package's
+`model` module
 (`tests/workflows/forecasting/test_model_config_imports.py` checks every model).
 
 ## 3) Dead code and drift control

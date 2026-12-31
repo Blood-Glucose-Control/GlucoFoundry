@@ -49,8 +49,9 @@ def _trainable_parts(model) -> set[str]:
 def test_the_config_decides_which_parts_are_trainable(
     monkeypatch: pytest.MonkeyPatch, settings: dict, trainable: set[str]
 ) -> None:
-    from src.models.ttm import TTMConfig, TTMForecaster
+    from src.models.ttm import TTMConfig
     from src.models.ttm import model as ttm_model
+    from src.models.ttm.model import TTMForecaster
 
     monkeypatch.setattr(ttm_model, "get_model", lambda **kwargs: _Weights())
 
@@ -61,7 +62,8 @@ def test_the_config_decides_which_parts_are_trainable(
 
 
 def _forecaster(freeze_backbone: bool):
-    from src.models.ttm import TTMConfig, TTMForecaster
+    from src.models.ttm import TTMConfig
+    from src.models.ttm.model import TTMForecaster
 
     return TTMForecaster(
         TTMConfig(
@@ -118,7 +120,7 @@ def test_a_loaded_model_can_train_what_its_setting_says(
     tmp_path: Path, freeze_backbone: bool, trainable: set[str]
 ) -> None:
     """``load()`` replaces the weights, so it has to freeze them again."""
-    from src.models.ttm import TTMForecaster
+    from src.models.ttm.model import TTMForecaster
 
     _forecaster(freeze_backbone).save(str(tmp_path / "model.pt"))
 

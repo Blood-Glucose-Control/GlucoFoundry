@@ -36,8 +36,9 @@ def tiny_ttm(monkeypatch: pytest.MonkeyPatch):
         TinyTimeMixerForPrediction,
     )
 
-    from src.models.ttm import TTMConfig, TTMForecaster
+    from src.models.ttm import TTMConfig
     from src.models.ttm import model as ttm_model
+    from src.models.ttm.model import TTMForecaster
 
     def _get_model(**kwargs):
         config = TinyTimeMixerConfig(
@@ -123,7 +124,8 @@ def test_a_real_model_trained_from_scratch_learns_and_loads(
     tmp_path: Path, forecast_length: int
 ) -> None:
     """At 12 steps the architecture is one that needs a frequency token."""
-    from src.models.ttm import TTMConfig, TTMForecaster
+    from src.models.ttm import TTMConfig
+    from src.models.ttm.model import TTMForecaster
 
     settings = {
         "forecast_length": forecast_length,
