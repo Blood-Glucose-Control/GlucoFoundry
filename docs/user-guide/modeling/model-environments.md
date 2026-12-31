@@ -9,17 +9,18 @@ the families that need more than that.
 
 Environment: `.venvs/timegrad`, on Python 3.11.
 
-TimeGrad is the one family that is not a dependency group. Its library,
-pytorchts 0.6.0, needs pandas<2 and numpy<2, and this project asks for
-Python>=3.12 and pandas>=2.3, so the project cannot be installed next to it.
+TimeGrad's library, pytorchts 0.6.0, needs pandas<2 and numpy<2, and this
+project asks for Python>=3.12 and pandas>=2.3, so the project cannot be installed
+next to it. The other families are extras of the project
+(`[project.optional-dependencies]` in `pyproject.toml`), which would bring in
+those requirements. TimeGrad's packages are under `[dependency-groups]` instead.
 
 ```bash
 source scripts/setup_model_env.sh timegrad
 make test-timegrad
 ```
 
-The script builds a Python 3.11 environment from
-`scripts/requirements-timegrad.txt` and puts the repository on the
+The script installs that group on Python 3.11 and puts the repository on the
 environment's path instead of installing it. It needs `python3.11` on `PATH`,
 or `uv` with a Python 3.11 (`uv python install 3.11`).
 
