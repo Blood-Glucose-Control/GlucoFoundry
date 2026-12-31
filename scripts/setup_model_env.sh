@@ -131,11 +131,14 @@ install_model_dependencies() {
         # Bump MOIRAI_CU128_TORCH when a newer validated build is needed.
         # Other platforms (e.g. macOS) have no cu128 wheels, so keep the torch
         # the [moirai] extra already installed there.
+        # MOIRAI_TORCH_INDEX_URL picks another build of the same torch version;
+        # CI has no GPU and sets it to the CPU index.
         MOIRAI_CU128_TORCH="torch==2.11.0"
+        MOIRAI_TORCH_INDEX_URL="${MOIRAI_TORCH_INDEX_URL:-https://download.pytorch.org/whl/cu128}"
         if [ "$(uname -s)" = "Linux" ] && [ "$(uname -m)" = "x86_64" ]; then
-            echo "Installing pinned Blackwell-capable CUDA 12.8 ${MOIRAI_CU128_TORCH} for the moirai venv..."
+            echo "Installing pinned ${MOIRAI_CU128_TORCH} from ${MOIRAI_TORCH_INDEX_URL} for the moirai venv..."
             pip install "${MOIRAI_CU128_TORCH}" \
-                --index-url https://download.pytorch.org/whl/cu128 || return 1
+                --index-url "${MOIRAI_TORCH_INDEX_URL}" || return 1
         else
             echo "Skipping cu128 torch override on $(uname -s)/$(uname -m) (no cu128 wheels); keeping the [moirai] extra's torch."
         fi

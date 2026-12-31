@@ -44,7 +44,8 @@ def _training_data(table: pd.DataFrame, held_out: float = 0, **settings):
 @pytest.fixture
 def forecaster(monkeypatch: pytest.MonkeyPatch):
     """A forecaster without weights."""
-    from src.models.ttm import TTMConfig, TTMForecaster
+    from src.models.ttm import TTMConfig
+    from src.models.ttm.model import TTMForecaster
 
     monkeypatch.setattr(TTMForecaster, "_initialize_model", lambda self: None)
 
@@ -209,8 +210,9 @@ def test_the_trained_model_is_scored_on_the_held_out_participants(
         TinyTimeMixerForPrediction,
     )
 
-    from src.models.ttm import TTMConfig, TTMForecaster
+    from src.models.ttm import TTMConfig
     from src.models.ttm import model as ttm_model
+    from src.models.ttm.model import TTMForecaster
 
     monkeypatch.setattr(
         ttm_model,

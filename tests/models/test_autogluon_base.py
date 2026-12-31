@@ -16,12 +16,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
-pytest.importorskip("autogluon.timeseries")
-
-from src.config.schemas.model_configs import MODEL_REGISTRY  # noqa: E402
-from src.data.preprocessing.gap_handling import build_training_data  # noqa: E402
-from src.models.base.checkpoint_helpers import CHECKPOINT_PATH_KEY  # noqa: E402
-from src.models.naive_baseline import (  # noqa: E402
+from src.config.schemas.model_configs import MODEL_REGISTRY
+from src.data.preprocessing.gap_handling import build_training_data
+from src.models.base.checkpoint_helpers import CHECKPOINT_PATH_KEY
+from src.models.naive_baseline import (
     NaiveBaselineConfig,
     NaiveBaselineForecaster,
 )

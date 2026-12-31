@@ -13,10 +13,8 @@ from .config import (
     create_moirai_fine_tuning_config,
     create_moirai_zero_shot_config,
 )
-from .model import MoiraiForecaster
 
 __all__ = [
-    "MoiraiForecaster",
     "MoiraiConfig",
     "MoiraiTrainingConfig",
     "MoiraiDataConfig",
