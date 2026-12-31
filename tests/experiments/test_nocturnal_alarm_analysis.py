@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from experiments.nocturnal._old_runs import OldRunError
 from experiments.nocturnal.alarm_analysis import (
     analyze_alarms,
     build_alarm_outcomes,
@@ -130,21 +131,20 @@ def test_load_alarm_episodes_aligns_reordered_episode_rows_by_id(tmp_path) -> No
     assert loaded["sex"].tolist() == ["F", "M", "F", "M"]
 
 
-def test_load_alarm_episodes_skips_demographics_without_episode_ids(
-    tmp_path, caplog: pytest.LogCaptureFixture
+def test_load_alarm_episodes_refuses_an_episode_table_without_episode_ids(
+    tmp_path,
 ) -> None:
-    run_dir = _write_run(tmp_path, "legacy", demographics={"sex": ["F", "M", "F", "M"]})
+    # The outcomes are not kept without their anchors and demographics.
+    run_dir = _write_run(tmp_path, "old", demographics={"sex": ["F", "M", "F", "M"]})
     episodes = pd.read_parquet(run_dir / "episodes.parquet")
     episodes.drop(columns="episode_id").to_parquet(
         run_dir / "episodes.parquet", index=False
     )
 
-    loaded = load_alarm_episodes([run_dir])
+    with pytest.raises(OldRunError, match="episode_id") as error:
+        load_alarm_episodes([run_dir])
 
-    assert len(loaded) == 4
-    assert loaded["risk_score"].notna().all()
-    assert "sex" not in loaded.columns
-    assert "lacks columns ['episode_id']" in caplog.text
+    assert str(run_dir) in str(error.value)
 
 
 def test_load_alarm_episodes_protects_core_columns_and_skips_corrupt_runs(
