@@ -9,7 +9,10 @@ import pytest
 from src.data.cache_manager import CacheManager
 from src.data.diabetes_datasets.brown_2019 import brown_2019 as brown_module
 from src.data.diabetes_datasets.brown_2019.brown_2019 import Brown2019DataLoader
-from src.data.diabetes_datasets.brown_2019.data_cleaner import clean_dataset_data
+from src.data.diabetes_datasets.brown_2019.data_cleaner import (
+    clean_dataset_data,
+    process_single_patient_data,
+)
 
 START = pd.Timestamp("2020-01-01 06:00:00")
 
@@ -99,9 +102,10 @@ def _write_raw_files(data_dir: Path) -> None:
     bolus.to_csv(data_dir / "Pump_BolusDelivered.txt", sep="|", index=False)
 
 
-def test_loader_processes_and_reloads_cache(
+def _brown_cache(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> tuple[CacheManager, Path]:
+    """A cache whose raw data is the synthetic tables, and their folder."""
     cm = CacheManager(cache_root=str(tmp_path))
     raw_release = (
         cm.get_absolute_path_by_type("brown_2019", "raw")
@@ -112,6 +116,48 @@ def test_loader_processes_and_reloads_cache(
     _write_raw_files(data_dir)
     monkeypatch.setattr(brown_module, "get_cache_manager", lambda: cm)
     monkeypatch.setattr(brown_module, "DATA_DIR", data_dir)
+    return cm, data_dir
+
+
+def test_a_patient_off_the_grid_is_an_error():
+    """Such a patient is not saved with its gap and without features."""
+    cleaned = clean_dataset_data(*_raw_frames())
+    patient = cleaned[cleaned["patient_id"] == "bro_92"]
+    with_gap = patient.drop(index=patient.index[10])
+
+    with pytest.raises(ValueError, match="not on a regular time grid"):
+        process_single_patient_data(("bro_92", with_gap, False, "automated"))
+
+
+@pytest.mark.parametrize("parallel", [False, True], ids=["serial", "parallel"])
+def test_failed_patient_publishes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, parallel: bool
+):
+    """One patient that cannot be processed stops the load; none is left out."""
+    cm, _ = _brown_cache(tmp_path, monkeypatch)
+    Brown2019DataLoader(use_cached=False, parallel=False)
+    before = cm.current_snapshot("brown_2019")
+    assert before is not None
+
+    def clean_with_a_gap(*frames: pd.DataFrame) -> pd.DataFrame:
+        cleaned = clean_dataset_data(*frames)
+        lost = START + pd.Timedelta(minutes=50)
+        return cleaned[(cleaned["patient_id"] != "bro_93") | (cleaned.index != lost)]
+
+    monkeypatch.setattr(brown_module, "clean_dataset_data", clean_with_a_gap)
+    with pytest.raises(
+        RuntimeError, match=r"Failed to clean 1 of 2 Brown 2019 patients: bro_93"
+    ):
+        Brown2019DataLoader(use_cached=False, parallel=parallel, max_workers=2)
+
+    after = cm.current_snapshot("brown_2019")
+    assert after is not None and after.snapshot_id == before.snapshot_id
+
+
+def test_loader_processes_and_reloads_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    _, data_dir = _brown_cache(tmp_path, monkeypatch)
 
     legacy = tmp_path / "brown_2019" / "processed" / "bro_92_full.csv"
     legacy.parent.mkdir(parents=True)

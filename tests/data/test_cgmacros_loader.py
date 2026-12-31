@@ -203,17 +203,73 @@ def test_diabetes_type_follows_the_source_hba1c_rule(
     )
 
 
+def _write_participant(root: Path, num: int, raw: pd.DataFrame) -> None:
+    folder = root / f"CGMacros-{num:03d}"
+    folder.mkdir(parents=True, exist_ok=True)
+    raw.to_csv(folder / f"CGMacros-{num:03d}.csv", index=False)
+    _write_photos(raw, folder)
+
+
+def _with_readings(count: int) -> pd.DataFrame:
+    """A participant whose sensors gave only the first *count* readings."""
+    raw = _participant_frame()
+    raw["Libre GL"] = np.nan
+    raw.loc[count * 5 :, "Dexcom GL"] = np.nan
+    return raw
+
+
+@pytest.mark.parametrize("parallel", [False, True], ids=["serial", "parallel"])
+def test_failed_participant_publishes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, parallel: bool
+):
+    """One participant that cannot be processed stops the load; none is left out."""
+    cm = CacheManager(cache_root=str(tmp_path))
+    root = cm.get_absolute_path_by_type("cgmacros", "raw") / "CGMacros"
+    for num in (1, 2):
+        _write_participant(root, num, _participant_frame())
+    _write_bio(root / "bio.csv", [(n, 27, "M", 22.3, "White", 5.4) for n in (1, 2)])
+    monkeypatch.setattr(cgmacros_module, "get_cache_manager", lambda: cm)
+    CGMacrosDataLoader(use_cached=False, parallel=False)
+    before = cm.current_snapshot("cgmacros")
+    assert before is not None
+
+    _write_participant(root, 2, _with_readings(1))  # one row is not a series
+    with pytest.raises(
+        RuntimeError, match=r"Failed to clean 1 of 2 CGMacros patients: cgm_2"
+    ):
+        CGMacrosDataLoader(use_cached=False, parallel=parallel, max_workers=2)
+
+    after = cm.current_snapshot("cgmacros")
+    assert after is not None and after.snapshot_id == before.snapshot_id
+
+
+def test_participant_without_readings_is_left_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """No glucose is not a failure, unless nobody has any."""
+    cm = CacheManager(cache_root=str(tmp_path))
+    root = cm.get_absolute_path_by_type("cgmacros", "raw") / "CGMacros"
+    _write_participant(root, 1, _participant_frame())
+    _write_participant(root, 2, _with_readings(0))
+    _write_bio(root / "bio.csv", [(n, 27, "M", 22.3, "White", 5.4) for n in (1, 2)])
+    monkeypatch.setattr(cgmacros_module, "get_cache_manager", lambda: cm)
+
+    loader = CGMacrosDataLoader(use_cached=False, parallel=False)
+    assert loader.processed_data is not None
+    assert list(loader.processed_data) == ["cgm_1"]
+
+    _write_participant(root, 1, _with_readings(0))
+    with pytest.raises(RuntimeError, match="None of the 2 CGMacros participants"):
+        CGMacrosDataLoader(use_cached=False, parallel=False)
+
+
 def test_loader_processes_and_reloads_cache(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     cm = CacheManager(cache_root=str(tmp_path))
     root = cm.get_absolute_path_by_type("cgmacros", "raw") / "CGMacros"
     for num in (1, 2):
-        folder = root / f"CGMacros-{num:03d}"
-        folder.mkdir(parents=True)
-        raw = _participant_frame()
-        raw.to_csv(folder / f"CGMacros-{num:03d}.csv", index=False)
-        _write_photos(raw, folder)
+        _write_participant(root, num, _participant_frame())
     _write_bio(
         root / "bio.csv",
         [(1, 27, "M", 22.3, "White", 5.4), (2, 60, "F", 31.0, "Black", 7.1)],
