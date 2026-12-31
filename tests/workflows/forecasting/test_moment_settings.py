@@ -3,7 +3,8 @@
 The real schema and config class are used. The model class is replaced by a
 stand-in, so these tests run in any venv. That ``freeze_backbone`` changes
 which parameters train is tested on the real model, in
-``tests/models/test_moment_real_library.py``.
+``tests/models/test_moment_real_library.py``, and that ``loss_function`` and
+``fp16`` change the training in ``tests/models/test_moment_training_settings.py``.
 """
 
 from __future__ import annotations
@@ -91,3 +92,15 @@ def test_freeze_backbone_reaches_the_model(freeze_backbone: bool) -> None:
     config = create_model("moment", {"freeze_backbone": freeze_backbone}).config
 
     assert config.freeze_backbone is freeze_backbone
+
+
+@pytest.mark.parametrize("loss_function", ["mse", "mae", "huber"])
+def test_loss_function_reaches_the_model(loss_function: str) -> None:
+    config = create_model("moment", {"loss_function": loss_function}).config
+
+    assert config.loss_function == loss_function
+
+
+def test_a_loss_moment_does_not_have_is_rejected() -> None:
+    with pytest.raises(ValueError, match="loss_function"):
+        create_model("moment", {"loss_function": "pinball"})

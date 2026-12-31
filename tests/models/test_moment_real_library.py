@@ -7,7 +7,8 @@ real one, because what they check depends on what the library does: what
 
 They use ``AutonLab/MOMENT-1-small`` from the Hugging Face hub (about 145 MB,
 downloaded once), on CPU, with a few short made-up series. They skip only when
-``momentfm`` is not installed. Run them with ``make test-moment``.
+``momentfm`` is not installed, but for the test of mixed precision, which needs
+a GPU. Run them with ``make test-moment``.
 """
 
 import shutil
@@ -67,7 +68,7 @@ def _context(seed: int = 7) -> pd.DataFrame:
     return _series(seed, steps=CONTEXT_LENGTH)
 
 
-def _model(**settings) -> MomentForecaster:
+def _model(*, use_cpu: bool = True, **settings) -> MomentForecaster:
     torch.manual_seed(0)
     return MomentForecaster(
         MomentConfig(
@@ -75,7 +76,7 @@ def _model(**settings) -> MomentForecaster:
             context_length=CONTEXT_LENGTH,
             forecast_length=FORECAST_LENGTH,
             batch_size=8,
-            use_cpu=True,
+            use_cpu=use_cpu,
             **settings,
         )
     )
@@ -376,3 +377,36 @@ def test_a_model_loaded_from_the_directory_fit_wrote_trains_what_its_setting_say
 
     assert loaded.config.freeze_backbone is freeze_backbone
     assert _trainable(loaded) == _expected_trainable(loaded, freeze_backbone)
+
+
+# --- Mixed precision (#297) --------------------------------------------------
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="mixed precision needs a GPU")
+@pytest.mark.parametrize("freeze_backbone", [True, False])
+def test_the_real_network_learns_in_mixed_precision(
+    freeze_backbone: bool, tmp_path: Path
+) -> None:
+    """Its encoder is a T5, and some T5 weights overflow in half precision."""
+    model = _model(
+        use_cpu=False,
+        fp16=True,
+        freeze_backbone=freeze_backbone,
+        num_epochs=15,
+        learning_rate=1e-3,
+    )
+    assert model.model is not None
+    trained_in = set()
+    model.model.head.register_forward_hook(
+        lambda head, _, output: trained_in.add(output.dtype) if head.training else None
+    )
+    before = _weights(model)
+
+    metrics = model.fit(_training_data(), output_dir=str(tmp_path / "run"))
+
+    assert trained_in == {torch.float16}
+    trained = HEAD if freeze_backbone else _parameters(model) - NEVER_USED
+    assert _differing(before, _weights(model)) == trained
+    val_loss = [epoch["val_loss"] for epoch in metrics["training_history"]]
+    assert np.isfinite(val_loss).all()
+    assert min(val_loss) < 0.75 * val_loss[0]

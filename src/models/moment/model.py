@@ -25,7 +25,7 @@ from ...data.preprocessing.gap_handling import (
 from ...utils.logging_helper import error_print, info_print
 from ..base import BaseTimeSeriesFoundationModel, TrainingBackend
 from ..base.checkpoint_helpers import CHECKPOINT_FILENAME_POLICY
-from .config import MomentConfig
+from .config import LOSS_FUNCTIONS, MomentConfig
 
 # MOMENT sequence length limit (from notebook)
 MOMENT_MAX_LEN = 512
@@ -696,8 +696,17 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
         total_steps = len(train_loader) * num_epochs
         scheduler = CosineAnnealingLR(optimizer, T_max=total_steps)
 
-        # Loss function
-        loss_fn = torch.nn.MSELoss()
+        loss_fn = LOSS_FUNCTIONS[self.config.loss_function]()
+
+        # Half precision rounds small gradients to 0, so the scaler multiplies
+        # the loss before the backward pass and divides the gradients after it.
+        # Without mixed precision, the scaler and autocast do nothing.
+        mixed_precision = self.config.fp16 and self._device.type == "cuda"
+        scaler = torch.amp.GradScaler(self._device.type, enabled=mixed_precision)
+        info_print(
+            f"Loss: {self.config.loss_function}, "
+            f"precision: {'mixed (fp16)' if mixed_precision else 'full'}"
+        )
 
         # Training loop
         training_history = []
@@ -722,20 +731,29 @@ class MomentForecaster(BaseTimeSeriesFoundationModel):
                     context_lens,
                     targets,
                 )
-                output = self.model.forecast(x_enc=x_enc, input_mask=input_mask)  # type: ignore[call-overload]
+                with torch.autocast(
+                    self._device.type, dtype=torch.float16, enabled=mixed_precision
+                ):
+                    output = self.model.forecast(x_enc=x_enc, input_mask=input_mask)  # type: ignore[call-overload]
                 # output.forecast: [B, C, full_len] — take channel 0, last forecast_len steps
                 preds = output.forecast[:, 0, -forecast_len:]  # type: ignore[union-attr] # [B, forecast_len]
                 batch_loss = loss_fn(preds, targets)
 
                 # Backward pass
-                batch_loss.backward()
+                scaler.scale(batch_loss).backward()
 
-                # Gradient clipping
+                # Gradient clipping, of the gradients at their own size
+                scaler.unscale_(optimizer)
                 grad_clip = getattr(self.config, "gradient_clip_val", 1.0)
                 torch.nn.utils.clip_grad_norm_(trainable_params, grad_clip)
 
-                optimizer.step()
-                scheduler.step()
+                # The scaler skips a step whose gradients overflowed and lowers
+                # its scale. The learning rate moves on only with a step.
+                scale = scaler.get_scale()
+                scaler.step(optimizer)
+                scaler.update()
+                if scaler.get_scale() >= scale:
+                    scheduler.step()
 
                 epoch_loss += batch_loss.item()
                 num_batches += 1
