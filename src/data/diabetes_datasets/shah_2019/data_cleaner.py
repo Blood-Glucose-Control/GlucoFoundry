@@ -22,13 +22,16 @@ from pathlib import Path
 
 import pandas as pd
 
-from ....utils.unit import mg_dl_to_mmol_l
-from ...models import ColumnNames
-from ...preprocessing.pipeline import preprocessing_pipeline
 from ...utils.patient_id import format_patient_id
+from ..cgmnd import (
+    HBA1C_NORMAL_BELOW_PCT,
+    put_on_grid,
+    race_and_ethnicity,
+    readings_frame,
+    require_columns,
+)
 
 DATASET_NAME = "shah_2019"
-INTERVAL_MINS = 5
 CGM_DEVICE = "Dexcom G6"
 
 CGM_FILENAME = "NonDiabDeviceCGM.csv"
@@ -39,13 +42,6 @@ LAB_FILENAME = "NonDiabSampleResults.csv"
 #: Made-up date of enrolment (day 0). Time of day and day order are real; the
 #: date is not. The other Jaeb loader with day offsets (Aleppo) uses the same one.
 ANCHOR_DATE = pd.Timestamp("2020-01-01")
-
-# The sensor reports 40-400 mg/dL; the file stores readings outside it as 39 and 401
-SENSOR_LOW_CODE = 39
-SENSOR_HIGH_CODE = 401
-
-# The study counted a participant as non-diabetic only below this central-lab HbA1c
-HBA1C_NORMAL_BELOW_PCT = 5.7
 
 # The paper analysed 153 of the 169 participants with sensor data. Its 16
 # exclusions are followed here; "Excluded participants" in the README says how
@@ -70,12 +66,9 @@ def _read_table(raw_path: Path, filename: str, columns: list[str]) -> pd.DataFra
     """Read the named columns of one raw table, without excluded participants."""
     # Some of the files start with a UTF-8 byte-order mark and some don't
     table = pd.read_csv(raw_path / filename, encoding="utf-8-sig")
-    missing = [column for column in columns if column not in table.columns]
-    if missing:
-        raise ValueError(
-            f"{filename} lacks the column(s) {missing}. The loader was written for "
-            "the release with 14 'NonDiab*.csv' tables; see the README."
-        )
+    require_columns(
+        table, filename, columns, release="the release with 14 'NonDiab*.csv' tables"
+    )
     kept = table[~table["PtID"].isin(sorted(EXCLUDED_PARTICIPANTS))]
     return pd.DataFrame(kept[columns])
 
@@ -151,7 +144,7 @@ def load_demographics(
             # The source gives weight (kg) and height (cm), not BMI
             "bmi": float(weight) / (float(height) / 100) ** 2,
             "hba1c_pct": float(hba1c_pct),
-            "ethnicity": f"{race}, {ethnicity}",
+            "ethnicity": race_and_ethnicity(race, ethnicity),
             "diabetes_type": "normoglycemic",
             "device": CGM_DEVICE,
         }
@@ -172,18 +165,11 @@ def clean_participant_data(raw_df: pd.DataFrame, patient_id: str) -> pd.DataFram
     """Convert one participant's readings to ``patient_id`` and ``bg_mM`` by time."""
     days = pd.to_timedelta(raw_df["DeviceDtDaysFromEnroll"].to_numpy(), unit="D")
     time_of_day = pd.to_timedelta(raw_df["DeviceTm"].tolist())
-    out_of_range = raw_df["Value"].isin([SENSOR_LOW_CODE, SENSOR_HIGH_CODE])
-    return pd.DataFrame(
-        {
-            ColumnNames.P_NUM.value: patient_id,
-            ColumnNames.BG.value: mg_dl_to_mmol_l(
-                raw_df["Value"].where(~out_of_range)
-            ).to_numpy(),
-        },
-        index=pd.DatetimeIndex(
-            ANCHOR_DATE + days + time_of_day, name=ColumnNames.DATETIME.value
-        ),
-    ).sort_index()
+    return readings_frame(
+        pd.DatetimeIndex(ANCHOR_DATE + days + time_of_day),
+        pd.Series(raw_df["Value"]),
+        patient_id,
+    )
 
 
 def process_participant(
@@ -193,10 +179,6 @@ def process_participant(
 
     Demographics are added after resampling, so they are never aggregated.
     """
-    processed = preprocessing_pipeline(
-        patient_id,
-        clean_participant_data(raw_df, patient_id),
-        use_aggregation=True,
-        freq_mins=INTERVAL_MINS,
+    return put_on_grid(
+        clean_participant_data(raw_df, patient_id), patient_id, demographics
     )
-    return processed.assign(**demographics)

@@ -4,7 +4,7 @@ This page lists the CGM datasets the group has surveyed for people **without typ
 diabetes**: type 2 diabetes, prediabetes and no diabetes. It records what each one
 holds, how to get it, and whether GlucoFoundry can load it yet.
 
-- **7 have a loader**, 4 have a loader planned and
+- **8 have a loader**, 3 have a loader planned and
   5 need a decision first.
 - The type 1 datasets GlucoFoundry loads are not listed here. See
   [Supported Datasets](data-preparation.md#supported-datasets).
@@ -31,6 +31,7 @@ holds, how to get it, and whether GlucoFoundry can load it yet.
 | **BUT CGM**<br>Saclova et al. 2026, Czech Republic | loader [`but_cgm`](https://github.com/Blood-Glucose-Control/GlucoFoundry/tree/main/src/data/diabetes_datasets/but_cgm) | 60 | — | — | 60 | Dexcom G7 | 5 min | 10 days | Open download |
 | **CGMacros**<br>Gutierrez-Osuna et al. 2025, USA | loader [`cgmacros`](https://github.com/Blood-Glucose-Control/GlucoFoundry/tree/main/src/data/diabetes_datasets/cgmacros) | 45 | 14 | 16 | 15 | Dexcom G6 Pro<br>Abbott FreeStyle Libre Pro | Dexcom: 5 min<br>Abbott: 15 min | 10 days, blinded | Open download |
 | **CGMND**<br>Shah et al. 2019, USA | loader [`shah_2019`](https://github.com/Blood-Glucose-Control/GlucoFoundry/tree/main/src/data/diabetes_datasets/shah_2019) | 153 | — | — | 153 | Dexcom G6 | 5 min | up to 10 days, blinded (mean 8 days) | Registered download |
+| **CGMND young children**<br>DuBose et al. 2022, USA | loader [`dubose_2022`](https://github.com/Blood-Glucose-Control/GlucoFoundry/tree/main/src/data/diabetes_datasets/dubose_2022) | 39 | — | — | 39 | Dexcom G6 Pro | 5 min | up to 10 days, blinded | Registered download |
 | **Colás 2019**<br>Colás et al. 2019, Spain | loader [`colas_2019`](https://github.com/Blood-Glucose-Control/GlucoFoundry/tree/main/src/data/diabetes_datasets/colas_2019) | 208 | — | — | — | Medtronic MiniMed iPro | 5 min | ≥24 hours (48 hours in 191 of 208) | Open download |
 | **Hall 2018 (Glucotypes)**<br>Hall et al. 2018, USA | loader [`hall_2018`](https://github.com/Blood-Glucose-Control/GlucoFoundry/tree/main/src/data/diabetes_datasets/hall_2018) | 57 | 5 | 14 | 38 | Dexcom G4 | 5 min | 2-4 weeks | Open download |
 | **Sugimoto 2025**<br>Sugimoto et al. 2025, Japan | loader [`sugimoto_2025`](https://github.com/Blood-Glucose-Control/GlucoFoundry/tree/main/src/data/diabetes_datasets/sugimoto_2025) | 64 | — | — | — | Medtronic iPro | 5 min | minimum 72 hours | Open download |
@@ -74,6 +75,17 @@ holds, how to get it, and whether GlucoFoundry can load it yet.
 - **Checked against the source:** Jaeb lists it as "Glucose Sensor Profiles in Healthy Non-Diabetic Subjects". Download needs a short form and acceptance of the Jaeb terms.
 - **From the loader:** The loader returns 152 participants: the paper's 153, less one with misdated readings. The source has sensor data for 169. The loader follows the paper's 16 exclusions: 12 not in its healthy cohort (central-lab HbA1c of 5.7%, or an islet autoantibody) and 4 with under 24 hours of readings between midnight and 6 am. Glucose only; the meter readings and daily logs are not loaded.
 
+### CGMND young children
+
+*Continuous Glucose Monitoring Profiles in Healthy, Nondiabetic Young Children (CGMNDYoungChildren)*. DuBose et al. 2022. [paper](https://doi.org/10.1210/jendso/bvac060) · [data](https://public.jaeb.org/dataset/593)
+
+- **Cohort:** Inclusion: healthy children (enrolled characteristics: age 1-6 years) without diabetes (point-of-care HbA1c <5.7%), BMI 10th-90th percentile for age and sex. Exclusion: chronic illness or medications affecting glucose metabolism.
+- **Other data collected:** Age, sex, race/ethnicity; BMI percentile; HbA1c (point-of-care and lab); Islet autoantibodies; First-degree relative with type 1 diabetes; Provided daily log: bedtime and wake time
+- **Licence or terms:** Jaeb Center for Health Research public dataset terms of use (attribution required)
+- **Survey notes:** Study purpose: establish reference CGM ranges in non-diabetic, very young children
+- **Checked against the source:** Jaeb lists it as "A Study to Assess Continuous Glucose Sensor Profiles in Healthy Non-Diabetic Participants Aged <7 Years". Same access as CGMND.
+- **From the loader:** The loader returns the 39 participants the paper analysed. The source has sensor data for 45. The loader follows the paper's exclusions: the readings of one sensor lot that read high and of one more wear, then 2 participants left with no usable readings and 4 not in its healthy cohort (laboratory HbA1c of 5.7%, or a positive islet autoantibody). Six participants have a second wear months after the first. Glucose only; the sleep and wake log is not loaded.
+
 ### Colás 2019
 
 *Detrended Fluctuation Analysis in the prediction of type 2 diabetes mellitus in patients at risk: Model optimization and comparison with other metrics*. Colás et al. 2019. [data](https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0225817#sec018)
@@ -110,7 +122,6 @@ Each of these has an issue describing the loader to write.
 | Dataset | Tracking | Total | T2D | Prediabetes | No diabetes | CGM device | Interval | Wear | Access |
 |---|---|---|---|---|---|---|---|---|---|
 | **ShanghaiT2DM**<br>Zhao et al. 2023, China | [#213](https://github.com/Blood-Glucose-Control/GlucoFoundry/issues/213) | 100 | 100 | — | — | Abbott FreeStyle Libre H | 15 min | 3-14 days | Open download |
-| **CGMND young children**<br>DuBose et al. 2022, USA | [#271](https://github.com/Blood-Glucose-Control/GlucoFoundry/issues/271) | 39 | — | — | 39 | Dexcom G6 Pro | 5 min | up to 10 days, blinded | Registered download |
 | **AI-READI**<br>Owsley et al. 2025, USA | [#273](https://github.com/Blood-Glucose-Control/GlucoFoundry/issues/273) | 4048 | — | — | 1191 | Dexcom G6 | 5 min | up to 10 days, blinded | Registered download |
 | **mcPHASES**<br>Lin et al. 2026, Canada | [#274](https://github.com/Blood-Glucose-Control/GlucoFoundry/issues/274) | 42 | — | — | 42 | Dexcom G6 | 5 min | 3 months (January-April 2022) | Controlled application |
 
@@ -123,16 +134,6 @@ Each of these has an issue describing the loader to write.
 - **Licence or terms:** Creative Commons Attribution 4.0 International Public License
 - **Survey notes:** Develop a publicly available dataset of CGM data from T1DM and T2DM patients in real life.
 - **From the issue:** The figshare record states no licence, and scripted downloads are blocked. The archive also holds ShanghaiT1DM (12 patients).
-
-### CGMND young children
-
-*Continuous Glucose Monitoring Profiles in Healthy, Nondiabetic Young Children (CGMNDYoungChildren)*. DuBose et al. 2022. [paper](https://doi.org/10.1210/jendso/bvac060) · [data](https://public.jaeb.org/dataset/593)
-
-- **Cohort:** Inclusion: healthy children (enrolled characteristics: age 1-6 years) without diabetes (point-of-care HbA1c <5.7%), BMI 10th-90th percentile for age and sex. Exclusion: chronic illness or medications affecting glucose metabolism.
-- **Other data collected:** Age, sex, race/ethnicity; BMI percentile; HbA1c (point-of-care and lab); Islet autoantibodies; First-degree relative with type 1 diabetes; Provided daily log: bedtime and wake time
-- **Licence or terms:** Jaeb Center for Health Research public dataset terms of use (attribution required)
-- **Survey notes:** Available data needs to be confirmed. Study purpose: establish reference CGM ranges in non-diabetic, very young children
-- **Checked against the source:** Jaeb lists it as "A Study to Assess Continuous Glucose Sensor Profiles in Healthy Non-Diabetic Participants Aged <7 Years". Same access as CGMND.
 
 ### AI-READI
 

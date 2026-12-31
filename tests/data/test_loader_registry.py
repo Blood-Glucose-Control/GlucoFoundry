@@ -25,6 +25,7 @@ BUILTIN_DATASETS = {
     "but_cgm",
     "cgmacros",
     "colas_2019",
+    "dubose_2022",
     "hall_2018",
     "lynch_2022",
     "metabonet",
