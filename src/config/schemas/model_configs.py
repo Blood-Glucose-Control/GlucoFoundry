@@ -215,11 +215,13 @@ class MomentModelConfigSchema(ModelConfigSchema):
     # the patch embedding and the encoder as well.
     freeze_backbone: bool = Field(default=True)
     use_cpu: bool = Field(default=False)
+    # Fine-tune in mixed precision. Without a GPU this does nothing.
     fp16: bool = Field(default=True)
 
     learning_rate: float = Field(default=1e-4, gt=0.0)
     batch_size: int = Field(default=64, gt=0)
     num_epochs: int = Field(default=10, ge=0)
+    loss_function: Literal["mse", "mae", "huber"] = Field(default="mse")
 
     covariate_cols: list[str] = Field(default_factory=list)
     window_stride: Optional[int] = Field(default=None, gt=0)

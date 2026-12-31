@@ -8,7 +8,17 @@ extending the base model configuration with Moment-specific parameters.
 from dataclasses import fields
 from typing import Any, Dict, Optional
 
+import torch
+
 from ..base import ModelConfig, TrainingBackend
+
+#: The losses MOMENT can train on, by their ``loss_function`` name. They are of
+#: the forecast in glucose units, so huber turns linear at an error of 1 mmol/L.
+LOSS_FUNCTIONS: Dict[str, type[torch.nn.Module]] = {
+    "mse": torch.nn.MSELoss,
+    "mae": torch.nn.L1Loss,
+    "huber": torch.nn.HuberLoss,
+}
 
 
 class MomentConfig(ModelConfig):
@@ -24,6 +34,10 @@ class MomentConfig(ModelConfig):
         freeze_backbone: Whether fine-tuning leaves MOMENT's patch embedding
             and encoder as pretrained and trains the output layer only. True
             unless given. False trains every part of the model.
+        loss_function: What fine-tuning minimizes, and picks the best epoch by:
+            "mse" (the default), "mae" or "huber".
+        fp16: Whether fine-tuning on a GPU uses mixed precision. True unless
+            given. On the CPU, and to forecast, MOMENT uses full precision.
         covariate_cols: Optional list of covariate columns to stack with
             target as additional input channels.
     """
@@ -40,6 +54,8 @@ class MomentConfig(ModelConfig):
                 - learning_rate (float): Learning rate
                 - batch_size (int): Training batch size
                 - num_epochs (int): Number of training epochs
+                - loss_function (str): "mse", "mae" or "huber"
+                - fp16 (bool): Fine-tune in mixed precision on a GPU
         """
         # Extract Moment-specific parameters before calling parent
         moment_specific_params = {
@@ -70,6 +86,11 @@ class MomentConfig(ModelConfig):
 
         # Call parent with filtered kwargs
         super().__init__(**base_kwargs)
+        if self.loss_function not in LOSS_FUNCTIONS:
+            raise ValueError(
+                f"loss_function must be one of {sorted(LOSS_FUNCTIONS)}, "
+                f"got {self.loss_function!r}"
+            )
 
         # Set Moment-specific parameters
         self.model_type = "moment"

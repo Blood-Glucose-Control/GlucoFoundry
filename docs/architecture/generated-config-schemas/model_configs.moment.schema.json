@@ -74,6 +74,16 @@
       "title": "Learning Rate",
       "type": "number"
     },
+    "loss_function": {
+      "default": "mse",
+      "enum": [
+        "mse",
+        "mae",
+        "huber"
+      ],
+      "title": "Loss Function",
+      "type": "string"
+    },
     "max_train_windows": {
       "anyOf": [
         {
