@@ -33,8 +33,8 @@ How each side is read:
   day offsets are given a synthetic start date by each project; ``time_shift``
   moves BabelBetes' timestamps onto ours.
 
-The reference environment and the command line are described in CONTRIBUTING.md
-and ``scripts/data_processing/compare_with_babelbetes.py``.
+The reference environment and the command line are described in
+``docs/user-guide/datasets/babelbetes-comparison.md``.
 """
 
 from __future__ import annotations

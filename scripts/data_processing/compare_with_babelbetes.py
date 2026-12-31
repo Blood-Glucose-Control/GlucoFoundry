@@ -11,8 +11,8 @@ daily bolus, basal, total insulin and carbohydrate totals, and time coverage.
 The rules of the comparison are in ``src/data/babelbetes_comparison.py``.
 
 It works for any dataset both projects cover; nothing in it is specific to one.
-BabelBetes runs in its own environment (see "BabelBetes reference environment"
-in CONTRIBUTING.md), and this script only reads the Parquet files it wrote.
+BabelBetes runs in its own environment, and this script only reads the Parquet
+files it wrote. docs/user-guide/datasets/babelbetes-comparison.md has the setup.
 
 Usage:
     # Real timestamps on both sides
