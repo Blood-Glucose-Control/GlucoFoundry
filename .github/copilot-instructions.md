@@ -23,8 +23,9 @@ These instructions apply to Copilot work in this repository.
 - Cap command output (for example `pytest -q --tb=short`, `| tail -n 50`).
 - Delegate to subagents only for work that needs substantial separate context.
 
-## Pull requests
+## Issues and pull requests
 
+- Set types, priorities and labels by the rules in `CLAUDE.md`.
 - PR descriptions include: what changed, validation commands and results, and
   intentionally deferred follow-ups.
 - Never request or re-request a Copilot code review (via editor tools, `gh`,

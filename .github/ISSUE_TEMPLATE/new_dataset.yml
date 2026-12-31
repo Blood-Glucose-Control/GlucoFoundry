@@ -1,7 +1,8 @@
 name: New dataset
 description: Propose adding a CGM dataset loader.
 title: "Add dataset loader: <dataset name>"
-labels: ["enhancement"]
+type: Feature
+labels: ["data"]
 body:
   - type: markdown
     attributes:
