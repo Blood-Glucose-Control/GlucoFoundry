@@ -36,8 +36,8 @@ def _comparable_timestamps(values: Any) -> pd.Series:
             parsed = pd.to_datetime(values, utc=True)
     ts = pd.Series(parsed, index=values.index)
     if _is_tz_aware(ts):
-        ts = ts.dt.tz_convert("UTC")
-    return ts.dt.as_unit("ns")
+        return ts.dt.tz_convert("UTC").astype("datetime64[ns, UTC]")
+    return ts.astype("datetime64[ns]")
 
 
 def _is_tz_aware(ts: pd.Series) -> bool:

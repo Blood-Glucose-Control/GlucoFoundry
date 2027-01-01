@@ -6,7 +6,9 @@ name: Model Integration Tests
 # two commands a contributor runs.
 #
 # Runs before merge on every pull request, whatever its base branch, that
-# touches a model, its settings, its tests or its environment.
+# touches a model, its settings, its tests or its environment. The timegrad job
+# also tests src/data/demographic_resolution.py, because TimeGrad runs it on
+# pandas 1.5.
 on:
   workflow_dispatch:
 
@@ -14,6 +16,7 @@ on:
     paths: &model-paths
       - 'src/models/**'
       - 'src/config/schemas/**'
+      - 'src/data/demographic_resolution.py'
       - 'tests/models/**'
       - 'tests/stand_in_models.py'
       - 'pyproject.toml'

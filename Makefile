@@ -30,9 +30,11 @@ test-cgm_jepa:
 	$(VENVS_DIR)/cgm_jepa/bin/python -m pytest tests/models/ -v -k cgm_jepa
 
 # TimeGrad has its own Python 3.11 environment (.venvs/timegrad, pandas 1.5),
-# built by `source scripts/setup_model_env.sh timegrad`.
+# built by `source scripts/setup_model_env.sh timegrad`. The second command tests
+# the demographics file, which an evaluation of TimeGrad writes with pandas 1.5.
 test-timegrad:
 	$(VENVS_DIR)/timegrad/bin/python -m pytest tests/models/ -v -k timegrad
+	$(VENVS_DIR)/timegrad/bin/python -m pytest -v tests/data/test_patient_attributes.py tests/experiments/test_nocturnal_storage.py
 
 # Moirai, Moirai 2 and Moirai-MoE share .venvs/moirai.
 test-moirai:
