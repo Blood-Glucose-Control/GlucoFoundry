@@ -48,8 +48,8 @@ deactivate
 Model families are defined in `pyproject.toml` under
 `[project.optional-dependencies]`. To add one, add an entry there and run
 `source scripts/setup_model_env.sh <model>`. Model-family tests run via the
-`Makefile` (`make test-<family>`). TimeGrad's environment is built differently: see
-[Model environments](docs/user-guide/modeling/model-environments.md).
+`Makefile` (`make test-<family>`). TimeGrad's and Toto's environments are built differently:
+see [Model environments](docs/user-guide/modeling/model-environments.md).
 
 **When to use which:**
 | Task | Environment |
@@ -205,9 +205,7 @@ when working from a fork).
   runs `make test-<family>` without the tests marked `slow`, which download
   large pretrained weights (TTM's are small, so its slow tests do run). If you
   change a model family, run `make test-<family>` yourself: that includes the
-  slow tests (see [Environment Setup](#environment-setup)). Toto is the
-  exception: its environment does not resolve today, so its model tests run
-  nowhere.
+  slow tests (see [Environment Setup](#environment-setup)).
 
 ## Code quality standards
 

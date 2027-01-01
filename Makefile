@@ -9,7 +9,7 @@ BASE_REF ?= origin/main
 # Most models have their own venv; AutoGluon-backed models share .venvs/autogluon.
 # ─────────────────────────────────────────────────────────────────────────────
 
-.PHONY: test-ttm test-sundial test-timesfm test-timesfm3 test-cgm_jepa test-timegrad test-moirai test-darts test-moment test-autogluon test-chronos2 test-models test lint ci help smoke smoke-hpo
+.PHONY: test-ttm test-sundial test-timesfm test-timesfm3 test-cgm_jepa test-timegrad test-moirai test-darts test-moment test-toto test-autogluon test-chronos2 test-models test lint ci help smoke smoke-hpo
 
 test-ttm:
 	$(VENVS_DIR)/ttm/bin/python -m pytest tests/models/ -v -k ttm
@@ -48,6 +48,11 @@ test-darts:
 # real-library tests skipped has not tested MOMENT.
 test-moment:
 	$(VENVS_DIR)/moment/bin/python -m pytest tests/models/ -v -rs -k moment
+
+# Toto has its own environment (.venvs/toto, pandas 2.2.3), built by
+# `source scripts/setup_model_env.sh toto`.
+test-toto:
+	$(VENVS_DIR)/toto/bin/python -m pytest tests/models/ -v -k toto
 
 test-autogluon:
 	$(VENVS_DIR)/autogluon/bin/python -m pytest tests/models/ -v -k "chronos2 or autogluon_base or deepar or patchtst or tft or naive_baseline or statistical or gbm or tide"
@@ -104,6 +109,7 @@ help:
 	@echo "  test-moirai    Run Moirai, Moirai 2 and Moirai-MoE tests using .venvs/moirai"
 	@echo "  test-darts     Run TSMixer (Darts) tests using .venvs/darts"
 	@echo "  test-moment    Run MOMENT tests using .venvs/moment"
+	@echo "  test-toto      Run Toto tests using .venvs/toto"
 	@echo "  test-autogluon Run AutoGluon-family tests using .venvs/autogluon"
 	@echo "  test-chronos2  Alias for test-autogluon (backward compatible)"
 	@echo "  test-models    Run all model tests (all venvs)"

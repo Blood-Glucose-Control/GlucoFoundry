@@ -7,11 +7,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-pytest.importorskip("toto")
-
-from src.data.preprocessing.gap_handling import build_training_data  # noqa: E402
-from src.models.toto.config import TotoConfig  # noqa: E402
-from src.models.toto.model import TotoForecaster  # noqa: E402
+from src.data.preprocessing.gap_handling import build_training_data
+from src.models.toto.config import TotoConfig
+from src.models.toto.model import TotoForecaster
 
 PATCH = 64
 

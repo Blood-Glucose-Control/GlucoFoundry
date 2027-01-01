@@ -10,8 +10,6 @@ import pandas as pd
 import pytest
 import torch
 
-pytest.importorskip("toto")
-
 from src.models.toto.config import TotoConfig
 from src.models.toto.model import TotoForecaster
 

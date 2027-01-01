@@ -18,6 +18,7 @@ To run model tests use the Makefile targets:
     make test-autogluon
     make test-timegrad
     make test-moirai
+    make test-toto
 
 Or invoke directly:
     .venvs/ttm/bin/python -m pytest tests/models/ -v
@@ -38,6 +39,7 @@ _MODEL_VENV_MAP: dict[str, tuple[str, str]] = {
     "sundial": ("sundial", ".venvs/sundial"),
     "timegrad": ("timegrad", ".venvs/timegrad"),
     "moirai": ("moirai", ".venvs/moirai"),
+    "toto": ("toto", ".venvs/toto"),
     # timesfm3 must precede timesfm because "timesfm" is a substring of
     # "timesfm3" and the first matching keyword wins.
     "timesfm3": ("timesfm3", ".venvs/timesfm3"),

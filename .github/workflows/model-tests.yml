@@ -45,8 +45,6 @@ jobs:
         # Environments, not model types: autogluon also covers Chronos-2,
         # DeepAR, PatchTST, TFT, TiDE, GBM and the AutoGluon baselines, moirai
         # covers Moirai 2 and Moirai-MoE, and darts covers TSMixer.
-        # Not here: toto, whose environment does not resolve (toto-ts pins
-        # pandas==2.2.3, this project needs pandas>=2.3).
         model:
           - autogluon
           - cgm_jepa
@@ -56,6 +54,7 @@ jobs:
           - timegrad
           - timesfm
           - timesfm3
+          - toto
           - ttm
           - sundial
 
