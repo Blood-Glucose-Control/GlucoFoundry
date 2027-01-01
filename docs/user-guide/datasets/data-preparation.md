@@ -96,10 +96,88 @@ These columns are computed by the preprocessing pipeline. If the source column i
 | `cob`                  | `float` | Carbohydrates on board in grams          | Derived from `carbohydrate_g` |
 | `carb_availability`    | `float` | Estimated total carbohydrates in blood   | Derived from `carbohydrate_g` |
 | `iob`                  | `float` | Insulin on board in units                | Derived from `dose_units`     |
-| `insulin_availability` | `float` | Insulin in plasma                        | Derived from `dose_units`     |
+| `insulin_availability` | `float` | Insulin in plasma (Hovorka model only)   | Derived from `dose_units`     |
 
 !!! note "CGM-Only Datasets"
     CGM-only datasets (e.g., some Type 2 diabetes patients, pre-training scenarios) are supported. The pipeline will skip COB/IOB calculations and set those features to NaN if the source columns are missing.
+
+### Activation Models for IOB and COB
+
+An activation model turns each dose or meal into a curve of how much is still
+on board. `preprocessing_pipeline` and `create_physiological_features` take
+`insulin_model` and `carb_model`; the two feature functions,
+`create_iob_and_ins_availability_cols` and
+`create_cob_and_carb_availability_cols`, take `model`. The default for both is
+`hovorka`, and every dataset loader uses it. An unknown name or a parameter the
+model does not take raises `ValueError`.
+
+```python
+from src.data.physiological.insulin_model.insulin_model import InsulinActivationModel
+from src.data.preprocessing.pipeline import preprocessing_pipeline
+
+# The default: Hovorka for insulin and carbohydrate
+processed = preprocessing_pipeline(patient_id, df)
+
+# A named preset, or explicit parameters in minutes
+loop = InsulinActivationModel("exponential", preset="loop_rapid_acting_adult")
+custom = InsulinActivationModel("exponential", peak_min=60, dia_min=330)
+processed = preprocessing_pipeline(patient_id, df, insulin_model=loop)
+```
+
+Insulin models (`src/data/physiological/insulin_model/`):
+
+| Model | Parameters | Source |
+| ----- | ---------- | ------ |
+| `hovorka` (default) | None. `TMAX = 55` min, `KE = 0.138` per min. | Hovorka 2004 compartment model, solved exactly. A dose is followed until less than 1% is on board (373 minutes). |
+| `bilinear` | `dia_min` (default 180, at least 180). | OpenAPS oref0 `iobCalcBilinear`: activity rises in a line to its peak and falls in a line to the end, 75 and 180 minutes at a 3-hour DIA; other DIAs stretch the curve. IOB is oref0's two quadratics, not the exact integral of that triangle (they differ by up to 0.028 of the dose). |
+| `exponential` | `preset`, or `peak_min` and `dia_min` (`dia_min > 2 * peak_min`); `delay_min` (default 0). | The exponential curve of Loop and OpenAPS (oref0 `iobCalcExponential`, LoopKit `ExponentialInsulinModel`). |
+| `walsh` | `dia_min`: 180, 240, 300 or 360; `delay_min` (default 0). | Fourth-order polynomial fits of John Walsh's IOB curves, from LoopKit `WalshInsulinModel` and GlucoDyn. |
+
+Exponential presets, in minutes:
+
+| `preset` | Peak | DIA | Delay | Source |
+| -------- | ---- | --- | ----- | ------ |
+| `openaps_rapid_acting` | 75 | 300 | 0 | oref0 `rapid-acting` curve (Novolog, Novorapid, Humalog, Apidra) |
+| `openaps_ultra_rapid` | 55 | 300 | 0 | oref0 `ultra-rapid` curve (Fiasp) |
+| `loop_rapid_acting_adult` | 75 | 360 | 10 | LoopKit `rapidActingAdult` |
+| `loop_rapid_acting_child` | 65 | 360 | 10 | LoopKit `rapidActingChild` |
+| `loop_fiasp` | 55 | 360 | 10 | LoopKit `fiasp` |
+| `loop_lyumjev` | 55 | 360 | 10 | LoopKit `lyumjev` |
+| `loop_afrezza` | 29 | 300 | 10 | LoopKit `afrezza` |
+
+There is no `loop_openaps` model: Loop and OpenAPS use the same exponential
+formula and differ only in these parameters, so each is a preset of
+`exponential`. `delay_min` keeps the dose fully on board before the curve
+starts, as Loop does; the peak then falls `delay_min + peak_min` after the dose.
+The formulas, the numbers and links to the sources at a fixed commit are in
+`src/data/physiological/insulin_model/curves.py`.
+
+Things to know when choosing a model:
+
+- `insulin_availability` is plasma insulin, which only the Hovorka model has.
+  With `bilinear`, `exponential` or `walsh` the column is NaN.
+- The curve models end exactly at the DIA (plus the delay). In every kernel
+  `activity[t] = iob[t-1] - iob[t]`, and the activity of a curve model adds up
+  to the whole dose.
+- The bilinear and Walsh curves are used as their sources give them. They are
+  not exact at the ends: the Walsh fits start between 0.993 and 0.9995 of the
+  dose and still hold 0.1% to 0.7% when they are cut to 0 at the DIA, and the
+  bilinear IOB reaches 0 about 5 minutes before a 3-hour DIA. The 5- and 6-hour
+  Walsh fits also rise in their first 10 minutes, by up to 0.0025 of the dose.
+  Activity is never negative, so it is 0 while IOB rises and the kernel's
+  activity adds up to as much as 1.0025 instead of 1.
+- The Walsh fits exist for four DIAs only. Loop also scales them to other DIAs;
+  that is not implemented. Loop's Walsh model waits 10 minutes before the curve
+  starts and GlucoDyn's does not; pass `delay_min=10` for Loop's.
+- These curves are for rapid-acting insulin. `dose_units` holds bolus and
+  rolled-over pump basal; long-acting basal injections need another curve.
+
+Carbohydrate has one model, `hovorka` (two gut compartments with a 40-minute
+time constant, 80% absorbed, followed for 266 minutes).
+
+A dataset loader keeps the defaults; see
+[Activation models and the processed cache](../../cache-system.md#activation-models-and-the-processed-cache)
+before giving a loader a model option.
 
 ### Optional Activity Metrics
 These columns are included when the source records them:

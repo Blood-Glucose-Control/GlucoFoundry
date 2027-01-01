@@ -56,6 +56,14 @@ from typing import Literal
 
 import pandas as pd
 
+from ..physiological.carb_model.carb_model import (
+    DEFAULT_CARB_MODEL,
+    CarbActivationModel,
+)
+from ..physiological.insulin_model.insulin_model import (
+    DEFAULT_INSULIN_MODEL,
+    InsulinActivationModel,
+)
 from .feature_engineering import create_physiological_features
 from .validation import validate_no_legacy_columns, validate_required_columns
 
@@ -83,6 +91,8 @@ def preprocessing_pipeline(
     use_aggregation: bool = False,
     basal_delivery_type: Literal["temp", "automated"] | None = None,
     freq_mins: int | None = None,
+    insulin_model: str | InsulinActivationModel = DEFAULT_INSULIN_MODEL,
+    carb_model: str | CarbActivationModel = DEFAULT_CARB_MODEL,
 ) -> pd.DataFrame:
     """
     Preprocesses patient data through feature engineering pipeline.
@@ -105,6 +115,13 @@ def preprocessing_pipeline(
                             - "automated": Algorithm-driven basal (Control-IQ, Loop, OpenAPS)
         freq_mins: Known sampling interval in minutes for aggregation. If omitted,
                    infer it from consecutive timestamps.
+        insulin_model: Insulin activation model for IOB and insulin availability:
+                       a name ("hovorka", the default, "bilinear", "exponential" or
+                       "walsh") or an InsulinActivationModel carrying parameters.
+        carb_model: Carbohydrate activation model for COB and carb availability:
+                    a name ("hovorka", the default) or a CarbActivationModel.
+                    A loader that passes a model other than the default must
+                    record it in its processed snapshot (see docs/cache-system.md).
 
     Returns:
         pd.DataFrame: Processed DataFrame with original data plus derived features
@@ -113,6 +130,7 @@ def preprocessing_pipeline(
         ValueError: If required columns are missing from the input DataFrame
         ValueError: If use_aggregation is False and the rows are not on a regular grid
         ValueError: If 'rate' column exists but basal_delivery_type is not provided
+        ValueError: If an activation model is not valid
     """
     # TODO: Create an option for both serial and parallel processing of the multipatient files.
     logger.info("==============================")
@@ -139,6 +157,8 @@ def preprocessing_pipeline(
             use_aggregation=use_aggregation,
             basal_delivery_type=basal_delivery_type,
             freq_mins=freq_mins,
+            insulin_model=insulin_model,
+            carb_model=carb_model,
         )
     except Exception as e:
         logger.error(f"Error preprocessing patient {patient_id}: {e}")

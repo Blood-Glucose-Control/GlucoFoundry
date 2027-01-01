@@ -11,6 +11,7 @@ Dataset loaders, the loader registry, caching, preprocessing and demographics.
 | `dataset_configs.py` | Built-in `DatasetConfig` constants and lookup helpers |
 | `cache_manager.py` | Raw and processed cache under `cache/data/<name>/` |
 | `preprocessing/` | Shared cleaning and feature pipeline (`preprocessing_pipeline`) |
+| `physiological/` | Insulin and carbohydrate activation models behind IOB and COB |
 | `demographics.py` | Canonical demographic vocabulary |
 | `utils/patient_id.py` | Patient-ID prefixes and formatting |
 | `versioning/` | Holdout configuration and tracking |

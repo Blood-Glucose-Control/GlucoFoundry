@@ -47,6 +47,83 @@ def test_exponential_kernel_iob_decays_and_activity_integrates():
     assert activity.sum() == pytest.approx(1.0, abs=0.05)
 
 
+def test_exponential_kernel_values_are_unchanged():
+    # Printed from this module before its exponential kernel moved to ``src``
+    # (#216); the feature cache built from the old kernel stays valid.
+    iob, activity = exponential_kernels(75, 300, 5)
+    assert len(iob) == len(activity) == 61
+    np.testing.assert_allclose(
+        iob[[0, 1, 15, 30, 59, 60]],
+        [
+            1.0,
+            0.9974481484496988,
+            0.6726398904581075,
+            0.26811268376309616,
+            0.0001881206703118199,
+            0.0,
+        ],
+        rtol=0,
+        atol=1e-12,
+    )
+    np.testing.assert_allclose(
+        activity[[0, 1, 15, 30, 59, 60]],
+        [
+            0.0,
+            0.002551851550301243,
+            0.03067740764061666,
+            0.021484235244052297,
+            0.0005783113716213428,
+            0.00018812067031170887,
+        ],
+        rtol=0,
+        atol=1e-12,
+    )
+    # The "med" carb variant: the same curve with a 45-minute peak over 3 hours.
+    cob, _ = exponential_kernels(45, 180, 5)
+    assert len(cob) == 37
+    np.testing.assert_allclose(
+        cob[[0, 1, 9, 18, 36]],
+        [1.0, 0.993101032541311, 0.6726398904581075, 0.26811268376309616, 0.0],
+        rtol=0,
+        atol=1e-12,
+    )
+
+
+def test_exponential_kernel_is_the_src_model():
+    from src.data.physiological.insulin_model.insulin_model import (
+        InsulinActivationModel,
+    )
+    from src.data.physiological.insulin_model.insulin_model import (
+        insulin_kernels as src_insulin_kernels,
+    )
+
+    kernels = src_insulin_kernels(
+        InsulinActivationModel("exponential", peak_min=55, dia_min=300), 5
+    )
+    iob, activity = insulin_kernels("exponential", 5, brand="fiasp")
+    assert iob is kernels.iob and activity is kernels.activity
+
+
+def test_exponential_kernel_rejects_a_peak_past_half_the_dia():
+    with pytest.raises(ValueError, match="greater than 2"):
+        exponential_kernels(150, 300, 5)
+
+
+def test_brand_table_is_valid_for_the_exponential_model():
+    from experiments.metabonet_2026.hpo._shared.kinetics import (
+        CARB_ABSORPTION_VARIANTS,
+        INSULIN_BRAND_PARAMS,
+    )
+
+    for peak, dia in [
+        *INSULIN_BRAND_PARAMS.values(),
+        *CARB_ABSORPTION_VARIANTS.values(),
+    ]:
+        iob, activity = exponential_kernels(peak, dia, 5)
+        assert iob[0] == 1.0 and iob[-1] == 0.0
+        assert activity.sum() == pytest.approx(1.0, abs=1e-12)
+
+
 def test_activity_equals_iob_decrement():
     # activity[k] must equal iob[k-1]-iob[k] so IOB and activity are on one
     # consistent scale (what left IOB this interval), for all models.

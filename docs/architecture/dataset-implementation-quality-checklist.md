@@ -134,6 +134,9 @@ src/data/diabetes_datasets/<name>/
   When both `rate` and `dose_units` are present, pass `basal_delivery_type`:
   `"temp"` for explicit-duration basal records (with `basal_duration_mins`),
   or `"automated"` for rates that persist until the next rate-change event.
+  Leave `insulin_model` and `carb_model` at their defaults: the processed
+  snapshot does not record the activation model (see
+  [Activation models and the processed cache](../cache-system.md#activation-models-and-the-processed-cache)).
 - Raise an error when a patient cannot be processed, so a dataset with patients
   missing, or saved without their features, is never cached as complete. To try
   every patient first and name all that failed, use `raise_for_failed_patients`

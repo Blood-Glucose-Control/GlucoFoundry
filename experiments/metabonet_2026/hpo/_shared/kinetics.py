@@ -9,14 +9,20 @@ expensive to recompute per dose, so we exploit the fact that these models are
 **linear in dose**: compute the UNIT-dose response kernel once (cached by model
 + parameters + interval), then obtain the full series by convolving the dose
 timeline with the kernel. This turns O(doses x ODE) into one cached kernel plus
-an FFT-free convolution. The convolution and the activity kernel are shared with
-the ``src`` IOB/COB features (``src.data.physiological.kinetics``).
+an FFT-free convolution. The convolution, the activity kernel and the
+exponential and Hovorka kernels come from the ``src`` IOB/COB features
+(``src.data.physiological``); this module keeps only what is specific to the
+experiment: the brand table, the free-text brand matching, the Wilinska kernel
+and the carb variants.
 
 Models
 ------
 * ``exponential`` — the fast peak-time/DIA model used by real-time AID systems
   (Loop/OpenAPS), with **brand-specific** rapid-acting parameters (Fiasp,
-  Lyumjev, Humalog/Novolog, Apidra, Afrezza, ...).
+  Lyumjev, Humalog/Novolog, Apidra, Afrezza, ...). The curve is the ``src``
+  ``exponential`` insulin activation model; the (peak, DIA) pairs in
+  ``INSULIN_BRAND_PARAMS`` are this experiment's own and are not the ``src``
+  presets.
 * ``hovorka`` — the repository's Hovorka 2004 model; its cached, exact
   unit-dose kernels come from ``src.data.physiological.insulin_model``.
 * ``wilinska`` — the Wilinska 2005 dual-pathway subcutaneous absorption
@@ -36,7 +42,13 @@ from typing import Dict, Tuple
 import numpy as np
 import pandas as pd
 
-from src.data.physiological.insulin_model.insulin_model import hovorka_insulin_kernels
+from src.data.physiological.insulin_model.insulin_model import (
+    InsulinActivationModel,
+    hovorka_insulin_kernels,
+)
+from src.data.physiological.insulin_model.insulin_model import (
+    insulin_kernels as src_insulin_kernels,
+)
 from src.data.physiological.kinetics import activity_from_iob, convolve_dose_series
 
 # Brand-specific rapid-acting insulin parameters: (peak_minutes, DIA_minutes).
@@ -139,34 +151,24 @@ def brand_params(brand: str | None) -> Tuple[float, float]:
     return INSULIN_BRAND_PARAMS.get(canonical, DEFAULT_RAPID)
 
 
-@functools.lru_cache(maxsize=512)
 def exponential_kernels(
     peak_min: float, dia_min: float, interval_mins: int
-) -> Tuple[Tuple[float, ...], Tuple[float, ...]]:
+) -> Tuple[np.ndarray, np.ndarray]:
     """Unit-dose (iob_fraction, activity) kernels for the exponential model.
 
-    Cached; returns tuples so the lru_cache result stays immutable. ``iob`` is
-    the fraction of a unit dose remaining; ``activity`` is the fraction absorbed
-    in each interval (the per-step decrement of ``iob``), which sums to ~1 over
-    the DIA.
-    """
-    if not (0 < peak_min < dia_min / 2):
-        # Model is only defined for peak < DIA/2; clamp to a safe peak.
-        peak_min = min(peak_min, dia_min / 2 - interval_mins)
-    n = int(round(dia_min / interval_mins)) + 1
-    t = np.arange(n, dtype=float) * interval_mins
-    tp, td = float(peak_min), float(dia_min)
-    tau = tp * (1 - tp / td) / (1 - 2 * tp / td)
-    a = 2 * tau / td
-    s = 1 / (1 - a + (1 + a) * np.exp(-td / tau))
+    The kernels are those of the ``src`` ``exponential`` insulin activation
+    model with no delay, which caches them. ``iob`` is the fraction of a unit
+    dose remaining; ``activity`` is the fraction absorbed in each interval (the
+    per-step decrement of ``iob``), which sums to 1 over the DIA.
 
-    iob = 1 - s * (1 - a) * (
-        (t**2 / (tau * td * (1 - a)) - t / tau - 1) * np.exp(-t / tau) + 1
+    Raises:
+        ValueError: If ``dia_min`` is not greater than ``2 * peak_min``.
+    """
+    kernels = src_insulin_kernels(
+        InsulinActivationModel("exponential", peak_min=peak_min, dia_min=dia_min),
+        interval_mins,
     )
-    iob = np.clip(iob, 0.0, 1.0)
-    iob[0] = 1.0
-    activity = activity_from_iob(iob)
-    return tuple(iob.tolist()), tuple(activity.tolist())
+    return kernels.iob, kernels.activity
 
 
 @functools.lru_cache(maxsize=64)
@@ -205,8 +207,7 @@ def insulin_kernels(
     model = model.lower()
     if model == "exponential":
         peak, dia = brand_params(brand)
-        iob, act = exponential_kernels(peak, dia, interval_mins)
-        return np.asarray(iob), np.asarray(act)
+        return exponential_kernels(peak, dia, interval_mins)
     if model == "hovorka":
         kernels = hovorka_insulin_kernels(interval_mins)
         return kernels.iob, kernels.activity
@@ -296,6 +297,6 @@ def add_carb_features(
     """
     for name, (peak_min, dur_min) in CARB_ABSORPTION_VARIANTS.items():
         iob_k, act_k = exponential_kernels(peak_min, dur_min, interval_mins)
-        frame[f"cob_{name}"] = convolve_dose_series(carbs, np.asarray(iob_k))
-        frame[f"carb_activity_{name}"] = convolve_dose_series(carbs, np.asarray(act_k))
+        frame[f"cob_{name}"] = convolve_dose_series(carbs, iob_k)
+        frame[f"carb_activity_{name}"] = convolve_dose_series(carbs, act_k)
     return frame
