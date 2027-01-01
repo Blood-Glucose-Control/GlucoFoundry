@@ -131,9 +131,7 @@ moirai = [
     # (src/models/moirai2/model.py); same floor as the timesfm3 extra.
     "peft>=0.21.0",
 ]
-toto = [
-    "toto-ts",
-]
+# toto is not an extra: see [dependency-groups] below.
 tracking = [
     "mlflow>=2.14",
 ]
@@ -163,6 +161,25 @@ timegrad = [
     "setuptools<81",
     "tabulate",
     "torch",
+    "tqdm",
+]
+# toto-ts 0.2.0 (the latest release) needs exactly pandas 2.2.3, numpy 1.26.4 and
+# torch 2.7.0. This is what Toto and the project's own code need at run time.
+toto = [
+    "toto-ts==0.2.0",
+    "numba",
+    "optuna",
+    # pyarrow>=24 needs numpy 2.
+    "pyarrow>=14.0.0,<24",
+    "pydantic>=2,<3",
+    "pytest",
+    "pytest-mock",
+    "pyyaml",
+    "scikit-learn",
+    "scipy",
+    # lightning imports pkg_resources, which setuptools 81 removed.
+    "setuptools<81",
+    "tabulate",
     "tqdm",
 ]
 

@@ -10,9 +10,10 @@
 #
 # Available models:
 #   - Extras in pyproject.toml, [project.optional-dependencies] (e.g., ttm, sundial, moirai)
-#   - timegrad, which needs Python 3.11 and pandas<2: its packages are under
-#     [dependency-groups] in pyproject.toml, and the project is put on the
-#     environment's path instead of installed.
+#   - timegrad and toto, whose libraries need an older pandas than the project:
+#     their packages are under [dependency-groups] in pyproject.toml, and the
+#     project is put on the environment's path instead of installed. timegrad
+#     also needs Python 3.11.
 #   - AutoGluon-backed model aliases:
 #       autogluon, chronos2, tide, deepar, patchtst, tft, naive_baseline, statistical, gbm
 #     These all resolve to the shared .venvs/autogluon environment.
@@ -63,7 +64,7 @@ esac
 # [dependency-groups], which pip installs without the project's requirements;
 # the repository is put on the environment's path instead.
 case "${DEP_GROUP}" in
-    timegrad) DEP_SECTION="dependency-groups" ;;
+    timegrad|toto) DEP_SECTION="dependency-groups" ;;
     *)        DEP_SECTION="project.optional-dependencies" ;;
 esac
 
