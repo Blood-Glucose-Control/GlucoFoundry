@@ -1,9 +1,26 @@
 # Model environments
 
-Each model family has its own environment, `.venvs/<family>/`, built by
-`scripts/setup_model_env.sh`. The commands that work for every family are in
-[Environment Setup](../../contributing.md#environment-setup). This page covers
-the families that need more than that.
+Model families need conflicting versions of the same packages, such as
+`transformers`. Each family therefore has its own environment, `.venvs/<family>/`,
+next to the core one.
+
+| Task | Environment |
+|---|---|
+| Work on the core or an experiment, build datasets, run the core tests | `.venv` |
+| Train or run a model, or run its tests | `.venvs/<family>` |
+
+```bash
+source scripts/setup_model_env.sh ttm   # builds it the first time, then activates it
+make test-ttm
+deactivate
+```
+
+The script also takes the name of a model that shares an environment, such as
+`chronos2` (`.venvs/autogluon`) or `tsmixer` (`.venvs/darts`).
+
+A family's packages are listed in `pyproject.toml`, under
+`[project.optional-dependencies]`. To add a family, add an entry there and run the
+script with its name. The families below need more than that.
 
 ## TimeGrad
 

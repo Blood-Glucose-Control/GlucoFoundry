@@ -46,7 +46,7 @@ Congratulations! You're ready to start contributing to our project.
 
 ## Pull Requests
 Before opening a PR, run the same checks as CI and resolve any errors. See
-[Running CI checks locally](../contributing.md#running-ci-checks-locally) for the
+[Checks and tests](../contribute/checks.md) for the
 full sequence, including the base branch to use when working from a fork.
 
 ### Run pre-commit
