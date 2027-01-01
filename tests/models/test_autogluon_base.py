@@ -16,10 +16,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
-pytest.importorskip("autogluon.timeseries")
-
-from src.models.base.checkpoint_helpers import CHECKPOINT_PATH_KEY  # noqa: E402
-from src.models.naive_baseline import (  # noqa: E402
+from src.config.schemas.model_configs import MODEL_REGISTRY
+from src.data.preprocessing.gap_handling import build_training_data
+from src.models.base.checkpoint_helpers import CHECKPOINT_PATH_KEY
+from src.models.naive_baseline import (
     NaiveBaselineConfig,
     NaiveBaselineForecaster,
 )
@@ -48,26 +48,61 @@ def _make_flat_df(n_patients=2, n_days=3, include_iob=False):
     return pd.concat(frames, ignore_index=True)
 
 
+def _training_data(flat_df, **settings):
+    return build_training_data(flat_df, min_length=60, **settings)
+
+
 # ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("model_type", ["naive_baseline", "chronos2", "tide"])
+class TestEarlyStoppingData:
+    """The three places that call TimeSeriesPredictor.fit()."""
+
+    @pytest.fixture
+    def fit_arguments(self, model_type, monkeypatch, tmp_path):
+        """What the predictor's fit() is called with, given fit()'s settings."""
+
+        def fit(**settings):
+            seen = {}
+
+            class Predictor:
+                path = str(tmp_path)
+
+                def __init__(self, **kwargs):
+                    pass
+
+                def fit(self, **kwargs):
+                    seen.update(kwargs)
+
+            monkeypatch.setattr("autogluon.timeseries.TimeSeriesPredictor", Predictor)
+            forecaster = MODEL_REGISTRY[model_type].forecaster_class()
+            config = forecaster.config_class(
+                context_length=48, forecast_length=12, **settings
+            )
+            forecaster(config).fit(_make_flat_df(n_patients=4), str(tmp_path))
+            return seen
+
+        return fit
+
+    def test_held_out_participants_are_the_tuning_data(self, fit_arguments):
+        arguments = fit_arguments(early_stopping_participants=0.25)
+
+        def people(frame):
+            return {item.split("_seg_")[0] for item in frame.item_ids}
+
+        assert len(people(arguments["tuning_data"])) == 1
+        assert len(people(arguments["train_data"])) == 3
+        assert not people(arguments["tuning_data"]) & people(arguments["train_data"])
+
+    def test_autogluon_splits_the_series_itself_if_nobody_is(self, fit_arguments):
+        assert "tuning_data" not in fit_arguments(early_stopping_participants=0)
+
+
 class TestAutoGluonBaseModel:
     """Tests for AutoGluonBaseModel via NaiveBaselineForecaster."""
-
-    def test_config_post_init_sets_min_segment_length(self):
-        """min_segment_length defaults to forecast_length when None."""
-        cfg = NaiveBaselineConfig(context_length=512, forecast_length=96)
-        # Default min_segment_length = forecast_length
-        assert cfg.min_segment_length == 96
-
-    def test_config_min_segment_length_explicit(self):
-        """Explicit min_segment_length is respected."""
-        cfg = NaiveBaselineConfig(
-            context_length=512, forecast_length=96, min_segment_length=200
-        )
-        assert cfg.min_segment_length == 200
 
     def test_model_instantiation(self):
         """Model can be instantiated and is initially unfitted."""
@@ -87,11 +122,12 @@ class TestAutoGluonBaseModel:
 
         cfg = NaiveBaselineConfig(context_length=512, forecast_length=96)
         model = NaiveBaselineForecaster(cfg)
-        flat_df = _make_flat_df(n_patients=2, n_days=3)
-        tsdf, _, _ = model._prepare_training_data(flat_df)
-        assert isinstance(tsdf, TimeSeriesDataFrame)
-        # Should have item_ids from patient IDs
-        assert len(tsdf.item_ids) > 0
+        data = _training_data(_make_flat_df(n_patients=3, n_days=3))
+        train, tuning, _ = model._prepare_training_data(data)
+        assert isinstance(train, TimeSeriesDataFrame)
+        assert list(train.item_ids) == [s.series_id for s in data.train]
+        assert isinstance(tuning, TimeSeriesDataFrame)
+        assert list(tuning.item_ids) == [s.series_id for s in data.early_stopping]
 
     def test_prepare_training_data_with_covariate(self):
         """_prepare_training_data preserves covariate columns."""
@@ -101,10 +137,11 @@ class TestAutoGluonBaseModel:
             context_length=512, forecast_length=96, covariate_cols=["iob"]
         )
         model = NaiveBaselineForecaster(cfg)
-        flat_df = _make_flat_df(n_patients=2, n_days=3, include_iob=True)
-        tsdf, _, _ = model._prepare_training_data(flat_df)
-        assert isinstance(tsdf, TimeSeriesDataFrame)
-        assert "iob" in tsdf.columns
+        data = _training_data(_make_flat_df(n_patients=2, n_days=3, include_iob=True))
+        train, tuning, _ = model._prepare_training_data(data)
+        assert isinstance(train, TimeSeriesDataFrame)
+        assert "iob" in train.columns
+        assert "iob" in tuning.columns
 
     def test_save_load_roundtrip(self):
         """_save_checkpoint and _load_checkpoint round-trip without errors."""
@@ -115,8 +152,8 @@ class TestAutoGluonBaseModel:
         )
         model = NaiveBaselineForecaster(cfg)
 
-        flat_df = _make_flat_df(n_patients=2, n_days=3)
-        tsdf, _, _ = model._prepare_training_data(flat_df)
+        data = _training_data(_make_flat_df(n_patients=2, n_days=3))
+        tsdf, _, _ = model._prepare_training_data(data)
 
         with tempfile.TemporaryDirectory() as tmpdir:
             # Manually fit a predictor so we have something to save

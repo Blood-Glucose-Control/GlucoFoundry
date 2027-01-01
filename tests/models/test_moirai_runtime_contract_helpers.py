@@ -10,9 +10,6 @@ import pandas as pd
 import pytest
 import torch
 
-pytest.importorskip("gluonts")
-pytest.importorskip("uni2ts")
-
 
 def _stub_initialize_model(self):
     self.model = SimpleNamespace(module=SimpleNamespace(patch_sizes=[4, 8]))
@@ -65,23 +62,33 @@ def _build_known_future_forecaster(monkeypatch) -> Any:
     )
 
 
+def _series(**columns: Any) -> Any:
+    """The six steps of one participant, as fit() hands them to the model."""
+    from src.data.preprocessing.gap_handling import build_training_data
+
+    frame = pd.DataFrame(
+        {
+            "patient_id": "p1",
+            "datetime": pd.date_range("2024-01-01", periods=6, freq="5min"),
+            "bg_mM": [5.0, 5.5, 6.0, 6.5, 6.8, 7.1],
+            **columns,
+        }
+    )
+    data = build_training_data(frame, min_length=6, early_stopping_participants=0)
+    return data.train
+
+
 def test_prepare_training_tensors_builds_full_window_known_future_covariates(
     monkeypatch,
 ):
     model = _build_known_future_forecaster(monkeypatch)
 
-    index = pd.date_range("2024-01-01", periods=6, freq="5min")
-    frame = pd.DataFrame(
-        {
-            "patient_id": ["p1"] * 6,
-            "datetime": index,
-            "bg_mM": [5.0, 5.5, 6.0, 6.5, 6.8, 7.1],
-            "iob": [0.1, 0.2, 0.3, 0.4, 0.5, 0.6],
-            "total_insulin": [1.0, 0.0, 0.0, 2.0, 0.0, 0.0],
-        }
+    tensors = model._prepare_training_tensors(
+        _series(
+            iob=[0.1, 0.2, 0.3, 0.4, 0.5, 0.6],
+            total_insulin=[1.0, 0.0, 0.0, 2.0, 0.0, 0.0],
+        )
     )
-
-    tensors = model._prepare_training_tensors(frame)
 
     past_covariates = tensors[6]
     known_covariates = tensors[8]
@@ -101,26 +108,34 @@ def test_prepare_training_tensors_builds_full_window_known_future_covariates(
     )
 
 
-def test_prepare_training_tensors_normalizes_dict_and_list_episode_inputs(monkeypatch):
-    model = _build_forecaster(monkeypatch)
+def test_a_missing_covariate_is_masked_not_read_as_zero(monkeypatch):
+    model = _build_known_future_forecaster(monkeypatch)
 
-    episode = {
-        "context_df": pd.DataFrame(
-            {
-                "bg_mM": [5.0, 5.5, 6.0, 6.5],
-                "iob": [0.1, 0.2, 0.3, 0.4],
-            }
-        ),
-        "target_bg": np.array([6.8, 7.1], dtype=np.float32),
-    }
+    tensors = model._prepare_training_tensors(
+        _series(
+            iob=[0.1, np.nan, 0.3, 0.4, 0.5, 0.6],
+            total_insulin=[1.0, 0.0, 0.0, 2.0, np.nan, 0.0],
+        )
+    )
 
-    list_tensors = model._prepare_training_tensors([episode])
-    dict_tensors = model._prepare_training_tensors({"p1": [episode]})
+    assert tensors[7][0, :, 0].tolist() == [True, False, True, True]
+    assert tensors[9][0, :, 0].tolist() == [True, True, True, True, False, True]
 
-    torch.testing.assert_close(list_tensors[0], dict_tensors[0])
-    torch.testing.assert_close(list_tensors[1], dict_tensors[1])
-    assert list_tensors[6] is not None and dict_tensors[6] is not None
-    torch.testing.assert_close(list_tensors[6], dict_tensors[6])
+
+def test_an_absent_covariate_column_is_an_error(monkeypatch):
+    model = _build_known_future_forecaster(monkeypatch)
+
+    with pytest.raises(ValueError, match="total_insulin"):
+        model._prepare_training_tensors(_series(iob=0.1))
+
+
+def test_the_data_config_no_longer_splits_the_data():
+    """fit() holds participants out, by early_stopping_participants."""
+    from src.models.moirai.config import MoiraiConfig, MoiraiDataConfig
+
+    with pytest.raises(TypeError, match="split_config"):
+        MoiraiDataConfig(split_config={"train": 1.0})
+    assert "split_config" not in MoiraiConfig().to_dict()["data_config"]
 
 
 def test_prepare_training_data_builds_patched_loader_from_tensor_contract(monkeypatch):
@@ -189,7 +204,9 @@ def test_prepare_training_data_builds_patched_loader_from_tensor_contract(monkey
     )
     monkeypatch.setattr(model, "_prepare_training_tensors", lambda _: fake_tensors)
 
-    loader, val_loader, test_loader = model._prepare_training_data(train_data=[])
+    loader, val_loader, test_loader = model._prepare_training_data(
+        SimpleNamespace(train=[])
+    )
 
     assert val_loader is None
     assert test_loader is None

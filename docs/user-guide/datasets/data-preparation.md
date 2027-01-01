@@ -20,7 +20,8 @@ Our benchmark pipeline was originally built on the Kaggle Bristol Type 1 Diabete
 ## Important Implementation Notes
 - The `datetime` column serves as the index for data manipulation
 - While models focus on row relationships rather than timestamps, maintaining consistent intervals is crucial
-- Missing data must be either filled or imputed to ensure data quality
+- Leave missing glucose missing. `fit()` fills gaps of up to 45 minutes with a straight line and splits the record at
+  longer ones, the same way for every model
 - These requirements apply across all supported datasets
 
 ## Glucose units

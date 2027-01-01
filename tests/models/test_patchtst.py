@@ -7,11 +7,7 @@ Run:
     .venvs/autogluon/bin/python -m pytest tests/models/test_patchtst.py -v
 """
 
-import pytest
-
-pytest.importorskip("autogluon.timeseries")
-
-from src.models.patchtst import PatchTSTConfig, PatchTSTForecaster  # noqa: E402
+from src.models.patchtst import PatchTSTConfig, PatchTSTForecaster
 
 
 class TestPatchTSTConfig:
@@ -39,14 +35,6 @@ class TestPatchTSTConfig:
         hp = cfg.get_autogluon_hyperparameters()
         assert hp["PatchTST"]["d_model"] == 64
         assert hp["PatchTST"]["nhead"] == 8
-
-    def test_default_min_segment_length(self):
-        cfg = PatchTSTConfig(context_length=512, forecast_length=96)
-        assert cfg.min_segment_length == 512 + 96
-
-    def test_explicit_min_segment_length(self):
-        cfg = PatchTSTConfig(min_segment_length=400)
-        assert cfg.min_segment_length == 400
 
 
 class TestPatchTSTForecaster:

@@ -146,14 +146,23 @@ class TestUplift:
         assert lenient.skipped.empty
         assert lenient.uplift["coverage"].iloc[0] == 0.5
 
-    def test_missing_coverage_record(self, tmp_path):
-        runs = [
-            _write_run(tmp_path, "g"),
-            _write_run(
-                tmp_path, "c", input_set="iob", covariates=["iob"], present=False
-            ),
-        ]
-        assert _report(runs).skipped.iloc[0]["reason"] == "no_coverage_record"
+    def test_a_run_without_covariates_present_stops_the_report(self, tmp_path):
+        # The evaluation always writes the column, in the glucose arm too.
+        for arm, input_set, covariates in (("g", "glucose", []), ("c", "iob", ["iob"])):
+            root = tmp_path / arm
+            runs = [
+                _write_run(root, "g", present=False if arm == "g" else None),
+                _write_run(
+                    root,
+                    "c",
+                    input_set="iob",
+                    covariates=["iob"],
+                    present=False if arm == "c" else None,
+                ),
+            ]
+            with pytest.raises(OldRunError, match="covariates_present") as error:
+                _report(runs)
+            assert str(root / arm) in str(error.value)
 
     def test_runs_without_finite_steps_are_skipped_before_ranking(self, tmp_path):
         # Three glucose-only models on two datasets would be ranked; one run
@@ -227,7 +236,8 @@ class TestUplift:
         assert row["reason"] == "low_coverage"
         assert "iob, cob" in row["detail"]
 
-    def test_older_runs_fall_back_to_requested_covariates(self, tmp_path):
+    def test_a_run_without_configured_covariates_stops_the_report(self, tmp_path):
+        # The requested and effective covariates are not read in their place.
         run = _write_run(
             tmp_path,
             "c",
@@ -241,8 +251,9 @@ class TestUplift:
         summary["requested_covariates"] = ["iob", "cob"]
         summary["effective_covariates"] = ["iob"]
         summary_path.write_text(json.dumps(summary))
-        report = _report([_write_run(tmp_path, "g"), run])
-        assert report.skipped.iloc[0]["reason"] == "low_coverage"
+        with pytest.raises(OldRunError, match="configured_covariates") as error:
+            _report([_write_run(tmp_path, "g"), run])
+        assert str(run) in str(error.value)
 
     def test_mismatched_runs_are_never_paired(self, tmp_path):
         runs = [
@@ -354,7 +365,7 @@ def test_covariate_coverage():
     frame = pd.DataFrame({"covariates_present": ["iob,cob", "iob", "", None]})
     assert covariate_coverage(frame, ["iob"]) == 0.5
     assert covariate_coverage(frame, ["iob", "cob"]) == 0.25
-    assert np.isnan(covariate_coverage(pd.DataFrame({"x": [1]}), ["iob"]))
+    assert np.isnan(covariate_coverage(frame.iloc[:0], ["iob"]))
 
 
 SPEC: Dict[str, Any] = {

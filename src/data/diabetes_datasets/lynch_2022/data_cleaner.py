@@ -5,11 +5,10 @@
 Data cleaning utilities for the Lynch 2022 IOBP2 RCT dataset.
 - load SAS tables
 - standardize to the common schema
-- run preprocessing for train/test flows
+- run the preprocessing pipeline for each patient
 """
 
 import logging
-from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
@@ -17,14 +16,7 @@ import pandas as pd
 
 from ....utils.unit import mg_dl_to_mmol_l
 from ...cache_manager import get_cache_manager
-from ...physiological.carb_model.carb_model import (
-    create_cob_and_carb_availability_cols,
-)
-from ...physiological.insulin_model.insulin_model import (
-    create_iob_and_ins_availability_cols,
-)
 from ...preprocessing.pipeline import preprocessing_pipeline
-from ...preprocessing.sampling import ensure_regular_time_intervals
 from ...utils.patient_id import format_patient_id
 
 logger = logging.getLogger(__name__)
@@ -32,6 +24,7 @@ logger = logging.getLogger(__name__)
 _RAW_TXT_FILENAMES = {
     "ilet": "IOBP2DeviceiLet.txt",
     "demo": "IOBP2DiabScreening.txt",
+    "roster": "IOBP2PtRoster.txt",
 }
 
 # The iLet columns the cleaner uses; the file has 26 and 8.6M rows.
@@ -109,6 +102,12 @@ def load_lynch2022_raw_dataset(base_dir: Path) -> pd.DataFrame:
         base_dir / _RAW_TXT_FILENAMES["demo"], sep="|", low_memory=False
     )
 
+    roster = pd.read_csv(
+        base_dir / _RAW_TXT_FILENAMES["roster"],
+        sep="|",
+        usecols=["PtID", "AgeAsofEnrollDt"],
+    )
+
     logger.info("Loaded iLet data with shape %s", ilet_data.shape)
     logger.info("Loaded Demographics data with shape %s", demo_data.shape)
 
@@ -148,8 +147,10 @@ def load_lynch2022_raw_dataset(base_dir: Path) -> pd.DataFrame:
     ins_binned = ins_all.groupby(["PtID", "_bin"], as_index=False)["dose_units"].sum()
 
     # Merge aggregated insulin onto CGM rows by 5-min bin, then keep one CGM row per
-    # (patient, bin) so the pipeline's aggregation does not re-sum the doses.
+    # (patient, bin) so the pipeline's aggregation does not re-sum the doses. That
+    # row holds the mean of the bin's readings, as in the pipeline.
     cgm_rows["_bin"] = cgm_rows["DeviceDtTm"].dt.round("5min")
+    cgm_rows["CGMVal"] = cgm_rows.groupby(["PtID", "_bin"])["CGMVal"].transform("mean")
     cgm_rows = (
         cgm_rows.drop(
             columns=["BasalDelivPrev", "BolusDelivPrev", "MealBolusDelivPrev"],
@@ -199,6 +200,14 @@ def load_lynch2022_raw_dataset(base_dir: Path) -> pd.DataFrame:
         demo_subset.rename(columns={"PtID": "id"}),
         on="id",
         how="left",
+    )
+
+    # Age at enrollment, in whole years
+    out = out.merge(
+        roster.rename(columns={"PtID": "id", "AgeAsofEnrollDt": "age_years"}),
+        on="id",
+        how="left",
+        validate="many_to_one",
     )
 
     rename_dict = {}
@@ -298,6 +307,7 @@ def clean_lynch2022_train_data(raw_data: pd.DataFrame) -> pd.DataFrame:
         "calories",
         "activity",
         "msg_type",
+        "age_years",
         "age_at_diagnosis",
         "sex",
         "insulinModality",
@@ -322,21 +332,6 @@ def clean_lynch2022_train_data(raw_data: pd.DataFrame) -> pd.DataFrame:
 def clean_dataset_data(raw_data: pd.DataFrame) -> pd.DataFrame:
     """Canonical cleaner helper name for Lynch 2022 raw inputs."""
     return clean_lynch2022_train_data(raw_data)
-
-
-def clean_lynch2022_test_data(
-    raw_data: pd.DataFrame,
-) -> dict[str, dict[str, pd.DataFrame]]:
-    """
-    Create a simple test-style nested structure: one instance per patient.
-    """
-    cleaned = clean_lynch2022_train_data(raw_data)
-    patient_groups = defaultdict(dict)
-    for idx, (patient_id, group) in enumerate(cleaned.groupby("patient_id"), start=1):
-        instance_id = f"instance_{idx:03d}"
-        patient_groups[patient_id][instance_id] = group.reset_index(drop=True)
-    logger.info("Prepared Lynch test-style data for %d patients", len(patient_groups))
-    return patient_groups
 
 
 def process_single_patient_data(
@@ -367,44 +362,3 @@ def process_single_patient_data(
 
     processed_data = preprocessing_pipeline(patient_id, data_copy, use_aggregation=True)
     return patient_id, processed_data
-
-
-def process_patient_prediction_instances(
-    patient_item: tuple,
-    base_cache_path: Path,
-    save_individual_files: bool = False,
-) -> tuple[str, dict[str, pd.DataFrame]]:
-    """
-    Process Lynch test-style data per patient into regular intervals with COB/IOB.
-    """
-    pid, patient_data = patient_item
-    processed_rows = {}
-
-    patient_cache_dir = None
-    if save_individual_files:
-        patient_cache_dir = Path(base_cache_path) / pid
-        patient_cache_dir.mkdir(parents=True, exist_ok=True)
-
-    for instance_id, instance_df in patient_data.items():
-        logger.info(f"Processing Lynch patient {pid}, instance {instance_id}")
-        instance_copy = instance_df.copy()
-        instance_copy["datetime"] = pd.to_datetime(
-            instance_copy["datetime"], errors="coerce"
-        )
-        instance_copy = (
-            instance_copy.dropna(subset=["datetime"])
-            .set_index("datetime", drop=True)
-            .sort_index()
-        )
-
-        instance_copy, freq = ensure_regular_time_intervals(instance_copy)
-        instance_copy = instance_copy.pipe(
-            create_cob_and_carb_availability_cols, freq
-        ).pipe(create_iob_and_ins_availability_cols, freq)
-
-        if patient_cache_dir is not None:
-            instance_copy.to_csv(patient_cache_dir / f"{instance_id}.csv")
-
-        processed_rows[instance_id] = instance_copy
-
-    return pid, processed_rows

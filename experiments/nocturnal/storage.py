@@ -7,23 +7,29 @@ Splits the monolithic nocturnal_results.json into three purpose-built tiers:
 
   Tier 1 — ``results_summary.json``: Overall scalar metrics + run metadata
       (including ``input_set``, ``requested_covariates``,
-      ``effective_covariates`` and per-covariate ``covariate_coverage``).
+      ``effective_covariates``, per-covariate ``covariate_coverage`` and
+      ``episode_imputation_threshold_mins``, the longest glucose gap filled in a
+      scored night).
       Used by the summarizer for leaderboard CSV and quick comparisons.
 
   Tier 2 — ``episodes.parquet``: One row per episode with scalar metrics only
       (no arrays), including ``episode_id`` matching ``forecasts.npz`` and the
       glucose state at forecast start (``context_last_bg`` in the stored glucose
       unit, ``context_roc`` as its 30-minute least-squares slope per minute;
-      ``NaN`` when unavailable, absent in older runs), and
-      ``covariates_present``: the requested covariates with data in the
-      episode's model context, comma-separated (absent in older runs).
+      ``NaN`` when unavailable), ``covariates_present``: the requested
+      covariates with data in the episode's model context, comma-separated
+      (an empty string when there are none), and ``quiet_night``: the sleep
+      evidence for the night (null when the data has no insulin to classify
+      it, or the evaluation was not given ``sleep_evidence``). A run that
+      scored no episode writes a table with no columns.
       Supports per-patient breakdowns, box plots, distributional analysis.
       ~1 MB per 5000 episodes.
 
-  Tier 3 — ``forecasts.npz``: Compressed raw quantile forecast arrays.
-      Written only for probabilistic runs. Enables post-hoc PIT histograms,
-      reliability diagrams, and re-calibration without re-running the model.
-      ~6 MB per run.
+  Tier 3 — ``forecasts.npz``: Compressed point forecasts, actuals and
+      ``episode_ids``, written for every run that scored an episode, plus the
+      raw quantile forecast arrays (empty for a deterministic run). Enables
+      post-hoc PIT histograms, reliability diagrams, and re-calibration without
+      re-running the model. ~6 MB per run.
 
   Sidecar — ``demographics.parquet``: One row per episode (keyed by
       ``patient_id`` + ``anchor``, joinable 1:1 with ``episodes.parquet``) with
@@ -144,6 +150,7 @@ def _write_tier1(
         "overall_rmse",
         "mean_discontinuity",
         "total_episodes",
+        "episode_imputation_threshold_mins",
         "overall_wql",
         "overall_brier",
         "overall_mace",

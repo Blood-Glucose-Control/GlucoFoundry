@@ -74,8 +74,9 @@ def _write_run(
         "anchor": anchors,
         "rmse": np.sqrt(np.mean(np.nan_to_num(err * err), axis=1)),
     }
-    if context is not None:
-        episodes["context_last_bg"], episodes["context_roc"] = context
+    # The evaluation always writes both columns, NaN when it has no value.
+    unknown = [float("nan")] * len(episode_ids)
+    episodes["context_last_bg"], episodes["context_roc"] = context or (unknown, unknown)
     pd.DataFrame(episodes).to_parquet(run_dir / "episodes.parquet", index=False)
     if demographics is not None:
         pd.DataFrame(

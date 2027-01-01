@@ -125,20 +125,46 @@ src/data/diabetes_datasets/<name>/
   `<prefix>_<number>`, unless the source already provides stable, namespaced
   IDs (a documented exemption in the contract suite).
 - Pass each patient through `preprocessing_pipeline`
-  (`src/data/preprocessing/pipeline.py`). It validates the required columns,
-  puts the series on a regular time grid and derives carbohydrate and insulin
-  features (`cob`, `iob`, and their availability curves). Missing optional
-  inputs are allowed; CGM-only datasets get NaN for the derived features.
+  (`src/data/preprocessing/pipeline.py`). It validates the required columns and
+  derives carbohydrate and insulin features (`cob`, `iob`, and their
+  availability curves). Missing optional inputs are allowed; CGM-only datasets
+  get NaN for the derived features. With `use_aggregation=True` it first puts
+  the rows on a regular time grid and combines those that share a step. Without
+  it, the cleaner must have built the grid: irregular rows are an error.
   When both `rate` and `dose_units` are present, pass `basal_delivery_type`:
   `"temp"` for explicit-duration basal records (with `basal_duration_mins`),
   or `"automated"` for rates that persist until the next rate-change event.
   Leave `insulin_model` and `carb_model` at their defaults: the processed
   snapshot does not record the activation model (see
   [Activation models and the processed cache](../cache-system.md#activation-models-and-the-processed-cache)).
-- Raise an error when no patient can be processed, so an empty result is
-  never cached.
+- Raise an error when a patient cannot be processed, so a dataset with patients
+  missing, or saved without their features, is never cached as complete. To try
+  every patient first and name all that failed, use `raise_for_failed_patients`
+  (`src/data/utils/patient_failures.py`).
 - Document the native sampling interval and any resampling or sensor-selection
   choice in the README.
+
+### Participants and columns
+
+- **Follow the published study's exclusions.** If the study left participants out
+  of its analysis, for health criteria, data quality or too little data, the
+  loader leaves them out too. Check the result against the paper's participant
+  counts. Don't add a rule that only one experiment needs, such as a minimum
+  number of nights; that belongs in the experiment.
+- **Exclude what the source can't explain.** When source data is wrong and the
+  source's own documentation doesn't say how to correct it, leave the affected
+  participants out. Don't apply a correction based on a guess. Report the problem
+  to the dataset's authors, and look again when they publish a new version.
+- **Record every exclusion.** List the participants in one constant,
+  `EXCLUDED_PARTICIPANTS`, in `data_cleaner.py`. Say in the README who is left out,
+  why, and how they were identified.
+- **Load every usable signal the source has,** not glucose alone: insulin, meals,
+  activity, sleep, meter readings, lab results and participant attributes. If a
+  signal has no canonical column name, propose one in the issue, because other
+  datasets will follow it. List in the README what the loader leaves out and why.
+- **Don't add a script for one dataset to `scripts/`.** That folder is for tools
+  that work across datasets. Evidence for a cleaning decision goes in the README or
+  the pull request description.
 
 ## 4) Demographics
 
@@ -190,6 +216,8 @@ reference example.
   - the loader: process, cache and reload with `use_cached=True`, using a
     `CacheManager(cache_root=<tmp_path>)` patched into the loader module.
 - Tests must not need network access or the real dataset.
+- Optional: if BabelBetes covers the study, compare the loader's real output with
+  it. See [Compare a loader with BabelBetes](../user-guide/datasets/babelbetes-comparison.md).
 - The contract suite (§9) covers the new dataset automatically once its
   `register.py` exists.
 
@@ -207,6 +235,8 @@ reference example.
 - [ ] Package layout and `register.py` follow §2; `DatasetConfig` and the
       patient-ID prefix added.
 - [ ] Loader follows the `DatasetBase` and output contract in §3.
+- [ ] Exclusions follow the published study and are recorded in the README; every
+      usable signal is loaded, or listed there as left out.
 - [ ] Demographics mapped onto the canonical vocabulary, or documented as
       unavailable.
 - [ ] README has the required sections (§5).

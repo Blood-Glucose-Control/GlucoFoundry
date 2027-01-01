@@ -23,4 +23,3 @@ time_col: datetime
 interval_mins: 5
 eval_metric: WQL
 enable_ensemble: false
-imputation_threshold_mins: 45

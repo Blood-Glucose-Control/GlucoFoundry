@@ -4,7 +4,7 @@
 """
 Data preprocessing module for nocturnal hypo-glycemic forecasting.
 
-Includes data cleaning, feature engineering, and imputation.
+Includes data cleaning, feature engineering, and gap handling.
 
 Note: Holdout configuration modules have been moved to src.data.versioning
 """

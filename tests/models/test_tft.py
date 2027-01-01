@@ -7,11 +7,7 @@ Run:
     .venvs/autogluon/bin/python -m pytest tests/models/test_tft.py -v
 """
 
-import pytest
-
-pytest.importorskip("autogluon.timeseries")
-
-from src.models.tft import TFTConfig, TFTForecaster  # noqa: E402
+from src.models.tft import TFTConfig, TFTForecaster
 
 
 class TestTFTConfig:
@@ -42,14 +38,6 @@ class TestTFTConfig:
             hp["TemporalFusionTransformer"]["trainer_kwargs"]["gradient_clip_val"]
             == 2.0
         )
-
-    def test_default_min_segment_length(self):
-        cfg = TFTConfig(context_length=512, forecast_length=96)
-        assert cfg.min_segment_length == 512 + 96
-
-    def test_explicit_min_segment_length(self):
-        cfg = TFTConfig(min_segment_length=500)
-        assert cfg.min_segment_length == 500
 
 
 class TestTFTForecaster:

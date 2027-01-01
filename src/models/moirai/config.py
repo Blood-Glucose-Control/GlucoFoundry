@@ -43,22 +43,15 @@ class MoiraiDataConfig:
     models, particularly for blood glucose forecasting applications.
 
     Attributes:
-        split_config: Dictionary defining train/val/test split ratios.
-            Must sum to 1.0. Example: {"train": 0.7, "val": 0.2, "test": 0.1}.
         num_input_channels: Number of input feature channels.
         num_output_channels: Number of output prediction channels.
         prediction_filter_length: Optional filter length for predictions.
             If None, uses full forecast_length.
     """
 
-    split_config: Dict[str, float] | None = None
     num_input_channels: int = 5
     num_output_channels: int = 1
     prediction_filter_length: Optional[int] = None
-
-    def __post_init__(self):
-        if self.split_config is None:
-            self.split_config = {"train": 0.7, "val": 0.2, "test": 0.1}
 
 
 class MoiraiConfig(ModelConfig):
@@ -89,8 +82,6 @@ class MoiraiConfig(ModelConfig):
             ``"head_only"`` (only train the output projection head).
 
         --- Data helpers ---
-        interval_mins: CGM sampling interval in minutes (5 for BrisT1D).
-        target_col: Name of the target blood-glucose column.
         covariate_cols: Ordered list of covariate column names matching
             ``past_covariate_dim`` (e.g. ``["iob", "cob"]``).
 
@@ -125,8 +116,6 @@ class MoiraiConfig(ModelConfig):
             "beta2",
             "min_mask_ratio",
             "max_mask_ratio",
-            "interval_mins",
-            "target_col",
             "covariate_cols",
             "known_covariate_cols",
             "d_model",
@@ -167,8 +156,6 @@ class MoiraiConfig(ModelConfig):
         self.max_mask_ratio: float = kwargs.get("max_mask_ratio", 0.5)
 
         # Data helpers
-        self.interval_mins: int = kwargs.get("interval_mins", 5)
-        self.target_col: str = kwargs.get("target_col", "bg_mM")
         self.covariate_cols: List[str] = kwargs.get("covariate_cols", [])
         # Ordered known-future covariate column names (len == known_covariate_dim).
         self.known_covariate_cols: List[str] = kwargs.get("known_covariate_cols", [])
@@ -207,7 +194,6 @@ class MoiraiConfig(ModelConfig):
         data_config_dict = {}
         if hasattr(self, "data_config") and self.data_config:
             data_config_dict = {
-                "split_config": self.data_config.split_config,
                 "num_input_channels": self.data_config.num_input_channels,
                 "num_output_channels": self.data_config.num_output_channels,
                 "prediction_filter_length": self.data_config.prediction_filter_length,
@@ -225,8 +211,6 @@ class MoiraiConfig(ModelConfig):
                 "beta2": self.beta2,
                 "min_mask_ratio": self.min_mask_ratio,
                 "max_mask_ratio": self.max_mask_ratio,
-                "interval_mins": self.interval_mins,
-                "target_col": self.target_col,
                 "covariate_cols": self.covariate_cols,
                 "known_covariate_cols": self.known_covariate_cols,
                 "d_model": self.d_model,

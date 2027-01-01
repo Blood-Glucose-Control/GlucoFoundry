@@ -45,7 +45,6 @@ dependencies = [
     "scikit-learn>=1.4",
     "scipy>=1.10",
     "sqlalchemy",
-    "sktime",
     "tabulate",
     "torch",
     "transformers",
@@ -71,7 +70,7 @@ Issues = "https://github.com/Blood-Glucose-Control/GlucoFoundry/issues"
 
 [project.optional-dependencies]
 ttm = [
-    "granite-tsfm[notebooks] @ git+https://github.com/ibm-granite/granite-tsfm.git@v0.3.3",
+    "granite-tsfm[notebooks] @ git+https://github.com/ibm-granite/granite-tsfm.git@v0.3.4",
     "transformers[torch]==4.56.0",
 ]
 sundial = [
@@ -91,12 +90,7 @@ autogluon = [
     "datasets>=2.14,<5",
     "pyarrow>=14.0.0,<21",
 ]
-timegrad = [
-    "pytorchts",
-    "gluonts>=0.14.0,<0.15.0",
-    "lightning>=2.0",
-    "pydantic>=2,<3",
-]
+# timegrad is not an extra: see [dependency-groups] below.
 moment = [
     "momentfm",
 ]
@@ -133,6 +127,9 @@ moirai = [
     # below that boundary (the publication venv runs pyarrow 23.0.1 with numpy
     # 1.26; datasets only needs pyarrow>=12).
     "pyarrow>=14.0.0,<24",
+    # LoRA adapters for Moirai 2 and Moirai-MoE fine-tuning
+    # (src/models/moirai2/model.py); same floor as the timesfm3 extra.
+    "peft>=0.21.0",
 ]
 toto = [
     "toto-ts",
@@ -140,8 +137,33 @@ toto = [
 tracking = [
     "mlflow>=2.14",
 ]
-dev = [
-    "babelbetes>=0.2.3",
+
+# Models the project itself cannot be installed alongside. An extra always brings
+# in the project's own requirements; a dependency group does not. Build the
+# environment with `source scripts/setup_model_env.sh <model>`, which puts the
+# repository on its path instead of installing it.
+[dependency-groups]
+# pytorchts 0.6.0 (2022, the latest release) needs pandas<2 and numpy<2, so
+# Python 3.11. This is what TimeGrad and the project's own code need at run time.
+timegrad = [
+    "pytorchts==0.6.0",
+    "gluonts>=0.14.0,<0.15.0",
+    "lightning>=2.0",
+    "numba",
+    "optuna",
+    # pyarrow>=24 needs numpy 2; pytorchts holds numpy at 1.26.
+    "pyarrow>=14.0.0,<24",
+    "pydantic>=2,<3",
+    "pytest",
+    "pytest-mock",
+    "pyyaml",
+    "scikit-learn",
+    "scipy",
+    # pytorchts imports pkg_resources, which setuptools 81 removed.
+    "setuptools<81",
+    "tabulate",
+    "torch",
+    "tqdm",
 ]
 
 [tool.setuptools.packages.find]

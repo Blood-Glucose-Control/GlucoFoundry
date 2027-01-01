@@ -7,11 +7,7 @@ Run:
     .venvs/autogluon/bin/python -m pytest tests/models/test_deepar.py -v
 """
 
-import pytest
-
-pytest.importorskip("autogluon.timeseries")
-
-from src.models.deepar import DeepARConfig, DeepARForecaster  # noqa: E402
+from src.models.deepar import DeepARConfig, DeepARForecaster
 
 
 class TestDeepARConfig:
@@ -36,14 +32,6 @@ class TestDeepARConfig:
         cfg = DeepARConfig(gradient_clip_val=5.0)
         hp = cfg.get_autogluon_hyperparameters()
         assert hp["DeepAR"]["trainer_kwargs"]["gradient_clip_val"] == 5.0
-
-    def test_default_min_segment_length_set_by_post_init(self):
-        cfg = DeepARConfig(context_length=512, forecast_length=96)
-        assert cfg.min_segment_length == 512 + 96
-
-    def test_explicit_min_segment_length(self):
-        cfg = DeepARConfig(min_segment_length=300)
-        assert cfg.min_segment_length == 300
 
 
 class TestDeepARForecaster:

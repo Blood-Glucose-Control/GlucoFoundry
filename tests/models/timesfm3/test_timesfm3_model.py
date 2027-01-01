@@ -1,8 +1,8 @@
 """Runtime smoke tests for TimesFM 3.0 zero-shot inference and LoRA fine-tuning.
 
-These tests require the ``timesfm3`` + ``peft`` runtime and a downloadable
-pretrained checkpoint, so they are skipped (via ``importorskip``) in the shared
-``.venv``. Run them in ``.venvs/timesfm3`` (see ``make test-timesfm3``).
+These tests require the ``timesfm3`` + ``peft`` runtime and download the
+pretrained checkpoint (about 1.3 GB), so they are marked ``slow`` and run only in
+``.venvs/timesfm3`` (see ``make test-timesfm3``).
 
 The covariate path dispatches through a Triton ``bmm`` override; set
 ``TORCH_DISABLE_NATIVE_JIT=1`` before importing torch on hosts without CUDA/Python
@@ -19,9 +19,6 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 import pytest  # noqa: E402
 
-pytest.importorskip("timesfm3")
-pytest.importorskip("peft")
-
 from src.models.timesfm3 import TimesFM3Config, TimesFM3Forecaster  # noqa: E402
 
 # Small context/horizon keep the smoke fast while exercising the real model.
@@ -36,7 +33,6 @@ def _make_config(**overrides) -> TimesFM3Config:
         covariate_cols=["iob"],
         num_epochs=2,
         batch_size=8,
-        val_fraction=0.25,
         early_stopping_patience=0,  # run both epochs for the smoke
     )
     params.update(overrides)
@@ -44,14 +40,22 @@ def _make_config(**overrides) -> TimesFM3Config:
 
 
 def _synthetic_frame(n_rows: int, seed: int = 0) -> pd.DataFrame:
-    """Build a CGM-like series (bg_mM) with a past-only IOB covariate."""
+    """Build one participant's record (bg_mM) with a past-only IOB covariate."""
     rng = np.random.default_rng(seed)
     t = np.arange(n_rows)
     bg = 7.0 + 2.0 * np.sin(t / 12.0) + rng.standard_normal(n_rows) * 0.3
     iob = np.clip(rng.standard_normal(n_rows).cumsum() * 0.05 + 1.0, 0.0, None)
-    return pd.DataFrame({"bg_mM": bg.astype(float), "iob": iob.astype(float)})
+    return pd.DataFrame(
+        {
+            "patient_id": f"p{seed}",
+            "datetime": pd.date_range("2024-01-01", periods=n_rows, freq="5min"),
+            "bg_mM": bg.astype(float),
+            "iob": iob.astype(float),
+        }
+    )
 
 
+@pytest.mark.slow
 def test_timesfm3_zero_shot_predict_smoke() -> None:
     """Zero-shot predict yields finite point and quantile forecasts of right shape."""
     model = TimesFM3Forecaster(_make_config())
@@ -68,18 +72,23 @@ def test_timesfm3_zero_shot_predict_smoke() -> None:
     assert np.all(np.diff(quantiles, axis=0) >= -1e-4)
 
 
+@pytest.mark.slow
 def test_timesfm3_finetune_smoke(tmp_path) -> None:
     """A 2-epoch LoRA fine-tune produces finite loss, trains adapters, and saves."""
     model = TimesFM3Forecaster(_make_config())
 
-    # ~16 windows: context + horizon + 15 * stride(=horizon) rows.
-    train_df = _synthetic_frame(CTX + H + 15 * H, seed=1)
+    # 8 windows each: context + horizon + 7 * stride(=horizon) rows.
+    train_df = pd.concat(
+        [_synthetic_frame(CTX + H + 7 * H, seed=seed) for seed in (1, 2, 3)],
+        ignore_index=True,
+    )
     metrics = model.fit(train_df, output_dir=str(tmp_path))
 
     history = metrics["training_history"]
     assert len(history) == 2  # both epochs ran (early stopping disabled)
     for entry in history:
         assert np.isfinite(entry["train_loss"])
+        assert np.isfinite(entry["val_loss"])
     assert np.isfinite(metrics["train_metrics"]["final_train_loss"])
 
     # LoRA adapters were injected and marked trainable.

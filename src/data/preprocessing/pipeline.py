@@ -105,9 +105,10 @@ def preprocessing_pipeline(
         patient_id (str): Patient identifier for logging purposes
         df (pd.DataFrame): Raw patient data containing datetime, blood glucose,
                           meal announcements, carb intake, and insulin doses
-        use_aggregation (bool, optional): Whether to use aggregation to ensure regular time intervals.
-                                          If True, will consider all rows within the same regular time interval.
-                                          If False, will only consider the first row within the regular time interval.
+        use_aggregation (bool, optional): If True, put the rows on a regular time grid,
+                                          combining all rows within the same interval.
+                                          If False, the rows must already be on one
+                                          (an error otherwise) and are kept as they are.
         basal_delivery_type: Type of basal delivery for rollover calculation.
                             Required if 'rate' column is present. Options:
                             - "temp": User-initiated temp basal with explicit duration
@@ -127,6 +128,7 @@ def preprocessing_pipeline(
 
     Raises:
         ValueError: If required columns are missing from the input DataFrame
+        ValueError: If use_aggregation is False and the rows are not on a regular grid
         ValueError: If 'rate' column exists but basal_delivery_type is not provided
         ValueError: If an activation model is not valid
     """
