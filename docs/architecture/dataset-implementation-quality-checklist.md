@@ -222,7 +222,7 @@ reference example.
 
 - Touched files pass `ruff check` and `ruff format` (run through
   `pre-commit`; see
-  [Running CI checks locally](../contributing.md#running-ci-checks-locally)).
+  [Checks and tests](../contribute/checks.md)).
 - Touched Python files pass the repository type check (Pylance or `pyright`).
 
 ## 8) PR acceptance checklist (must pass)

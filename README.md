@@ -60,10 +60,9 @@ pip install -e .
 pytest --ignore=tests/models
 ```
 
-Model-family tests use dedicated environments — see the `Makefile`
-(`make test-<family>`) and `CONTRIBUTING.md`. Before opening a pull request, run
-the CI checks locally — see
-[Running CI checks locally](CONTRIBUTING.md#running-ci-checks-locally).
+Model-family tests use dedicated environments — see
+[Model environments](docs/user-guide/modeling/model-environments.md). To
+contribute, start with [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Code of Conduct
 

@@ -1,280 +1,78 @@
 # Contributing to GlucoFoundry
 
-Thank you for your interest in contributing to **GlucoFoundry** — a task-general,
-reusable toolkit for glucose time-series foundation-model research.
+GlucoFoundry is **fork-first**. The core (data, models, sweeps and evaluation) is
+shared, and each experiment lives in its own folder, usually in a fork. Changes
+that make the core more useful to other studies are especially welcome.
 
-GlucoFoundry is **fork-first**: it provides the reusable core (data, models,
-sweeps, evaluation, workflows), and each experiment lives as a self-contained,
-droppable recipe under `experiments/<name>/`. Contributions that make the core
-more reusable are especially welcome.
+## Find your page
 
-## Quick Start
+| You want to | Go to |
+|---|---|
+| Add a dataset | Open a **New dataset** issue, then follow the [dataset checklist](docs/architecture/dataset-implementation-quality-checklist.md) |
+| Add a model | [Adding a model family](docs/base_model_framework_README.md#required-checklist-for-adding-a-model-family), then the [model checklist](docs/architecture/model-implementation-quality-checklist.md) |
+| Build an experiment | [Adding a new experiment](docs/architecture/toolkit-architecture.md#adding-a-new-experiment) |
+| Set up a model's environment | [Model environments](docs/user-guide/modeling/model-environments.md) |
+| Fix a failing check, or write tests | [Checks and tests](docs/contribute/checks.md) |
+| Change a dependency | [Dependency policy](docs/architecture/repository-design-handbook.md#13-dependency-policy) |
+| Report a bug or propose a feature | [Open an issue](https://github.com/Blood-Glucose-Control/GlucoFoundry/issues/new/choose) |
+| Ask a question | [Discussions](https://github.com/Blood-Glucose-Control/GlucoFoundry/discussions) |
 
-1. **Fork and clone** the repository
-2. **Set up environment**: `python -m venv .venv && source .venv/bin/activate`
-3. **Install dependencies**: `pip install -e .`
-4. **Run tests**: `pytest --ignore=tests/models`
-5. **Create a feature branch**: `git checkout -b feat/your-feature`
-6. **Make changes** and commit with conventional-commit messages
-7. **Run the CI checks locally** — see [Running CI checks locally](#running-ci-checks-locally)
-8. **Submit a pull request**
+## Open a pull request
 
-## Environment Setup
+1. Fork the repository, clone your fork, and add the main repository as
+   `upstream`:
 
-GlucoFoundry uses **two types of virtual environments**:
+    ```bash
+    git remote add upstream https://github.com/Blood-Glucose-Control/GlucoFoundry.git
+    ```
 
-### Core development (`.venv`)
-For the core toolkit, experiments, tests, and data work:
-```bash
-python -m venv .venv
-source .venv/bin/activate
-pip install -e .
-```
+2. Set up the core environment, with Python 3.12:
 
-### Model-specific environments (`.venvs/<model>/`)
-Different foundation models require mutually conflicting package versions
-(e.g., `transformers`), so each model family has an isolated environment used for
-training and inference:
+    ```bash
+    python3.12 -m venv .venv
+    source .venv/bin/activate
+    pip install -e .
+    ```
 
-```bash
-# Set up and activate a model environment (creates the venv on first run)
-source scripts/setup_model_env.sh ttm
-source scripts/setup_model_env.sh sundial
+3. Create a branch: `git checkout -b feat/your-change`.
+4. Make the change and add tests. Use conventional commits (`feat:`, `fix:`,
+   `docs:`, `refactor:`, `test:`, `chore:`).
+5. Run the same checks as CI:
 
-# Deactivate when done
-deactivate
-```
+    ```bash
+    git fetch upstream
+    make ci BASE_REF=upstream/main
+    ```
 
-Model families are defined in `pyproject.toml` under
-`[project.optional-dependencies]`. To add one, add an entry there and run
-`source scripts/setup_model_env.sh <model>`. Model-family tests run via the
-`Makefile` (`make test-<family>`). TimeGrad's and Toto's environments are built differently:
-see [Model environments](docs/user-guide/modeling/model-environments.md).
+6. Open the pull request. Say what changed, which checks you ran, and what has to
+   be rebuilt.
 
-**When to use which:**
-| Task | Environment |
-|------|-------------|
-| Core toolkit / experiment development | `.venv` |
-| Running the non-model test suite | `.venv` |
-| Model training/inference (e.g. TTM) | `source scripts/setup_model_env.sh <model>` |
+## Rules for every pull request
 
-## Dependency policy
-
-GlucoFoundry is a fork-first research toolkit, so dependencies favour
-**compatibility over hard pins**:
-
-- **Abstract dependencies** in `pyproject.toml` use **compatible ranges** — a
-  floor for features we rely on, and a **ceiling just below the next untested
-  major** for the core scientific stack (for example `numpy>=2.0,<3`,
-  `pandas>=2.3,<4`). The ceilings exist specifically to keep a surprise major
-  release from silently breaking CI; raise them deliberately once the new major
-  is validated.
-- **Python**: 3.12 is the canonical/CI version (`requires-python = ">=3.12"`).
-- **Model-family environments are isolated** (`.venvs/<model>/`) because
-  foundation models require mutually conflicting dependency sets; they are not
-  expected to share a single resolved environment with the core.
-- **Exact, hash-locked reproduction** (a lockfile) is intentionally **not** in
-  place yet: a single lockfile cannot represent the multiple isolated model-family
-  venvs or the CPU/GPU `torch` split, so it is tracked as dedicated future work.
-
-When bumping a core dependency across a major version, validate
-`pytest --ignore=tests/models` on the target version before raising the ceiling.
-
-## What can you contribute?
-
-### Core toolkit
-- New foundation-model adapters (via the `ModelAdapter` protocol)
-- Evaluation metrics and probabilistic/shape scoring
-- Sweep-framework and workflow improvements
-- Data loaders and schema adapters for new datasets
-
-### Experiments (recipes)
-- New experiment recipes under `experiments/<name>/` (see the architecture guide)
-- Reproducibility improvements to existing recipes
-
-### Infrastructure & docs
-- CI/CD, caching, logging, and developer-workflow improvements
-- Tutorials, guides, and architecture documentation
-
-## Adding a new dataset
-
-Dataset loaders are self-contained packages under
-`src/data/diabetes_datasets/<name>/`. Each one registers itself through a
-`register.py`, so no core module needs to import it. Before writing a loader,
-open an issue with the **New dataset** template. It records the licence, how
-the data is accessed and the cohort. Then follow the
-[Dataset Implementation Quality Checklist](docs/architecture/dataset-implementation-quality-checklist.md),
-whose PR acceptance items are the merge gate. Tests use synthetic fixtures
-only; never commit raw data. Private datasets belong in a downstream fork, not
-in this repository.
-
-## Adding a new experiment
-
-Experiments are **droppable recipes** that import the pure `src/` core and
-self-register, so the core never imports them. See
-[docs/architecture/toolkit-architecture.md](docs/architecture/toolkit-architecture.md)
-for the full design. In short, a recipe lives at `experiments/<name>/` and
-provides a `register.py` that registers an `ExperimentSpec` (its episode builder,
-summarizer, and evaluation entry point). Deleting the directory removes the
-experiment cleanly.
-
-## Development guidelines
-
-- **Use conventional commits**: `feat:`, `fix:`, `docs:`, `chore:`, etc.
-- **Add tests** for new functionality.
-- **Keep the core experiment-agnostic**: `src/` must never import from
-  `experiments/`. Verify with `git grep -nE '^(from|import) experiments' -- src` (should print
-  nothing).
-- **Run the CI checks before pushing** — see
-  [Running CI checks locally](#running-ci-checks-locally).
-- **Configure Pylance via `pyrightconfig.json`**, not VS Code
-  `diagnosticSeverityOverrides`.
+- **The core never imports from an experiment.** This should print nothing:
+  `git grep -nE '^(from|import) experiments' -- src`
+- **No data in the repository,** raw or processed. Tests use made-up data. A
+  private dataset belongs in a fork.
+- **If you change how something works, update the docs.** Search them for the old
+  behaviour.
+- **This file stays short.** New material goes on the page of the person who needs
+  it, with a link here at most.
 
 ### No backward compatibility before 1.0
 
-GlucoFoundry has no 1.0 release, so there are no old configs, checkpoints,
-caches or run outputs to keep working.
+There are no old configs, checkpoints, caches or run outputs to keep working.
 
-- **Change the pattern everywhere.** When a name, format or interface changes,
-  update every use of it in the same pull request: code, configs, tests and
-  docs.
-- **Don't support the old one.** No aliases, deprecated wrappers, fallbacks for
-  older files, or code that translates the old form into the new one.
-- **Old inputs fail with a clear message.** A config, cache or run written
-  before the change should raise an error that names what to change or rebuild,
-  not be partly read.
-- **Wrong results are fixed, not preserved.** If a change shows that earlier
-  output was wrong, correct it and say in the pull request what has to be
-  rebuilt.
+- **Change a name, format or interface everywhere** in the same pull request: code,
+  configs, tests and docs.
+- **Don't support the old one:** no aliases, fallbacks or code that translates it.
+- **Old inputs fail with a clear message** that says what to change or rebuild.
+- **Wrong results are fixed, not preserved.** Say in the pull request what has to
+  be rebuilt.
 
 This does not cover shims for third-party packages, or checks that reject bad
 input.
 
-## Running CI checks locally
-
-Every pull request to `main` must pass the **"You shall not pass"** workflow
-(`.github/workflows/cicd.yml`). It runs on Python 3.12, and the job stops at the
-first step that fails, so a formatting failure hides any test failures after it.
-Run the same steps locally before you push.
-
-One-time setup, in a Python 3.12 virtualenv (`pip install -e .` installs
-`pre-commit`, Ruff, and Pyright at the repository-pinned versions):
-
-```bash
-pip install -e .
-pre-commit install   # optional: run the hooks automatically on every commit
-
-# Working from a fork? Add the main repository as `upstream`:
-git remote add upstream https://github.com/Blood-Glucose-Control/GlucoFoundry.git
-```
-
-Then, from the repository root, run the CI sequence:
-
-```bash
-git fetch upstream   # or `git fetch origin` if you cloned the main repository
-
-# 1. All hooks except Pyright, on every file (formatting, lint, YAML, whitespace…)
-SKIP=pyright pre-commit run --all-files
-
-# 2. Pyright, only on the files your branch changes relative to main
-pre-commit run pyright --from-ref upstream/main --to-ref HEAD   # or origin/main
-
-# 3. Core test suite
-pytest -q --ignore=tests/models
-```
-
-`make ci` runs the same sequence using `.venv` (add `BASE_REF=upstream/main`
-when working from a fork).
-
-- **"files were modified by this hook"** means the hook has already fixed the
-  files (for example `ruff format`, trailing whitespace, end-of-file newlines).
-  Review the changes, `git add` them, and rerun until every hook passes.
-- **Bare Ruff commands follow the repository policy.** `pyproject.toml` pins
-  Ruff's rule selection (`E4,E7,E9,F,I`), Python 3.12 target, and Python-only
-  file scope, so `ruff check .` and `ruff format --check .` match the Ruff
-  checks in CI. Pre-commit remains the supported way to run the full CI hook set.
-- **Pyright checks only your changes in CI.** The hook covers
-  `src/` and `tests/` files under `models/`, `workflows/`, and `configs/`. A
-  plain `pre-commit run --all-files` type-checks every one of those files, so
-  it can report errors your change didn't introduce; use the two-step sequence
-  above to match CI.
-- **Model-family tests (`tests/models`) run in their own workflow,**
-  `.github/workflows/model-tests.yml`, on pull requests that touch
-  `src/models/`, `src/config/schemas/`, `tests/models/` or what builds the
-  environments. It builds each environment with `scripts/setup_model_env.sh` and
-  runs `make test-<family>` without the tests marked `slow`, which download
-  large pretrained weights (TTM's are small, so its slow tests do run). If you
-  change a model family, run `make test-<family>` yourself: that includes the
-  slow tests (see [Environment Setup](#environment-setup)).
-
-## Code quality standards
-
-- ✅ Tests pass (`pytest --ignore=tests/models`; model families via `make test-<family>`)
-- ✅ Lint clean (the pre-commit hooks pass — see [Running CI checks locally](#running-ci-checks-locally))
-- ✅ Type hints on public function signatures
-- ✅ Docstrings for public functions
-- ✅ No merge conflicts with `main`
-
-## Testing
-
-Tests live under `tests/`, mirroring the source layout (`tests/data/`,
-`tests/workflows/`, `tests/evaluation/`, `tests/experiments/`, `tests/cli/`,
-`tests/models/`, …).
-
-```bash
-# Core suite — excludes model-family tests, which need isolated venvs
-pytest --ignore=tests/models
-
-# A single area, file, or test
-pytest tests/workflows -v
-pytest tests/path/to/test_file.py::test_name
-
-# Skip slower / integration-heavy tests
-pytest --ignore=tests/models -m "not slow"
-
-# Model-family tests run in their own environment
-make test-<family>   # e.g. make test-ttm
-```
-
-Add tests for new behaviour, keep them deterministic, and mark slow or
-integration-heavy tests with `@pytest.mark.slow`.
-
-## Docstrings
-
-Public modules, classes, and functions use **Google-style** docstrings:
-
-```python
-def build_episodes(data: pd.DataFrame, horizon: int) -> list[Episode]:
-    """Split a patient frame into forecasting episodes.
-
-    Args:
-        data: Per-patient CGM frame indexed by datetime.
-        horizon: Forecast length in steps.
-
-    Returns:
-        One Episode per anchor point.
-
-    Raises:
-        ValueError: If ``horizon`` is not positive.
-    """
-```
-
-Formatting and import order are enforced by the `ruff` and `ruff-format`
-pre-commit hooks (rule selection `E4,E7,E9,F,I`); see
-[Running CI checks locally](#running-ci-checks-locally).
-
-## Issue reporting
-
-- **Bugs**: open an issue describing the problem and how to reproduce it
-- **Features**: open an issue describing the proposed capability
-- **Questions**: use GitHub Discussions
-
 ## License
 
-By contributing, you agree that your contributions are licensed under the
-project's [Apache License 2.0](https://github.com/Blood-Glucose-Control/GlucoFoundry/blob/main/LICENSE).
-
----
-
-For architecture and design details, see
-[docs/architecture/toolkit-architecture.md](docs/architecture/toolkit-architecture.md).
+Your contributions are licensed under the project's
+[Apache License 2.0](https://github.com/Blood-Glucose-Control/GlucoFoundry/blob/main/LICENSE).

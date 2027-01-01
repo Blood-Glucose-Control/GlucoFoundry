@@ -16,7 +16,7 @@ Use this skill for Python changes in this repository.
   interpreter before concluding the code is broken.
 
 Reference:
-- `docs/contributing.md` model-family interpreter section and mapping template.
+- `docs/user-guide/modeling/model-environments.md`
 
 ## 2) Model-change checklist requirement
 

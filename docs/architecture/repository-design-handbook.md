@@ -237,3 +237,19 @@ Every experiment run persists a machine-readable run manifest (JSON), written by
 The manifest is the tool-agnostic source of truth; experiment-tracking backends
 (e.g. MLflow) are optional sync targets that project these fields, never the
 contract.
+
+## 13) Dependency policy
+
+Dependencies favour **compatibility over hard pins**.
+
+- **Core dependencies in `pyproject.toml` use ranges**: a floor for the features we
+  rely on and, for the core scientific stack, a ceiling just below the next
+  untested major version (for example `pandas>=2.3,<4`). The ceiling keeps a new
+  major release from breaking CI unannounced. Before you raise it, run
+  `pytest --ignore=tests/models` on the new version.
+- **Python 3.12** is the version CI uses (`requires-python = ">=3.12"`).
+- **Each model family has its own environment**, because their packages conflict.
+  They are not expected to install together, or with the core. See
+  [Model environments](../user-guide/modeling/model-environments.md).
+- **There is no lockfile.** One lockfile cannot describe several separate model
+  environments, or both the CPU and the GPU builds of `torch`.
