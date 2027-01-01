@@ -25,7 +25,13 @@ environment's path instead of installing it. It needs `python3.11` on `PATH`,
 or `uv` with a Python 3.11 (`uv python install 3.11`).
 
 - Code that TimeGrad imports has to run on Python 3.11 and pandas 1.5. The
-  `timegrad` job of the model-tests workflow checks this.
+  `timegrad` job of the model-tests workflow runs TimeGrad's own tests and those
+  of the nocturnal study's `demographics.parquet`. The rest of the core test
+  suite does not run on pandas 1.5.
+- Build datasets in the core environment (`.venv`), not in this one. Several
+  loaders parse dates in a way pandas 1.5 does not support. Most of them stop
+  with an error, but Tamborlane comes back with no patients and only warnings.
+  TimeGrad can read a dataset that the core environment has built.
 - On CPU, TimeGrad is slow on many threads. Prediction always runs on one torch
   thread. For training, set `OMP_NUM_THREADS` to a small number: four training
   batches of the smallest network took 2.6 s on 1 thread, 2.0 s on 4 and 76 s
