@@ -160,9 +160,6 @@ class SearchSpaceBounds:
     # HF optimizer choices, e.g. ["adamw_torch_fused", "adafactor"]. Adafactor is
     # the T5-native optimizer and is memory-efficient for high-rank LoRA.
     optim_choices: List[str] | None = None
-    # Minimum past-context steps AutoGluon requires when building training
-    # windows; filters very short series. None keeps the pipeline default (1).
-    min_past_choices: List[int] | None = None
     # AutoGluon covariate scaler ("local"/"global"/None) applied to covariate
     # columns before the model. Helps when insulin doses vary across patients.
     covariate_scaler_choices: List[Optional[str]] | None = None
@@ -328,10 +325,6 @@ def suggest_search_point(
         "eval_during_fine_tune": True,
     }
 
-    if bounds.min_past_choices:
-        config_kwargs["min_past"] = trial.suggest_categorical(
-            "min_past", bounds.min_past_choices
-        )
     if bounds.covariate_scaler_choices:
         config_kwargs["covariate_scaler"] = trial.suggest_categorical(
             "covariate_scaler", bounds.covariate_scaler_choices

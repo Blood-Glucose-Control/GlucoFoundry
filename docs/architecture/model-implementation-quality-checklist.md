@@ -49,15 +49,14 @@ from the base model framework unless there is a documented, necessary exception.
 - Chronos-2's learning rate, step count and batch sizes follow this rule
   (#267). They are `learning_rate`, `max_steps` (gradient steps, as in Toto),
   `batch_size` (the training batch size) and `eval_batch_size` (the prediction
-  batch size of the fitted predictor; Toto uses the same name).
+  batch size; Toto uses the same name). Its `logging_steps` is the base
+  config's.
   `Chronos2Config.get_autogluon_hyperparameters` is the one place they become
   AutoGluon's `fine_tune_lr`, `fine_tune_steps`, `fine_tune_batch_size` and
   `batch_size`. A Chronos-2 YAML that uses AutoGluon's `fine_tune_lr`,
   `fine_tune_steps` or `fine_tune_batch_size` fails.
 - These settings still have a second name. They are not deliberate
   exceptions; nobody has decided on them yet:
-  - Chronos-2's `fine_tune_logging_steps` (the base config and TTM have
-    `logging_steps`);
   - `max_epochs` in DeepAR, PatchTST, TFT and TiDE (`num_epochs` elsewhere);
   - Toto's `train_batch_size` (`batch_size` elsewhere);
   - TimeGrad's `freq`, a pandas string (`interval_mins` elsewhere).

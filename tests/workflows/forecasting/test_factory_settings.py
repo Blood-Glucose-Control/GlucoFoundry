@@ -309,13 +309,41 @@ def test_a_zero_shot_model_keeps_its_other_settings(
     assert _kept(config, field) == settings[field]
 
 
+#: Models whose ``batch_size`` is for training only.
+OWN_PREDICTION_BATCH_SIZE = [
+    m for m in ZERO_SHOT_MODELS if "eval_batch_size" in _schema_fields(m)
+]
+
+
 @pytest.mark.parametrize("model_type", ZERO_SHOT_MODELS)
 def test_a_zero_shot_model_predicts_in_large_batches(model_type: str) -> None:
-    """Prediction, unlike training, has one batch size for every model."""
+    """Prediction, unlike training, has one default batch size."""
     if "batch_size" not in _schema_fields(model_type):
         pytest.skip(f"{model_type} has no batch size")
+    if model_type in OWN_PREDICTION_BATCH_SIZE:
+        pytest.skip(f"{model_type} predicts with eval_batch_size")
     assert create_model_and_config(model_type)[1].batch_size == INFERENCE_BATCH_SIZE
     assert create_model_and_config(model_type, batch_size=16)[1].batch_size == 16
+
+
+def test_chronos2_has_its_own_prediction_batch_size() -> None:
+    assert "chronos2" in OWN_PREDICTION_BATCH_SIZE
+
+
+@pytest.mark.parametrize("model_type", OWN_PREDICTION_BATCH_SIZE)
+def test_the_inference_batch_size_is_never_a_training_batch_size(
+    model_type: str,
+) -> None:
+    """Where the two are separate settings, both keep the model's defaults."""
+    defaults = build_model_runtime_config(model_type, {})
+
+    _, config = create_model_and_config(model_type)
+    for field in ("batch_size", "eval_batch_size"):
+        assert getattr(config, field) == defaults.get(field), field
+
+    _, config = create_model_and_config(model_type, eval_batch_size=16)
+    assert config.batch_size == defaults.get("batch_size")
+    assert config.eval_batch_size == 16
 
 
 @pytest.mark.parametrize("model_type", TRAINED_MODELS)

@@ -461,15 +461,14 @@ class Chronos2ModelConfigSchema(AutoGluonModelConfigSchema):
     fine_tune_lora_config: Optional[dict[str, Any]] = Field(default=None)
     fine_tune_context_length: Optional[int] = Field(default=None, gt=0)
     extra_fine_tune_trainer_kwargs: Optional[dict[str, Any]] = Field(default=None)
-    # Training batch size, and the fitted predictor's prediction batch size.
+    # Training batch size, and prediction batch size.
     batch_size: Optional[int] = Field(default=None, gt=0)
     eval_batch_size: Optional[int] = Field(default=None, gt=0)
-    fine_tune_logging_steps: Optional[int] = Field(default=None, gt=0)
+    logging_steps: Optional[int] = Field(default=None, gt=0)
     eval_during_fine_tune: bool = Field(default=True)
     cross_learning: bool = Field(default=False)
     fine_tune_eval_max_items: Optional[int] = Field(default=None, gt=0)
     target_scaler: Optional[str] = Field(default=None)
-    min_past: int = Field(default=1, gt=0)
     checkpoint_save_steps: Optional[int] = Field(default=None, gt=0)
     covariate_cols: list[str] = Field(default_factory=list)
     known_covariate_cols: list[str] = Field(default_factory=list)

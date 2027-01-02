@@ -242,22 +242,24 @@ def test_ttm_rejects_a_sampling_interval_that_is_not_positive() -> None:
 #: AutoGluon's names. They are used only where the config is handed to AutoGluon.
 CHRONOS2_AUTOGLUON_NAMES = ("fine_tune_lr", "fine_tune_steps", "fine_tune_batch_size")
 
+#: ``logging_steps`` had a second name. AutoGluon always trains Chronos-2 with
+#: ``min_past=1``, so that setting had no effect.
+CHRONOS2_REMOVED_NAMES = ("fine_tune_logging_steps", "min_past")
 
-@pytest.mark.parametrize("autogluon_name", CHRONOS2_AUTOGLUON_NAMES)
-def test_chronos2_rejects_autogluons_names_for_its_training_settings(
-    autogluon_name: str,
-) -> None:
+
+@pytest.mark.parametrize("name", CHRONOS2_AUTOGLUON_NAMES + CHRONOS2_REMOVED_NAMES)
+def test_chronos2_rejects_the_names_it_does_not_use(name: str) -> None:
     """In a YAML, in code, and in a checkpoint's saved config."""
     chronos2 = config_class("chronos2")
-    assert autogluon_name not in _schema_fields("chronos2")
-    assert not hasattr(chronos2(), autogluon_name)
-    assert autogluon_name not in chronos2().to_dict()
-    with pytest.raises(ValueError, match=autogluon_name):
-        build_model_runtime_config("chronos2", {autogluon_name: 1})
-    with pytest.raises(TypeError, match=autogluon_name):
-        chronos2(**{autogluon_name: 1})
-    with pytest.raises(TypeError, match=autogluon_name):
-        chronos2.from_dict({autogluon_name: 1})
+    assert name not in _schema_fields("chronos2")
+    assert not hasattr(chronos2(), name)
+    assert name not in chronos2().to_dict()
+    with pytest.raises(ValueError, match=name):
+        build_model_runtime_config("chronos2", {name: 1})
+    with pytest.raises(TypeError, match=name):
+        chronos2(**{name: 1})
+    with pytest.raises(TypeError, match=name):
+        chronos2.from_dict({name: 1})
 
 
 def test_chronos2_names_its_training_settings_as_the_other_models_do() -> None:
@@ -267,6 +269,7 @@ def test_chronos2_names_its_training_settings_as_the_other_models_do() -> None:
         "max_steps": 15000,
         "batch_size": None,
         "eval_batch_size": None,
+        "logging_steps": None,
     }
     fields = _schema_fields("chronos2")
     config = config_class("chronos2")()
@@ -279,6 +282,7 @@ def test_chronos2_names_its_training_settings_as_the_other_models_do() -> None:
         "max_steps": 250,
         "batch_size": 48,
         "eval_batch_size": 96,
+        "logging_steps": 20,
     }
     settings = build_model_runtime_config("chronos2", given)
     config = config_class("chronos2")(**settings)
@@ -293,6 +297,7 @@ def test_chronos2_gives_autogluon_its_own_names() -> None:
         max_steps=250,
         batch_size=48,
         eval_batch_size=96,
+        logging_steps=20,
     )
 
     handed_over = config.get_autogluon_hyperparameters()["Chronos2"]
@@ -301,13 +306,19 @@ def test_chronos2_gives_autogluon_its_own_names() -> None:
     assert handed_over["fine_tune_steps"] == 250
     assert handed_over["fine_tune_batch_size"] == 48
     assert handed_over["batch_size"] == 96
-    assert not {"learning_rate", "max_steps", "eval_batch_size"} & set(handed_over)
+    assert handed_over["fine_tune_trainer_kwargs"] == {
+        "logging_strategy": "steps",
+        "logging_steps": 20,
+    }
+    shared = {"learning_rate", "max_steps", "eval_batch_size", "logging_steps"}
+    assert not shared & set(handed_over)
 
 
-def test_chronos2_leaves_unset_batch_sizes_to_autogluon() -> None:
+def test_chronos2_leaves_unset_batch_sizes_and_logging_to_autogluon() -> None:
     handed_over = config_class("chronos2")().get_autogluon_hyperparameters()
     assert "fine_tune_batch_size" not in handed_over["Chronos2"]
     assert "batch_size" not in handed_over["Chronos2"]
+    assert "fine_tune_trainer_kwargs" not in handed_over["Chronos2"]
 
 
 # --- One way to prepare the training data (#338, #339) ----------------------

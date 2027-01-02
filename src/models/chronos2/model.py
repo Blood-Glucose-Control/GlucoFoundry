@@ -336,6 +336,20 @@ class Chronos2Forecaster(BaseTimeSeriesFoundationModel):
             },
         }
 
+    def _zero_shot_predict_kwargs(
+        self, quantile_levels: Optional[List[float]]
+    ) -> Dict[str, Any]:
+        """Arguments of the pipeline's ``predict_quantiles``, besides the inputs.
+
+        What is not set is left out, so the pipeline's default applies.
+        """
+        kwargs: Dict[str, Any] = {"prediction_length": self.config.forecast_length}
+        if quantile_levels is not None:
+            kwargs["quantile_levels"] = quantile_levels
+        if self.config.eval_batch_size is not None:
+            kwargs["batch_size"] = self.config.eval_batch_size
+        return kwargs
+
     def _prepare_zero_shot_context(self, data: pd.DataFrame):
         """Validate target column and return a Chronos-2 context tensor.
 
@@ -569,10 +583,9 @@ class Chronos2Forecaster(BaseTimeSeriesFoundationModel):
                     covariate_cols,
                 )
             ]
-        kwargs = dict(prediction_length=self.config.forecast_length)
-        if quantile_levels is not None:
-            kwargs["quantile_levels"] = quantile_levels
-        quantiles, mean = self._zs_pipeline.predict_quantiles(context, **kwargs)
+        quantiles, mean = self._zs_pipeline.predict_quantiles(
+            context, **self._zero_shot_predict_kwargs(quantile_levels)
+        )
         # predict_quantiles returns list of tensors with shape
         # (n_variates, prediction_length, n_quantiles).  For univariate
         # forecasting we squeeze the variate dim and transpose to (Q, H).
@@ -806,10 +819,9 @@ class Chronos2Forecaster(BaseTimeSeriesFoundationModel):
                 torch_module=torch,
             )
 
-        zs_kwargs: Dict[str, Any] = {"prediction_length": config.forecast_length}
-        if quantile_levels is not None:
-            zs_kwargs["quantile_levels"] = quantile_levels
-        quantiles, mean = self._zs_pipeline.predict_quantiles(inputs, **zs_kwargs)
+        quantiles, mean = self._zs_pipeline.predict_quantiles(
+            inputs, **self._zero_shot_predict_kwargs(quantile_levels)
+        )
 
         return self._collect_zero_shot_batch_results(
             episode_ids=episode_ids,

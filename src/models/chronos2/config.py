@@ -44,12 +44,13 @@ class Chronos2Config(ModelConfig):
             ``fine_tune_batch_size``. Defaults to AutoGluon's default of 32
             when None. Reducing this helps with GPU OOM; increasing it may
             improve gradient stability.
-        eval_batch_size: Prediction batch size of the fitted predictor, as
-            AutoGluon's ``batch_size``. Defaults to AutoGluon's default of
-            256 when None. AutoGluon will automatically halve this on OOM
-            during prediction. Read when the predictor is fitted: it has no
-            effect on zero-shot prediction or on a loaded checkpoint. With
-            ``cross_learning`` it changes the predictions.
+        eval_batch_size: Prediction batch size, zero-shot and fitted. 256,
+            the library's default, when None. A fitted predictor gets it as
+            AutoGluon's ``batch_size`` when it is fitted, and keeps it: a
+            loaded checkpoint predicts with the value it was fitted with.
+            With ``cross_learning`` it changes the fitted model's predictions.
+        logging_steps: Gradient steps between two log lines with the loss and
+            learning rate. 100, the library's default, when None.
         time_limit: AutoGluon time limit in seconds (None = unlimited).
         covariate_cols: Column names for past-only context covariates (e.g.,
             ["iob"] or ["iob", "cob"]). Included in training data and context
@@ -57,7 +58,6 @@ class Chronos2Config(ModelConfig):
             only) by default.
         eval_metric: AutoGluon evaluation metric.
         enable_ensemble: Whether to enable AutoGluon ensembling.
-        min_past: Minimum past context for AutoGluon sliding windows.
     """
 
     # Override parent defaults
@@ -90,8 +90,8 @@ class Chronos2Config(ModelConfig):
     eval_batch_size: Optional[int] = None
     time_limit: Optional[int] = None
     # How often (in gradient steps) the HuggingFace Trainer logs loss/lr.
-    # None = use HF Trainer default (500). Set explicitly to override.
-    fine_tune_logging_steps: Optional[int] = None
+    # None = use the Chronos-2 pipeline's default (100).
+    logging_steps: Optional[int] = None  # type: ignore[assignment]
 
     # Covariates — column names to include as past-only context features.
     # These columns appear in training data and inference context windows but
@@ -131,11 +131,6 @@ class Chronos2Config(ModelConfig):
     # When True and tuning_data is provided, AutoGluon evaluates on the
     # validation set during fine-tuning and loads the best checkpoint.
     eval_during_fine_tune: bool = True
-    # min_past=1 is AutoGluon's default. It controls the minimum number of past
-    # steps required when AutoGluon creates sliding windows from each segment.
-    # A series has at least context_length + forecast_length steps, so the longer
-    # it is, the more of its windows have a full context.
-    min_past: int = 1
 
     # Periodic checkpointing during fine-tuning.
     # When set, the HuggingFace Trainer saves a checkpoint every N steps via
@@ -201,16 +196,14 @@ class Chronos2Config(ModelConfig):
             hp["Chronos2"]["fine_tune_batch_size"] = self.batch_size
         if self.eval_batch_size is not None:
             hp["Chronos2"]["batch_size"] = self.eval_batch_size
-        if self.min_past != 1:
-            hp["Chronos2"]["min_past"] = self.min_past
         trainer_kwargs: dict = {}
-        if self.fine_tune_logging_steps is not None:
+        if self.logging_steps is not None:
             trainer_kwargs.update(
                 {
                     # Log loss/lr every N steps so training progress is visible
                     # in the log without waiting for a full checkpoint interval.
                     "logging_strategy": "steps",
-                    "logging_steps": self.fine_tune_logging_steps,
+                    "logging_steps": self.logging_steps,
                 }
             )
         if self.checkpoint_save_steps is not None:
