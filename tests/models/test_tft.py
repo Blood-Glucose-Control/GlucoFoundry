@@ -7,11 +7,7 @@ Run:
     .venvs/autogluon/bin/python -m pytest tests/models/test_tft.py -v
 """
 
-import pytest
-
-pytest.importorskip("autogluon.timeseries")
-
-from src.models.tft import TFTConfig, TFTForecaster  # noqa: E402
+from src.models.tft import TFTConfig, TFTForecaster
 
 
 class TestTFTConfig:

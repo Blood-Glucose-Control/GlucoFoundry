@@ -25,8 +25,8 @@ LOSSES = {
 
 
 def _forecaster(**config_kwargs):
-    from src.models.ttm import TTMForecaster
     from src.models.ttm.config import TTMConfig
+    from src.models.ttm.model import TTMForecaster
 
     settings = {
         "num_epochs": 1,
@@ -84,7 +84,7 @@ def test_the_default_loss_is_mse() -> None:
 
 
 def test_a_loaded_checkpoint_keeps_its_loss(tmp_path: Path) -> None:
-    from src.models.ttm import TTMForecaster
+    from src.models.ttm.model import TTMForecaster
 
     _forecaster(loss_function="huber").save(str(tmp_path))
 

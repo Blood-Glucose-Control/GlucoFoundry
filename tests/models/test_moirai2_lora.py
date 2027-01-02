@@ -1,8 +1,7 @@
-"""Moirai 2 / Moirai-MoE LoRA adapters need ``peft`` in the Moirai venv (#296).
+"""Which layers of Moirai 2 / Moirai-MoE get LoRA adapters.
 
-No weights are loaded: the adapters are added to a small stand-in module.
-``peft`` is not guarded with ``importorskip``, so a Moirai environment built
-without it fails here instead of skipping.
+No weights are loaded: the adapters are added to a small stand-in module. A
+Moirai environment built without ``peft`` fails here.
 """
 
 from __future__ import annotations
@@ -13,9 +12,6 @@ from typing import Any
 import pytest
 import torch
 from torch import nn
-
-pytest.importorskip("gluonts")
-pytest.importorskip("uni2ts")
 
 
 class ResidualBlock(nn.Module):
@@ -72,12 +68,14 @@ def test_lora_wrap_adds_adapters_to_the_attention_projections(
     trainable = {n for n, p in wrapped.named_parameters() if p.requires_grad}
     assert trainable, "LoRA added no trainable parameters"
     assert all("lora_" in name for name in trainable)
-    adapted = {name.split(".lora_")[0].rsplit(".", 1)[-1] for name in trainable}
-    # ``out_proj`` is left out of this check: the real Moirai 2 module gets no
-    # adapter on its attention ``out_proj`` and the Moirai-MoE module does.
-    assert {"q_proj", "k_proj", "v_proj"} <= adapted
-    # The top-level ResidualBlocks are never wrapped.
-    assert all(".self_attn." in name for name in trainable)
+    adapted = {
+        name.split(".lora_")[0].split("base_model.model.")[1] for name in trainable
+    }
+    # The attention's ``out_proj`` shares its name with a top-level
+    # ResidualBlock. It gets an adapter, and the block does not.
+    assert adapted == {
+        f"self_attn.{layer}" for layer in ("q_proj", "k_proj", "v_proj", "out_proj")
+    }
 
 
 def test_merged_lora_module_keeps_the_original_layers(

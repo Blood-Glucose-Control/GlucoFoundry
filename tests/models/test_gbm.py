@@ -14,9 +14,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-pytest.importorskip("autogluon.timeseries")
-
-from src.models.gbm import (  # noqa: E402
+from src.models.gbm import (
     GBMConfig,
     GBMForecaster,
     create_default_gbm_config,

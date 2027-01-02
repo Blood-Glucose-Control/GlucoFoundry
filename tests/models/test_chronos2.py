@@ -23,19 +23,17 @@ import pytest
 
 # All Chronos-2 tests require AutoGluon — skip the whole module outside the
 # shared autogluon venv (conftest.py also enforces this at collection time).
-pytest.importorskip("autogluon.timeseries")
-
-from src.data.preprocessing.gap_handling import (  # noqa: E402
+from src.data.preprocessing.gap_handling import (
     TrainingSeries,
     build_training_data,
 )
-from src.models.autogluon_data_utils import (  # noqa: E402
+from src.models.autogluon_data_utils import (
     build_autogluon_context_frame,
     format_series_for_autogluon,
 )
-from src.models.chronos2.config import Chronos2Config  # noqa: E402
-from src.models.chronos2.model import Chronos2Forecaster  # noqa: E402
-from src.models.chronos2.utils import build_overnight_episodes  # noqa: E402
+from src.models.chronos2.config import Chronos2Config
+from src.models.chronos2.model import Chronos2Forecaster
+from src.models.chronos2.utils import build_overnight_episodes
 
 # ---------------------------------------------------------------------------
 # Helpers

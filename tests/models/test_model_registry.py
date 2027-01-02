@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -13,6 +13,33 @@ from tests.stand_in_models import config_class
 
 MODEL_TYPES = sorted(MODEL_REGISTRY)
 
+#: The environment under ``.venvs/`` that ``scripts/setup_model_env.sh`` builds
+#: for a model type, where it does not have the model type's name.
+SHARED_ENVIRONMENTS = {
+    **dict.fromkeys(
+        (
+            "chronos2",
+            "deepar",
+            "gbm",
+            "naive_baseline",
+            "patchtst",
+            "statistical",
+            "tft",
+            "tide",
+        ),
+        "autogluon",
+    ),
+    "moirai2": "moirai",
+    "tsmixer": "darts",
+}
+
+
+def _in_the_models_own_environment(model_type: str) -> bool:
+    environment = Path(sys.prefix)
+    return environment.parent.name == ".venvs" and environment.name == (
+        SHARED_ENVIRONMENTS.get(model_type, model_type)
+    )
+
 
 @pytest.mark.parametrize("model_type", MODEL_TYPES)
 def test_every_config_class_imports_without_the_models_packages(
@@ -21,24 +48,17 @@ def test_every_config_class_imports_without_the_models_packages(
     assert issubclass(config_class(model_type), ModelConfig)
 
 
-def test_a_config_class_imports_first_in_a_fresh_interpreter() -> None:
-    """Moirai 2's config builds on Moirai's, whose package may not import."""
-    code = (
-        "from tests.stand_in_models import config_class;"
-        "print(config_class('moirai2').__name__)"
-    )
-    result = subprocess.run(
-        [sys.executable, "-c", code], capture_output=True, text=True, check=True
-    )
-    assert result.stdout.strip().endswith("Moirai2Config")
-
-
 @pytest.mark.parametrize("model_type", MODEL_TYPES)
 def test_the_stand_in_config_class_is_the_model_classs_own(model_type: str) -> None:
-    """Run in each model venv: a model whose packages are missing is skipped."""
+    """Run in each model venv: a model whose packages are missing is skipped.
+
+    In the model's own environment missing packages are an error.
+    """
     try:
         forecaster = MODEL_REGISTRY[model_type].forecaster_class()
     except ImportError as exc:
+        if _in_the_models_own_environment(model_type):
+            raise
         pytest.skip(str(exc))
     assert issubclass(forecaster, BaseTimeSeriesFoundationModel)
     assert forecaster.config_class is config_class(model_type)

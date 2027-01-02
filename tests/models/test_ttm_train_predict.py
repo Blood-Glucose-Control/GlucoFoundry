@@ -45,8 +45,8 @@ def panel() -> pd.DataFrame:
 
 
 def _forecaster(**config_kwargs):
-    from src.models.ttm import TTMForecaster
     from src.models.ttm.config import TTMConfig
+    from src.models.ttm.model import TTMForecaster
 
     settings = {"use_cpu": True, "fp16": False, "dataloader_num_workers": 0}
     return TTMForecaster(TTMConfig(**{**settings, **config_kwargs}))

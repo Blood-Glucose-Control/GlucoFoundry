@@ -401,18 +401,15 @@ def process_single_patient_data(args: tuple) -> tuple[str, pd.DataFrame | None]:
     Returns:
         (patient_id, processed_df), where processed_df is None if the
         participant has no glucose readings.
+
+    Raises:
+        ValueError: If the pipeline cannot process the participant.
     """
     patient_id, raw_df = args
     cleaned = clean_participant_data(raw_df, patient_id)
     if cleaned is None:
         return patient_id, None
-    try:
-        processed = preprocessing_pipeline(
-            patient_id, cleaned, use_aggregation=False, basal_delivery_type=None
-        )
-    except Exception as e:
-        logger.warning(
-            f"Patient {patient_id} preprocessing failed: {e}. Using cleaned data."
-        )
-        processed = cleaned
+    processed = preprocessing_pipeline(
+        patient_id, cleaned, use_aggregation=False, basal_delivery_type=None
+    )
     return patient_id, processed

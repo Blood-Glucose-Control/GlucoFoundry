@@ -1,8 +1,8 @@
 """Runtime smoke tests for TimesFM 3.0 zero-shot inference and LoRA fine-tuning.
 
-These tests require the ``timesfm3`` + ``peft`` runtime and a downloadable
-pretrained checkpoint, so they are skipped (via ``importorskip``) in the shared
-``.venv``. Run them in ``.venvs/timesfm3`` (see ``make test-timesfm3``).
+These tests require the ``timesfm3`` + ``peft`` runtime and download the
+pretrained checkpoint (about 1.3 GB), so they are marked ``slow`` and run only in
+``.venvs/timesfm3`` (see ``make test-timesfm3``).
 
 The covariate path dispatches through a Triton ``bmm`` override; set
 ``TORCH_DISABLE_NATIVE_JIT=1`` before importing torch on hosts without CUDA/Python
@@ -18,9 +18,6 @@ os.environ.setdefault("TORCH_DISABLE_NATIVE_JIT", "1")
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 import pytest  # noqa: E402
-
-pytest.importorskip("timesfm3")
-pytest.importorskip("peft")
 
 from src.models.timesfm3 import TimesFM3Config, TimesFM3Forecaster  # noqa: E402
 
@@ -58,6 +55,7 @@ def _synthetic_frame(n_rows: int, seed: int = 0) -> pd.DataFrame:
     )
 
 
+@pytest.mark.slow
 def test_timesfm3_zero_shot_predict_smoke() -> None:
     """Zero-shot predict yields finite point and quantile forecasts of right shape."""
     model = TimesFM3Forecaster(_make_config())
@@ -74,6 +72,7 @@ def test_timesfm3_zero_shot_predict_smoke() -> None:
     assert np.all(np.diff(quantiles, axis=0) >= -1e-4)
 
 
+@pytest.mark.slow
 def test_timesfm3_finetune_smoke(tmp_path) -> None:
     """A 2-epoch LoRA fine-tune produces finite loss, trains adapters, and saves."""
     model = TimesFM3Forecaster(_make_config())
