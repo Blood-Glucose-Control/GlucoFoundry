@@ -24,6 +24,7 @@ The variant and the LoRA settings are fields of ``Moirai2Config``.
 
 from __future__ import annotations
 
+import re
 from typing import Any, Callable, Optional, cast
 
 import torch
@@ -104,10 +105,10 @@ class Moirai2LoraForecaster(MoiraiForecaster):
             get_peft_model,
         )
 
-        # PEFT suffix-matches target names; the top-level ``in_proj`` / ``out_proj``
-        # ResidualBlocks collide with the attention ``self_attn.out_proj`` Linear,
-        # so exclude the container blocks by exact name.
-        exclude = [
+        # PEFT matches a list of names by their ending, so excluding the top-level
+        # ``out_proj`` ResidualBlock that way would also exclude every attention
+        # ``self_attn.out_proj``. A string is a pattern for the whole name.
+        blocks = [
             n for n, m in module.named_modules() if type(m).__name__ == "ResidualBlock"
         ]
         cfg = LoraConfig(
@@ -115,7 +116,7 @@ class Moirai2LoraForecaster(MoiraiForecaster):
             lora_alpha=self.config.lora_alpha,
             lora_dropout=self.config.lora_dropout,
             target_modules=self.config.lora_target_modules,
-            exclude_modules=exclude or None,
+            exclude_modules="|".join(map(re.escape, blocks)) or None,
             bias="none",
         )
         return get_peft_model(module, cfg)
