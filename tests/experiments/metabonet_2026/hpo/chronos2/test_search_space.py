@@ -122,7 +122,6 @@ def test_suggest_search_point_optional_knobs_flow_into_config():
         max_grad_norm_min=0.1,
         max_grad_norm_max=5.0,
         optim_choices=["adamw_torch_fused", "adafactor"],
-        min_past_choices=[24, 48, 96],
         covariate_scaler_choices=[None, "local", "global"],
     )
     params = _base_params()
@@ -130,14 +129,12 @@ def test_suggest_search_point_optional_knobs_flow_into_config():
     params["use_known_time"] = False
     params["max_grad_norm"] = 1.0
     params["optim"] = "adafactor"
-    params["min_past"] = 48
     params["covariate_scaler"] = "global"
     point = suggest_search_point(optuna.trial.FixedTrial(params), bounds)
 
     trainer_kwargs = point.config_kwargs["extra_fine_tune_trainer_kwargs"]
     assert trainer_kwargs["max_grad_norm"] == 1.0
     assert trainer_kwargs["optim"] == "adafactor"
-    assert point.config_kwargs["min_past"] == 48
     assert point.config_kwargs["covariate_scaler"] == "global"
 
 
@@ -153,8 +150,13 @@ def test_suggest_search_point_optional_knobs_absent_by_default():
     trainer_kwargs = point.config_kwargs["extra_fine_tune_trainer_kwargs"]
     assert "max_grad_norm" not in trainer_kwargs
     assert "optim" not in trainer_kwargs
-    assert "min_past" not in point.config_kwargs
     assert "covariate_scaler" not in point.config_kwargs
+
+
+def test_search_space_does_not_offer_min_past():
+    """AutoGluon always trains Chronos-2 with min_past=1, so it tunes nothing."""
+    with pytest.raises(TypeError, match="min_past_choices"):
+        SearchSpaceBounds(**{"min_past_choices": [24, 48]})
 
 
 def test_suggest_search_point_fixed_eval_metric_not_sampled():

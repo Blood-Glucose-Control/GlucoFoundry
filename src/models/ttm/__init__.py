@@ -6,9 +6,7 @@ base TSFM framework.
 """
 
 from .config import TTMConfig
-from .model import TTMForecaster
 
 __all__ = [
-    "TTMForecaster",
     "TTMConfig",
 ]

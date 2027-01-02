@@ -28,8 +28,12 @@ def _comparable_timestamps(values: Any) -> pd.Series:
     """
     try:
         parsed = pd.to_datetime(values)
-    except ValueError:  # mixed UTC offsets (e.g. anchors spanning a DST change)
+    except ValueError:  # mixed UTC offsets raise in pandas 3
         parsed = pd.to_datetime(values, utc=True)
+    else:
+        # pandas 2 returns object dtype for mixed offsets rather than raising.
+        if parsed.dtype == object:
+            parsed = pd.to_datetime(values, utc=True)
     ts = pd.Series(parsed, index=values.index)
     if _is_tz_aware(ts):
         ts = ts.dt.tz_convert("UTC")

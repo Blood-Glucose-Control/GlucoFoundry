@@ -232,10 +232,8 @@ def process_single_patient_tamborlane(
         )
 
     # Set datetime as index. Drop the column so "datetime" is only an index
-    # level and not also a column -- otherwise the downstream merge_asof on
-    # "datetime" in ensure_regular_time_intervals() raises "'datetime' is both an
-    # index level and a column label, which is ambiguous" (matches every other
-    # dataset cleaner, which all set_index("datetime", drop=True)).
+    # level and not also a column, which pandas rejects as ambiguous (matches
+    # every other dataset cleaner, which all set_index("datetime", drop=True)).
     if "datetime" in data_copy.columns:
         data_copy = data_copy.set_index("datetime", drop=True)
 

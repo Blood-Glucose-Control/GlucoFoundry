@@ -17,18 +17,25 @@ These mark an old run:
   ``anchor``, ``cov_bucket``, ``total_episodes`` or ``configured_covariates``);
 - the directory holds ``experiment_configs.json`` and no
   ``experiment_config.json`` (:func:`refuse_old_config`, for readers of the
-  run's config).
+  run's config);
+- its ``episodes.parquet`` has columns but lacks one the current evaluation
+  always writes and the reader needs (:func:`refuse_old_episodes`);
+- its ``forecasts.npz`` lacks ``episode_ids`` (:func:`refuse_old_forecasts`).
 
 A summary with no model or no dataset is damaged, not old. It is left to the
-caller, which reports it in its own way.
+caller, which reports it in its own way. So is an ``episodes.parquet`` with no
+columns at all: the evaluation writes one when it scored no episode.
 """
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any, Iterable
 
 SUMMARY_FILENAME = "results_summary.json"
+EPISODES_FILENAME = "episodes.parquet"
+FORECASTS_FILENAME = "forecasts.npz"
 SINGLE_FILE_RESULTS_FILENAME = "nocturnal_results.json"
 CONFIG_FILENAME = "experiment_config.json"
 PLURAL_CONFIG_FILENAME = "experiment_configs.json"
@@ -107,3 +114,60 @@ def refuse_old_config(run_dir: str | Path) -> None:
             "evaluation and is not read. Re-run the evaluation, or move the "
             "run out of the results directory."
         )
+
+
+def refuse_old_episodes(
+    run_dir: str | Path, columns: Iterable[Any], *, required: Iterable[str]
+) -> None:
+    """Raise :class:`OldRunError` if a run's episodes table is in an old format.
+
+    Args:
+        run_dir: The run directory.
+        columns: The columns of the run's ``episodes.parquet``, as read.
+        required: Columns the caller needs that the current evaluation always
+            writes. A column that is present and empty is not missing.
+
+    Raises:
+        OldRunError: When the table has columns but lacks one of *required*.
+            A table with no columns is not old: the evaluation writes one when
+            it scored no episode.
+    """
+    present = {str(column) for column in columns}
+    if not present:
+        return
+    for column in required:
+        if column not in present:
+            raise OldRunError(
+                f"{run_dir}: {EPISODES_FILENAME} has no {column!r} column. The "
+                "run was written by an older version of the nocturnal "
+                "evaluation and is not read. Re-run the evaluation, or move "
+                "the run out of the results directory."
+            )
+
+
+def refuse_old_forecasts(
+    run_dir: str | Path,
+    arrays: Iterable[str],
+    *,
+    required: Iterable[str] = ("episode_ids",),
+) -> None:
+    """Raise :class:`OldRunError` if a run's forecast archive is in an old format.
+
+    Args:
+        run_dir: The run directory, or the path of its ``forecasts.npz``.
+        arrays: The names of the arrays in the run's ``forecasts.npz``.
+        required: Arrays the caller needs that the current evaluation always
+            writes.
+
+    Raises:
+        OldRunError: When the archive lacks one of *required*.
+    """
+    present = set(arrays)
+    for name in required:
+        if name not in present:
+            raise OldRunError(
+                f"{run_dir}: {FORECASTS_FILENAME} has no {name!r} array. The "
+                "run was written by an older version of the nocturnal "
+                "evaluation and is not read. Re-run the evaluation, or move "
+                "the run out of the results directory."
+            )

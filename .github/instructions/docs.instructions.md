@@ -1,5 +1,6 @@
 ---
 applyTo: "docs/**"
+paths: "docs/**"
 description: Rules for editing public documentation under docs/.
 ---
 

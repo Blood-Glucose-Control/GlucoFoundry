@@ -348,8 +348,14 @@ def _model_settings(
     The device flags follow this machine, and the YAML can only restrict them:
     ``use_cpu: true`` and ``fp16: false`` are kept, but a YAML never turns on
     the GPU or fp16 on a machine without a GPU.
+
+    A ``batch_size`` override is for training and prediction, so it also sets
+    ``eval_batch_size`` for a model that has one.
     """
     settings = dict(model_config_overrides or {})
+    given = {name: value for name, value in overrides.items() if value is not None}
+    if "batch_size" in given:
+        given |= declared_settings(model_type, {"eval_batch_size": given["batch_size"]})
     return {
         **settings,
         **declared_settings(
@@ -359,7 +365,7 @@ def _model_settings(
                 "fp16": settings.get("fp16", True) and gpu_available,
             },
         ),
-        **{name: value for name, value in overrides.items() if value is not None},
+        **given,
     }
 
 
@@ -930,7 +936,7 @@ stored in separate subdirectories for comparison.
         help=(
             "Batch size for training and inference (default: from the YAML "
             "config, else the model's own default for training and 2048 for "
-            "inference)"
+            "inference, or the model's own eval_batch_size if it has one)"
         ),
     )
     parser.add_argument(

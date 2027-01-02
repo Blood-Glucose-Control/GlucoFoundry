@@ -66,6 +66,7 @@ Passing `keep_columns` limits the output to those columns plus `patient_id` and 
 - `DeviceDtTm` is written like `8/14/2020 12:01:23 AM`. In the public dataset, 147 midnight values are written as the date alone (`5/20/2020`): 1 row for PtID 112, 76 for 222 and 70 for 463. The loader parses both forms and raises on any other. An explicit format keeps parsing fast: without one, pandas parses each of the 8.6M values separately, which took about 13 minutes.
 - `age_years` is the age at enrollment (`EnrollDt`), not at each reading. The first iLet reading is a median of 270 days after `EnrollDt` (from 134 days before to 446 days after), so a participant can be a year older during the recording. The roster has no birth date to correct this. The 343 participants in the output are 6 to 82 years old (median 30).
 - Insulin is kept on the same timestamp as the CGM reading. BabelBetes shifts it back 5 minutes because `*DelivPrev` fields record the previous step; the loader skips that shift.
+- The iLet log reports the insulin delivered in each 5-minute step, and it has gaps. To [compare the loader with BabelBetes](../../../../docs/user-guide/datasets/babelbetes-comparison.md), pass `--max-basal-hold-minutes 5`.
 - `babelbetes_adapter.py` provides `IOBP2Adapter`, a standalone reimplementation of the BabelBetes IOBP2 extraction for cross-checking. The loader does not use it.
 - Cleaning also writes `cache/data/lynch_2022/cleaning_step/train_after_cleaning.csv`.
 

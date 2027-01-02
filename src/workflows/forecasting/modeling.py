@@ -20,7 +20,8 @@ from ...config.schemas import (
 
 logger = logging.getLogger(__name__)
 
-#: Batch size for prediction when none is given. Never a training default.
+#: Batch size for prediction when none is given. Never a training default, and
+#: not used for a model with its own prediction batch size, ``eval_batch_size``.
 INFERENCE_BATCH_SIZE = 2048
 
 
@@ -76,6 +77,17 @@ def zero_shot_settings(model_type: str) -> Dict[str, Any]:
         model_type,
         {"training_mode": "zero_shot", "freeze_backbone": True, "num_epochs": 0},
     )
+
+
+def _inference_defaults(model_type: str) -> Dict[str, Any]:
+    """The batch size to predict with, for a model that has only one.
+
+    A model that declares ``eval_batch_size`` predicts with that, and its
+    ``batch_size`` is for training: both keep the model's own defaults.
+    """
+    if declared_settings(model_type, {"eval_batch_size": None}):
+        return {}
+    return declared_settings(model_type, {"batch_size": INFERENCE_BATCH_SIZE})
 
 
 def _validated(
@@ -182,12 +194,12 @@ def create_model_and_config(
     restore their saved config all the same. Any other loaded model keeps the
     config saved with it: the given settings are set on that config, and its
     batch size stays as saved unless one is given.
+
+    A model with an ``eval_batch_size`` predicts with that setting, and never
+    gets ``INFERENCE_BATCH_SIZE``.
     """
     given = {name: value for name, value in settings.items() if value is not None}
-    for_inference = {
-        **declared_settings(model_type, {"batch_size": INFERENCE_BATCH_SIZE}),
-        **given,
-    }
+    for_inference = {**_inference_defaults(model_type), **given}
 
     if checkpoint:
         model = load_model(model_type, checkpoint, for_inference)

@@ -24,6 +24,7 @@ from tqdm import tqdm
 from ...cache_manager import get_cache_manager
 from ...dataset_configs import DatasetConfig, get_dataset_config
 from ...models import ColumnNames
+from ...utils.patient_failures import raise_for_failed_patients
 from ..dataset_base import DatasetBase, ProcessedPatientDataFrames
 from .data_cleaner import (
     DATA_DIR,
@@ -172,6 +173,10 @@ class Brown2019DataLoader(DatasetBase):
 
         Returns:
             Dict mapping patient_id -> DataFrame.
+
+        Raises:
+            RuntimeError: If any patient cannot be processed. Every patient is
+                tried first, so the error lists all failures.
         """
         # Load raw data
         cgm_df, basal_df, bolus_df = self.load_raw()
@@ -188,6 +193,7 @@ class Brown2019DataLoader(DatasetBase):
         ]
 
         patient_dict = {}
+        failures: list[tuple[str, BaseException]] = []
 
         if self.parallel and len(patient_tuples) > 1:
             # Parallel processing
@@ -211,6 +217,7 @@ class Brown2019DataLoader(DatasetBase):
                         patient_dict[pid] = patient_df
                     except Exception as e:
                         logger.error(f"Patient {patient_id} failed: {e}")
+                        failures.append((str(patient_id), e))
         else:
             # Sequential processing (for debugging or single patient)
             logger.info(f"Processing {len(patient_tuples)} patients sequentially")
@@ -220,6 +227,9 @@ class Brown2019DataLoader(DatasetBase):
                     patient_dict[pid] = patient_df
                 except Exception as e:
                     logger.error(f"Patient {patient_tuple[0]} failed: {e}")
+                    failures.append((str(patient_tuple[0]), e))
+
+        raise_for_failed_patients("Brown 2019", failures, len(patient_tuples))
 
         logger.info(f"Processed {len(patient_dict)} patients")
         return patient_dict

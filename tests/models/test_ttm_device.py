@@ -36,8 +36,9 @@ def test_predict_gives_the_pipeline_its_device(
     monkeypatch: pytest.MonkeyPatch, route: str, use_cpu: bool, device: str | None
 ) -> None:
     """Given no device, the library takes the first GPU it sees."""
-    from src.models.ttm import TTMConfig, TTMForecaster
+    from src.models.ttm import TTMConfig
     from src.models.ttm import model as ttm_model
+    from src.models.ttm.model import TTMForecaster
 
     given: dict = {}
 
@@ -72,7 +73,8 @@ def test_predict_gives_the_pipeline_its_device(
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU to stay off")
 @pytest.mark.parametrize("route", ["fitted", "zero-shot", "zero-shot-with-token"])
 def test_use_cpu_keeps_the_real_model_off_the_gpu(tmp_path: Path, route: str) -> None:
-    from src.models.ttm import TTMConfig, TTMForecaster
+    from src.models.ttm import TTMConfig
+    from src.models.ttm.model import TTMForecaster
 
     fit = route == "fitted"
     model = TTMForecaster(
