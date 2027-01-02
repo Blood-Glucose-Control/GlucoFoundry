@@ -81,16 +81,90 @@ class TestChronos2:
     def test_config_and_factory(self):
         """Config produces valid AutoGluon hyperparams; factory creates model."""
         # Hyperparameters must be correct or training is silently wrong
-        cfg = Chronos2Config(training_mode="fine_tune", fine_tune_steps=5000)
+        cfg = Chronos2Config(training_mode="fine_tune", max_steps=5000)
         hp = cfg.get_autogluon_hyperparameters()
         assert hp["Chronos2"]["fine_tune"] is True
         assert hp["Chronos2"]["fine_tune_steps"] == 5000
         assert hp["Chronos2"]["context_length"] == 512
 
         # Zero-shot must disable fine-tuning
-        zs_cfg = Chronos2Config(training_mode="zero_shot", fine_tune_steps=0)
+        zs_cfg = Chronos2Config(training_mode="zero_shot", max_steps=0)
         hp_zs = zs_cfg.get_autogluon_hyperparameters()
         assert hp_zs["Chronos2"]["fine_tune"] is False
+
+    def test_training_settings_reach_autogluon_under_its_names(self, tmp_path):
+        """AutoGluon reads the shared names' values under its own names (#267).
+
+        AutoGluon only warns about a hyperparameter it does not know, and then
+        trains with its default, so a wrong name would not fail on its own.
+        """
+        from autogluon.timeseries.models import Chronos2Model
+
+        cfg = Chronos2Config(
+            training_mode="fine_tune",
+            learning_rate=3e-5,
+            max_steps=250,
+            batch_size=48,
+            eval_batch_size=96,
+        )
+        hyperparameters = cfg.get_autogluon_hyperparameters()["Chronos2"]
+
+        model = Chronos2Model(
+            path=str(tmp_path),
+            freq="5min",
+            prediction_length=12,
+            hyperparameters=hyperparameters,
+        )
+
+        assert set(hyperparameters) <= set(model.allowed_hyperparameters)
+        assert model.get_hyperparameter("fine_tune_lr") == 3e-5
+        assert model.get_hyperparameter("fine_tune_steps") == 250
+        assert model.get_hyperparameter("fine_tune_batch_size") == 48
+        assert model.get_hyperparameter("batch_size") == 96
+
+    def test_autogluon_knows_every_optional_setting_it_is_handed(self, tmp_path):
+        """Those left out of the hyperparameters until they are set."""
+        from autogluon.timeseries.models import Chronos2Model
+
+        cfg = Chronos2Config(
+            training_mode="fine_tune",
+            fine_tune_lora_config={"r": 8},
+            fine_tune_context_length=256,
+            fine_tune_eval_max_items=10,
+            target_scaler="standard",
+            covariate_scaler="global",
+            batch_size=48,
+            eval_batch_size=96,
+            logging_steps=20,
+            checkpoint_save_steps=100,
+            extra_fine_tune_trainer_kwargs={"weight_decay": 0.1},
+        )
+        hyperparameters = cfg.get_autogluon_hyperparameters()["Chronos2"]
+
+        model = Chronos2Model(
+            path=str(tmp_path),
+            freq="5min",
+            prediction_length=12,
+            hyperparameters=hyperparameters,
+        )
+
+        assert set(hyperparameters) <= set(model.allowed_hyperparameters)
+        trainer_kwargs = model.get_hyperparameters()["fine_tune_trainer_kwargs"]
+        assert trainer_kwargs["logging_steps"] == 20
+
+    def test_unset_batch_sizes_are_autogluons_defaults(self, tmp_path):
+        from autogluon.timeseries.models import Chronos2Model
+
+        hyperparameters = Chronos2Config().get_autogluon_hyperparameters()["Chronos2"]
+        model = Chronos2Model(
+            path=str(tmp_path),
+            freq="5min",
+            prediction_length=12,
+            hyperparameters=hyperparameters,
+        )
+
+        assert model.get_hyperparameter("fine_tune_batch_size") == 32
+        assert model.get_hyperparameter("batch_size") == 256
 
     def test_checkpoint_save_steps_hyperparams(self):
         """checkpoint_save_steps wires the correct fine_tune_trainer_kwargs.
@@ -321,7 +395,7 @@ class TestZeroShotCovariates:
     """Zero-shot Chronos-2 passes past-only covariates to the pipeline (#179)."""
 
     @staticmethod
-    def _model_with_fake_pipeline(covariate_cols, forecast_length=6):
+    def _model_with_fake_pipeline(covariate_cols, forecast_length=6, **settings):
         import unittest.mock as mock
 
         import torch
@@ -330,6 +404,7 @@ class TestZeroShotCovariates:
             forecast_length=forecast_length,
             context_length=8,
             covariate_cols=covariate_cols,
+            **settings,
         )
         model = Chronos2Forecaster(config)
         fake = mock.MagicMock()
@@ -388,6 +463,24 @@ class TestZeroShotCovariates:
         inputs = fake.predict_quantiles.call_args.args[0]
         assert list(inputs[0]["past_covariates"]) == ["iob"]
         assert "cob" in caplog.text
+
+    @pytest.mark.parametrize("covariate_cols", [[], ["iob"]])
+    def test_eval_batch_size_reaches_the_pipeline(self, covariate_cols):
+        """For one series and for a panel; ``batch_size`` is for training."""
+        model, fake = self._model_with_fake_pipeline(
+            covariate_cols, batch_size=4, eval_batch_size=2
+        )
+        frame = self._panel().query("episode_id == 'e0'").drop(columns="episode_id")
+
+        model.predict_batch(self._panel(), episode_col="episode_id")
+        assert fake.predict_quantiles.call_args.kwargs["batch_size"] == 2
+        model.predict(frame)
+        assert fake.predict_quantiles.call_args.kwargs["batch_size"] == 2
+
+    def test_an_unset_eval_batch_size_is_left_to_the_pipeline(self):
+        model, fake = self._model_with_fake_pipeline([], batch_size=4)
+        model.predict_batch(self._panel(), episode_col="episode_id")
+        assert "batch_size" not in fake.predict_quantiles.call_args.kwargs
 
     def test_single_series_predict_passes_covariates(self):
         model, fake = self._model_with_fake_pipeline(["iob"])
@@ -469,7 +562,7 @@ class TestChronos2GPU:
 
     def test_fit_predict(self):
         """Full pipeline: config → fit → predict."""
-        config = Chronos2Config(fine_tune_steps=1)
+        config = Chronos2Config(max_steps=1)
         model = Chronos2Forecaster(config)
 
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -486,7 +579,7 @@ class TestChronos2GPU:
 
     def test_save_and_load(self):
         """Trained model persists and reloads correctly."""
-        config = Chronos2Config(fine_tune_steps=1)
+        config = Chronos2Config(max_steps=1)
         model = Chronos2Forecaster(config)
 
         with tempfile.TemporaryDirectory() as tmpdir:

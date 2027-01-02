@@ -19,10 +19,10 @@ class Chronos2SearchSpaceBounds:
     context_min: int = 128
     context_max: int = 512
     context_step: int = 128
-    fine_tune_lr_min: float = 1e-6
-    fine_tune_lr_max: float = 1e-4
-    fine_tune_steps_choices: Tuple[int, ...] = (1000, 5000, 10000)
-    fine_tune_batch_size_choices: Tuple[int, ...] = (128, 256)
+    lr_min: float = 1e-6
+    lr_max: float = 1e-4
+    max_steps_choices: Tuple[int, ...] = (1000, 5000, 10000)
+    batch_size_choices: Tuple[int, ...] = (128, 256)
 
     def suggest(self, trial: optuna.Trial) -> Dict[str, Any]:
         """Suggest one Chronos-2 configuration for a trial."""
@@ -35,14 +35,14 @@ class Chronos2SearchSpaceBounds:
                 self.context_max,
                 step=self.context_step,
             ),
-            "fine_tune_lr": trial.suggest_float(
-                "fine_tune_lr", self.fine_tune_lr_min, self.fine_tune_lr_max, log=True
+            "learning_rate": trial.suggest_float(
+                "learning_rate", self.lr_min, self.lr_max, log=True
             ),
-            "fine_tune_steps": trial.suggest_categorical(
-                "fine_tune_steps", list(self.fine_tune_steps_choices)
+            "max_steps": trial.suggest_categorical(
+                "max_steps", list(self.max_steps_choices)
             ),
-            "fine_tune_batch_size": trial.suggest_categorical(
-                "fine_tune_batch_size", list(self.fine_tune_batch_size_choices)
+            "batch_size": trial.suggest_categorical(
+                "batch_size", list(self.batch_size_choices)
             ),
         }
         return point

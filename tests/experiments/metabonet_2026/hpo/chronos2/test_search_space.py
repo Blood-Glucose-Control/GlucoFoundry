@@ -21,9 +21,9 @@ def _base_params() -> dict:
     """Non-covariate trial params shared by every case."""
     params = {
         "context_length": 216,
-        "fine_tune_lr": 1.0e-4,
-        "fine_tune_steps": 1000,
-        "fine_tune_batch_size": 256,
+        "learning_rate": 1.0e-4,
+        "max_steps": 1000,
+        "batch_size": 256,
         "lora_r": 16,
         "lora_alpha": 32,
         "lora_dropout": 0.05,
@@ -39,6 +39,32 @@ def _base_params() -> dict:
     for col in (*STATIC_COVARIATE_CANDIDATES, *PIECEWISE_STATIC_CANDIDATES):
         params[f"use_static__{col}"] = False
     return params
+
+
+def test_suggest_search_point_names_training_settings_as_chronos2_config_does():
+    """The sampled names are the config's names (#267), not AutoGluon's."""
+    from src.config.schemas.model_configs import build_model_runtime_config
+    from tests.stand_in_models import config_class
+
+    bounds = SearchSpaceBounds(past_candidates=[], insulin_as_known=False)
+    params = _base_params()
+    params["use_known_time"] = False
+    point = suggest_search_point(optuna.trial.FixedTrial(params), bounds)
+
+    assert point.config_kwargs["learning_rate"] == 1.0e-4
+    assert point.config_kwargs["max_steps"] == 1000
+    assert point.config_kwargs["batch_size"] == 256
+    assert not {"fine_tune_lr", "fine_tune_steps", "fine_tune_batch_size"} & set(
+        point.config_kwargs
+    )
+
+    # Every sampled setting is one the schema declares, and it reaches AutoGluon.
+    settings = build_model_runtime_config("chronos2", point.config_kwargs)
+    handed_over = config_class("chronos2")(**settings).get_autogluon_hyperparameters()
+    assert handed_over["Chronos2"]["fine_tune_lr"] == 1.0e-4
+    assert handed_over["Chronos2"]["fine_tune_steps"] == 1000
+    assert handed_over["Chronos2"]["fine_tune_batch_size"] == 256
+    assert "batch_size" not in handed_over["Chronos2"]
 
 
 def test_suggest_search_point_keeps_insulin_as_past_by_default():
@@ -96,7 +122,6 @@ def test_suggest_search_point_optional_knobs_flow_into_config():
         max_grad_norm_min=0.1,
         max_grad_norm_max=5.0,
         optim_choices=["adamw_torch_fused", "adafactor"],
-        min_past_choices=[24, 48, 96],
         covariate_scaler_choices=[None, "local", "global"],
     )
     params = _base_params()
@@ -104,14 +129,12 @@ def test_suggest_search_point_optional_knobs_flow_into_config():
     params["use_known_time"] = False
     params["max_grad_norm"] = 1.0
     params["optim"] = "adafactor"
-    params["min_past"] = 48
     params["covariate_scaler"] = "global"
     point = suggest_search_point(optuna.trial.FixedTrial(params), bounds)
 
     trainer_kwargs = point.config_kwargs["extra_fine_tune_trainer_kwargs"]
     assert trainer_kwargs["max_grad_norm"] == 1.0
     assert trainer_kwargs["optim"] == "adafactor"
-    assert point.config_kwargs["min_past"] == 48
     assert point.config_kwargs["covariate_scaler"] == "global"
 
 
@@ -127,8 +150,13 @@ def test_suggest_search_point_optional_knobs_absent_by_default():
     trainer_kwargs = point.config_kwargs["extra_fine_tune_trainer_kwargs"]
     assert "max_grad_norm" not in trainer_kwargs
     assert "optim" not in trainer_kwargs
-    assert "min_past" not in point.config_kwargs
     assert "covariate_scaler" not in point.config_kwargs
+
+
+def test_search_space_does_not_offer_min_past():
+    """AutoGluon always trains Chronos-2 with min_past=1, so it tunes nothing."""
+    with pytest.raises(TypeError, match="min_past_choices"):
+        SearchSpaceBounds(**{"min_past_choices": [24, 48]})
 
 
 def test_suggest_search_point_fixed_eval_metric_not_sampled():

@@ -54,7 +54,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "early_stopping_patience": None,
     # HF trainer early stopping WITHIN a trial: stop fine-tuning once eval_loss
     # has not improved for this many evals (0/None = disabled). Saves compute on
-    # configs that plateau well before their fine_tune_steps budget.
+    # configs that plateau well before their max_steps budget.
     "fine_tune_early_stopping_patience": None,
     "data": {
         "forecast_length": 24,
@@ -138,10 +138,10 @@ def _apply_dashboard_metadata(study: optuna.Study, config: Dict[str, Any]) -> No
         f"int[{bounds.context_min}..{bounds.context_max}] step {bounds.context_step}",
     )
     study.set_user_attr(
-        "space__fine_tune_lr", f"loguniform[{bounds.lr_min}, {bounds.lr_max}]"
+        "space__learning_rate", f"loguniform[{bounds.lr_min}, {bounds.lr_max}]"
     )
-    study.set_user_attr("space__fine_tune_steps", str(bounds.steps_choices))
-    study.set_user_attr("space__fine_tune_batch_size", str(bounds.batch_size_choices))
+    study.set_user_attr("space__max_steps", str(bounds.steps_choices))
+    study.set_user_attr("space__batch_size", str(bounds.batch_size_choices))
     study.set_user_attr(
         "space__lora",
         f"r={bounds.lora_r_choices} alpha={bounds.lora_alpha_choices} "

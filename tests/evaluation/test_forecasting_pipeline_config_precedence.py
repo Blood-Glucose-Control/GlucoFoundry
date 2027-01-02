@@ -212,6 +212,37 @@ def test_device_flags_are_left_out_for_a_model_without_them() -> None:
     assert settings == {}
 
 
+# --- The batch size option ----------------------------------------------------
+
+
+def test_the_batch_size_option_is_for_training_and_prediction() -> None:
+    """Also for a model that has a setting for each, whatever its YAML says."""
+    yaml = {"batch_size": 256, "eval_batch_size": 512}
+
+    settings = pipeline._model_settings(
+        "chronos2", yaml, gpu_available=True, batch_size=16
+    )
+
+    assert (settings["batch_size"], settings["eval_batch_size"]) == (16, 16)
+
+
+def test_without_the_batch_size_option_the_yaml_sets_each_batch_size() -> None:
+    yaml = {"batch_size": 256, "eval_batch_size": 512}
+
+    settings = pipeline._model_settings(
+        "chronos2", yaml, gpu_available=True, batch_size=None
+    )
+
+    assert (settings["batch_size"], settings["eval_batch_size"]) == (256, 512)
+
+
+def test_the_batch_size_option_adds_no_setting_a_model_lacks() -> None:
+    settings = pipeline._model_settings("ttm", None, gpu_available=True, batch_size=16)
+
+    assert settings["batch_size"] == 16
+    assert "eval_batch_size" not in settings
+
+
 # --- Step 6 -------------------------------------------------------------------
 
 
@@ -257,6 +288,14 @@ def test_step4_predicts_in_large_batches_unless_told_otherwise(
     assert _zero_shot(monkeypatch, tmp_path).batch_size == INFERENCE_BATCH_SIZE
     assert _zero_shot(monkeypatch, tmp_path, yaml=YAML).batch_size == 256
     assert _zero_shot(monkeypatch, tmp_path, yaml=YAML, batch_size=16).batch_size == 16
+
+
+def test_step4_gives_chronos2_the_batch_size_option_to_predict_with(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    config = _zero_shot(monkeypatch, tmp_path, model_type="chronos2", batch_size=16)
+
+    assert config.eval_batch_size == 16
 
 
 def test_step4_uses_the_device_flags(
