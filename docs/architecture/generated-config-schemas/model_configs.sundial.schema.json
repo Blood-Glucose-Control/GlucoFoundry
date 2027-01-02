@@ -68,18 +68,6 @@
       "default": null,
       "title": "Min Segment Length"
     },
-    "model_path": {
-      "anyOf": [
-        {
-          "type": "string"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": "thuml/sundial-base-128m",
-      "title": "Model Path"
-    },
     "model_type": {
       "const": "sundial",
       "default": "sundial",

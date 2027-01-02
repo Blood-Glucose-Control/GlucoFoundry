@@ -125,12 +125,6 @@
       "default": null,
       "title": "Min Segment Length"
     },
-    "model_path": {
-      "default": "Datadog/Toto-Open-Base-1.0",
-      "minLength": 1,
-      "title": "Model Path",
-      "type": "string"
-    },
     "model_type": {
       "const": "toto",
       "default": "toto",

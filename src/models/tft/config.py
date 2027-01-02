@@ -35,7 +35,6 @@ class TFTConfig(ModelConfig):
     variable_dim: int = 32  # Feature embedding size
     num_heads: int = 4  # Attention heads in interpretable multi-head attention
     dropout_rate: float = 0.1
-    num_outputs: int = 1  # Target channels (BG only)
 
     # Training
     learning_rate: float = 1e-3

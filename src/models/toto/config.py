@@ -11,6 +11,9 @@ PATCH_SIZE = 64
 class TotoConfig(ModelConfig):
     """Configuration class for Toto models.
 
+    Toto has no ``model_path`` setting: the model always starts from
+    ``Datadog/Toto-Open-Base-1.0``.
+
     Attributes:
         num_samples: Number of forecast samples (None = single mean prediction).
         samples_per_batch: Samples per batch during inference.
@@ -29,6 +32,12 @@ class TotoConfig(ModelConfig):
     """
 
     def __init__(self, **kwargs):
+        if kwargs.get("model_path") is not None:
+            raise TypeError(
+                "TotoConfig takes no model_path: Toto always starts from "
+                "Datadog/Toto-Open-Base-1.0. Remove model_path from the "
+                "settings or the saved config.json."
+            )
         toto_specific_params = {
             "num_samples",
             "samples_per_batch",
@@ -47,7 +56,6 @@ class TotoConfig(ModelConfig):
 
         # Filter out Toto-specific params from kwargs for parent class
         base_kwargs = {k: v for k, v in kwargs.items() if k not in toto_specific_params}
-        base_kwargs.setdefault("model_path", "Datadog/Toto-Open-Base-1.0")
 
         # Call parent with filtered kwargs
         super().__init__(**base_kwargs)

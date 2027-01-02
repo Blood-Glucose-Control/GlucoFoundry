@@ -137,12 +137,6 @@
       "title": "Num Heads",
       "type": "integer"
     },
-    "num_outputs": {
-      "default": 1,
-      "exclusiveMinimum": 0,
-      "title": "Num Outputs",
-      "type": "integer"
-    },
     "patient_col": {
       "default": "patient_id",
       "minLength": 1,
