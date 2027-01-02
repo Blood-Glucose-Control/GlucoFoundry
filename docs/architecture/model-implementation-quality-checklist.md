@@ -41,25 +41,12 @@ from the base model framework unless there is a documented, necessary exception.
   (glucose only) for every model: covariates are always an explicit choice,
   and a model never adds ones its config does not list.
 - Each setting has one name in the config class, the YAML schema and the
-  workflow factory: `learning_rate` (never `lr`), `forecast_length`,
-  `model_path`, `interval_mins` (the sampling interval in minutes, never
-  `resolution_min`). A model that does not read a setting does not declare
-  it. Translate to a backend's own name (e.g. AutoGluon's `lr`)
-  only where the config hands it to that backend.
-- Chronos-2's learning rate, step count and batch sizes follow this rule
-  (#267). They are `learning_rate`, `max_steps` (gradient steps, as in Toto),
-  `batch_size` (the training batch size) and `eval_batch_size` (the prediction
-  batch size; Toto uses the same name). Its `logging_steps` is the base
-  config's.
-  `Chronos2Config.get_autogluon_hyperparameters` is the one place they become
-  AutoGluon's `fine_tune_lr`, `fine_tune_steps`, `fine_tune_batch_size` and
-  `batch_size`. A Chronos-2 YAML that uses AutoGluon's `fine_tune_lr`,
-  `fine_tune_steps` or `fine_tune_batch_size` fails.
-- These settings still have a second name. They are not deliberate
-  exceptions; nobody has decided on them yet:
-  - `max_epochs` in DeepAR, PatchTST, TFT and TiDE (`num_epochs` elsewhere);
-  - Toto's `train_batch_size` (`batch_size` elsewhere);
-  - TimeGrad's `freq`, a pandas string (`interval_mins` elsewhere).
+  workflow factory: `learning_rate` (never `lr`), `max_steps`,
+  `forecast_length`, `model_path`, `interval_mins` (the sampling interval in
+  minutes, never `resolution_min`). `batch_size` is the training batch size; a
+  separate one for prediction is `eval_batch_size`. A model that does not read
+  a setting does not declare it. Translate to a backend's own name (e.g.
+  AutoGluon's `lr`) only where the config hands it to that backend.
 - The workflow factory adds no training defaults of its own. A batch size,
   epoch count or learning rate reaches the model only when the YAML or the
   caller gives one; otherwise the model's default applies. Every setting a
